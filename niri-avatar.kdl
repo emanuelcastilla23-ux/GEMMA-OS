@@ -1,0 +1,13 @@
+// ===== Asistente virtual (avatar) =====
+window-rule {
+    match app-id="^avatar$"
+    open-floating true
+    default-floating-position x=24 y=24 relative-to="bottom-right"
+    focus-ring { off; }
+    border { off; }
+}
+spawn-at-startup "python" "/home/emanuel23/avatar/avatar.py"
+
+// Dentro de tu bloque binds { ... } agrega estas dos lineas (cambia las teclas si chocan):
+//     Mod+Shift+A { spawn "python" "/home/emanuel23/avatar/avatar.py" "--toggle"; }
+//     Mod+Shift+M { spawn "python" "/home/emanuel23/avatar/avatar.py" "--motor"; }

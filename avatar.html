@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Avatar gato blanco y naranja</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; width: 100%; height: 100%; }
+  #personaje { position: absolute; left: 0; right: 0; top: 50px; height: 450px; animation: flotar 4s ease-in-out infinite; }
+  #personaje svg { width: 100%; height: 100%; }
+  @keyframes flotar { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+
+  .parpado { transform-origin: center; transform-box: fill-box; animation: parpadeo 4.2s infinite; }
+  @keyframes parpadeo { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.08); } }
+  .cola { transform-origin: 250px 428px; animation: cola 3s ease-in-out infinite; }
+  @keyframes cola { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(8deg); } }
+  .oreja { transform-origin: 50% 100%; transform-box: fill-box; animation: oreja 7s infinite; }
+  @keyframes oreja { 0%, 92%, 100% { transform: rotate(0); } 95% { transform: rotate(-7deg); } 97% { transform: rotate(2deg); } }
+
+  #boca-abierta { opacity: 0; }
+  .hablando #boca-abierta { animation: hablar 0.28s steps(1) infinite; }
+  .hablando #boca-cerrada { animation: cerrar 0.28s steps(1) infinite; }
+  @keyframes hablar { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+  @keyframes cerrar { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+
+  .pensando { animation: pensar 1.6s ease-in-out infinite !important; }
+  @keyframes pensar { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+
+  .bubble {
+    position: fixed; left: 8px; right: 8px; bottom: 56px; max-height: 150px; overflow-y: auto;
+    box-sizing: border-box; padding: 10px 12px; border-radius: 14px;
+    background: rgba(255,255,255,.95); color: #2a2540;
+    font: 14px "Segoe UI", Arial, sans-serif; line-height: 1.35;
+    box-shadow: 0 4px 14px rgba(0,0,0,.25);
+    opacity: 0; pointer-events: none; transition: opacity .25s;
+  }
+  .bubble.visible { opacity: 1; pointer-events: auto; }
+</style>
+</head>
+<body>
+
+<div id="personaje">
+<svg viewBox="0 0 360 440" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <clipPath id="cab"><ellipse cx="180" cy="205" rx="110" ry="92"/></clipPath>
+  </defs>
+
+  <!-- cola con la punta naranja (movida a la izquierda para que no se corte) -->
+  <g transform="translate(-30 0)">
+  <g class="cola">
+    <path d="M250 430 C334 428 356 350 322 300 C312 286 330 276 342 290 C388 350 360 440 258 440 Z" fill="#fbf7f1" stroke="#cdbfae" stroke-width="2.5"/>
+    <path d="M322 300 C312 286 330 276 342 290 C350 300 354 312 356 328 C344 322 330 314 322 300 Z" fill="#f29a3d"/>
+    <path d="M330 322 C340 326 348 326 356 328 M326 312 C336 318 346 320 354 320" stroke="#d9791c" stroke-width="3" fill="none" stroke-linecap="round" opacity=".7"/>
+  </g>
+  </g>
+
+  <!-- cuerpo -->
+  <path d="M88 440 C78 362 112 312 180 308 C248 312 282 362 272 440 Z" fill="#fbf7f1" stroke="#cdbfae" stroke-width="2.5"/>
+  <path d="M96 394 C88 354 108 328 134 320 C130 348 138 374 130 402 C118 408 104 406 96 394 Z" fill="#f29a3d"/>
+  <path d="M232 340 C250 346 262 366 262 392 C250 394 240 388 236 376 C232 366 232 352 232 340 Z" fill="#f29a3d" opacity=".95"/>
+  <ellipse cx="180" cy="376" rx="30" ry="46" fill="#fffdf9"/>
+  <!-- patitas -->
+  <ellipse cx="148" cy="428" rx="26" ry="14" fill="#fffdf9" stroke="#cdbfae" stroke-width="2"/>
+  <ellipse cx="212" cy="428" rx="26" ry="14" fill="#fffdf9" stroke="#cdbfae" stroke-width="2"/>
+  <path d="M140 424 V433 M148 422 V434 M156 424 V433 M204 424 V433 M212 422 V434 M220 424 V433" stroke="#dccbb8" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- orejas -->
+  <g class="oreja">
+    <path d="M80 152 L92 50 L168 104 Z" fill="#f29a3d" stroke="#d9791c" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M100 124 L106 78 L146 104 Z" fill="#f6b8bd"/>
+  </g>
+  <g>
+    <path d="M280 152 L268 50 L192 104 Z" fill="#fbf7f1" stroke="#cdbfae" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M260 124 L254 78 L214 104 Z" fill="#f6b8bd"/>
+  </g>
+
+  <!-- cabeza -->
+  <ellipse cx="180" cy="205" rx="110" ry="92" fill="#fbf7f1"/>
+  <g clip-path="url(#cab)">
+    <!-- mancha naranja sobre el ojo izquierdo y la frente -->
+    <path d="M60 110 L192 96 C198 126 186 146 168 166 C154 188 156 222 130 232 C98 244 68 226 60 196 Z" fill="#f29a3d"/>
+    <path d="M150 112 L156 140 M166 108 L168 138 M182 106 L180 130" stroke="#d9791c" stroke-width="5" stroke-linecap="round" opacity=".75"/>
+    <!-- mancha en la mejilla derecha -->
+    <ellipse cx="268" cy="248" rx="30" ry="24" fill="#f29a3d" transform="rotate(-18 268 248)"/>
+    <!-- hocico claro y mejillas -->
+    <ellipse cx="180" cy="252" rx="64" ry="42" fill="#fffdf9"/>
+    <ellipse cx="124" cy="250" rx="16" ry="10" fill="#f4a6a6" opacity=".45"/>
+    <ellipse cx="236" cy="250" rx="16" ry="10" fill="#f4a6a6" opacity=".45"/>
+  </g>
+  <ellipse cx="180" cy="205" rx="110" ry="92" fill="none" stroke="#cdbfae" stroke-width="2.5"/>
+
+  <!-- ojos verdes -->
+  <g class="parpado">
+    <ellipse cx="138" cy="206" rx="22" ry="26" fill="#fffef8"/>
+    <ellipse cx="139" cy="208" rx="15" ry="21" fill="#7fc36b"/>
+    <ellipse cx="139" cy="208" rx="5.5" ry="17" fill="#17140f"/>
+    <circle cx="146" cy="197" r="4.6" fill="#fff"/>
+    <path d="M114 196 Q138 176 162 196" stroke="#5a3a1e" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  </g>
+  <g class="parpado">
+    <ellipse cx="222" cy="206" rx="22" ry="26" fill="#fffef8"/>
+    <ellipse cx="221" cy="208" rx="15" ry="21" fill="#7fc36b"/>
+    <ellipse cx="221" cy="208" rx="5.5" ry="17" fill="#17140f"/>
+    <circle cx="228" cy="197" r="4.6" fill="#fff"/>
+    <path d="M198 196 Q222 176 246 196" stroke="#8a6a5a" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  </g>
+
+  <!-- nariz -->
+  <path d="M168 240 L192 240 L180 254 Z" fill="#f2a0a8" stroke="#d98088" stroke-width="1.5" stroke-linejoin="round"/>
+
+  <!-- boca cerrada -->
+  <g id="boca-cerrada">
+    <path d="M180 254 L180 263 M180 263 Q168 277 154 267 M180 263 Q192 277 206 267" stroke="#8a6a5a" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  </g>
+  <!-- boca abierta (cuando habla) -->
+  <g id="boca-abierta">
+    <path d="M180 254 L180 262" stroke="#8a6a5a" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M158 266 Q180 306 202 266 Q180 274 158 266 Z" fill="#8a2f3c" stroke="#8a6a5a" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M168 288 Q180 300 192 288 Q180 282 168 288 Z" fill="#ef7f8e"/>
+  </g>
+
+  <!-- bigotes -->
+  <g stroke="#bdb2a4" stroke-width="2.4" stroke-linecap="round">
+    <path d="M120 256 L48 244 M120 266 L46 268 M122 276 L54 292"/>
+    <path d="M240 256 L312 244 M240 266 L314 268 M238 276 L306 292"/>
+  </g>
+</svg>
+</div>
+
+<div class="bubble" id="bubble"></div>
+
+<script>
+  // Variables globales que usa el JS que inyecta avatar.py
+  var bubble = document.getElementById("bubble");
+  var personaje = document.getElementById("personaje");
+  var timer = null;
+  var ocultar = null;
+
+  // estado: "reposo" | "pensando" | "hablando"
+  function setEstado(e) {
+    personaje.classList.remove("hablando", "pensando");
+    if (e === "hablando") personaje.classList.add("hablando");
+    if (e === "pensando") personaje.classList.add("pensando");
+  }
+
+  // muestra la burbuja con el texto indicado
+  function mostrar(t) {
+    clearTimeout(timer);
+    clearTimeout(ocultar);
+    bubble.textContent = t;
+    bubble.classList.add("visible");
+  }
+
+  mostrar("¡Hola! Ya estoy en tu escritorio.");
+  ocultar = setTimeout(function () { bubble.classList.remove("visible"); }, 5000);
+</script>
+</body>
+</html>

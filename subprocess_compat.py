@@ -1,0 +1,62 @@
+import os
+import subprocess as _subprocess
+
+
+def _process_kwargs(kwargs, os_name=None):
+    options = dict(kwargs)
+    if (os.name if os_name is None else os_name) == "nt":
+        options.pop("start_new_session", None)
+        options.setdefault(
+            "creationflags",
+            getattr(_subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        # Sin consola, el hijo heredaría una tubería desconectada y Windows
+        # responde [WinError 233] al intentar usar stdin.
+        if "stdin" not in options and "input" not in options:
+            options["stdin"] = getattr(_subprocess, "DEVNULL", None)
+    return options
+
+
+def _pipe_roto(error):
+    return isinstance(error, OSError) and (
+        getattr(error, "winerror", None) == 233 or getattr(error, "errno", None) == 233
+    )
+
+
+def _con_reintento(funcion, popenargs, kwargs):
+    try:
+        return funcion(*popenargs, **kwargs)
+    except OSError as error:
+        if not _pipe_roto(error) or "input" in kwargs:
+            raise
+        reintento = dict(kwargs)
+        reintento.setdefault("stdin", getattr(_subprocess, "DEVNULL", None))
+        return funcion(*popenargs, **reintento)
+
+
+def run(*popenargs, **kwargs):
+    options = _process_kwargs(kwargs)
+    return _con_reintento(_subprocess.run, popenargs, options)
+
+
+def Popen(*popenargs, **kwargs):
+    return _subprocess.Popen(*popenargs, **_process_kwargs(kwargs))
+
+
+def check_output(*popenargs, **kwargs):
+    options = _process_kwargs(kwargs)
+    return _con_reintento(_subprocess.check_output, popenargs, options)
+
+
+def check_call(*popenargs, **kwargs):
+    options = _process_kwargs(kwargs)
+    return _con_reintento(_subprocess.check_call, popenargs, options)
+
+
+def call(*popenargs, **kwargs):
+    options = _process_kwargs(kwargs)
+    return _con_reintento(_subprocess.call, popenargs, options)
+
+
+def __getattr__(name):
+    return getattr(_subprocess, name)

@@ -1,0 +1,11 @@
+{
+  "modo": "oscuro",
+  "acento": "#38BDF8",
+  "fondo_tipo": "degradado",
+  "imagen_path": "",
+  "velo_imagen": 0.78,
+  "opacidad_hud": 1.0,
+  "font_size": 13,
+  "temperatura": 0.3,
+  "sonidos_activos": true
+}

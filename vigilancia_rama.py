@@ -1,0 +1,942 @@
+import plataforma
+import glob
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+import zipfile
+from datetime import date, datetime
+from xml.sax.saxutils import escape
+
+import terminos_rama
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+RUTA_JSON = os.path.join(BASE, "radicados.json")
+RUTA_ESTADO = os.path.join(BASE, "estado_vigilancia.json")
+RUTA_ALERTA = os.path.join(BASE, "alerta_rama_pendiente.txt")
+RUTA_LOCK = os.path.join(BASE, ".vigilancia.lock")
+RUTA_CHAT_LOCK = os.path.join(BASE, ".vigilancia_chat.lock")
+CARPETA_INFORMES = os.path.expanduser("~/Documentos/Asistente-v1/Informes_Rama")
+
+MESES = [
+    "enero", "febrero", "marzo", "abril", "mayo", "junio",
+    "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+]
+
+
+def _norm(txt):
+    s = unicodedata.normalize("NFD", (txt or "").lower())
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _fecha_larga_es(fecha_iso):
+    if not fecha_iso:
+        return "Sin fecha registrada"
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", str(fecha_iso).strip())
+    if not m:
+        return str(fecha_iso)
+    anio, mes, dia = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    nom_mes = MESES[mes - 1] if 1 <= mes <= 12 else str(mes)
+    return f"{dia:02d} de {nom_mes} de {anio}"
+
+
+def _lock_reciente(ruta_lock, seg_cooldown):
+    now = time.time()
+    if os.path.exists(ruta_lock):
+        try:
+            with open(ruta_lock, encoding="utf-8") as f:
+                ts = float(f.read().strip() or "0")
+            if now - ts < seg_cooldown:
+                return True
+        except Exception:
+            pass
+    try:
+        tmp = f"{ruta_lock}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(str(now))
+        os.replace(tmp, ruta_lock)
+    except Exception:
+        pass
+    return False
+
+
+def cargar_procesos():
+    if not os.path.exists(RUTA_JSON):
+        return []
+    try:
+        with open(RUTA_JSON, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data.get("procesos", [])
+        if isinstance(data, list):
+            return data
+    except Exception:
+        pass
+    return []
+
+
+def _huella_procesos(procesos):
+    huellas = {}
+    for p in procesos:
+        rad = str(p.get("radicado", "")).strip()
+        if not rad:
+            continue
+        items = (p.get("novedades") or []) + (p.get("historial_portal") or [])
+        claves = sorted({
+            f"{it.get('fecha_iso', '')}|{it.get('titulo', '')}"
+            for it in items if isinstance(it, dict)
+        })
+        huellas[rad] = {
+            "nombre": p.get("nombre", ""),
+            "despacho": p.get("despacho", ""),
+            "claves": claves,
+        }
+    return huellas
+
+
+def _ejecutar_script(nombre_script):
+    ruta = os.path.join(BASE, nombre_script)
+    if not os.path.exists(ruta):
+        return False, f"No existe {nombre_script}"
+    try:
+        env = dict(os.environ, AGENTMEMORY_NO_AUTOSTART="1")
+        r = subprocess.run(
+            [sys.executable, ruta],
+            cwd=BASE,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=240,
+        )
+        salida = (r.stdout or "").strip() or (r.stderr or "").strip()
+        return r.returncode == 0, salida
+    except subprocess.TimeoutExpired:
+        return False, f"Tiempo agotado ejecutando {nombre_script}"
+    except Exception as e:
+        return False, str(e)
+
+
+def _notificar_escritorio(titulo, cuerpo):
+    try:
+        subprocess.Popen(
+            ["notify-send", "-u", "normal", "-a", "Asistente Jurídico USB", titulo, cuerpo],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+
+
+def _recopilar_alertas_terminos():
+    """Evalúa términos procesales sin generar .md ni .docx y devuelve alertas legibles."""
+    proximos, todos = terminos_rama.evaluar_alertas(umbral_dias=2)
+    alertas = []
+    for item in proximos:
+        proc_n = item.get("proceso", "Proceso")
+        venc = item.get("fecha_vencimiento", "")
+        rest = item.get("dias_restantes", 0)
+        if rest == 0:
+            alertas.append(f"{proc_n}: ¡VENCE HOY! ({venc}, 5:00 p. m.)")
+        else:
+            alertas.append(f"{proc_n}: vence {venc} ({rest} día(s) hábil(es))")
+    if not alertas:
+        for item in todos:
+            rest = item.get("dias_restantes")
+            if isinstance(rest, (int, float)) and rest < 0:
+                alertas.append(
+                    f"{item.get('proceso', 'Proceso')}: término vencido hace {abs(int(rest))} día(s) hábil(es) ({item.get('fecha_vencimiento', '')})"
+                )
+    return True, alertas, todos
+
+
+def ciclo_vigilancia(notificar=True, forzar_completo=False):
+    antes = _huella_procesos(cargar_procesos())
+
+    # 1. Revisar publicaciones en el portal
+    ok_rev, _ = _ejecutar_script("revisar_rama.py")
+
+    procesos_post_rev = cargar_procesos()
+    despues = _huella_procesos(procesos_post_rev)
+
+    hallazgos = []
+    for rad, info in despues.items():
+        prev_claves = set(antes.get(rad, {}).get("claves", []))
+        nuevas = [c for c in info["claves"] if c not in prev_claves]
+        for n in nuevas:
+            fecha_iso, titulo = (n.split("|", 1) + [""])[:2]
+            hallazgos.append({
+                "nombre": info["nombre"],
+                "radicado": rad,
+                "despacho": info["despacho"],
+                "fecha": fecha_iso,
+                "titulo": titulo,
+            })
+
+    # 2. Descargar PDFs solo cuando haya novedades reales o se solicite explícitamente
+    hubo_descargas = False
+    ok_desc = True
+    if hallazgos or forzar_completo:
+        ok_desc, _ = _ejecutar_script("descargar_rama.py")
+        hubo_descargas = True
+
+    # 3. Evaluar términos y actualizar Control_Terminos_Procesales_USB.xlsx
+    hubo_terminos = True
+    try:
+        ok_term, alertas_terminos, _ = _recopilar_alertas_terminos()
+    except Exception:
+        ok_term, alertas_terminos = False, []
+
+    estado = {
+        "ultima_revision": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "procesos_activos": sum(1 for p in procesos_post_rev if p.get("activo", True)),
+        "revisar_ok": ok_rev,
+        "descargar_ok": ok_desc,
+        "terminos_ok": ok_term,
+        "hallazgos_nuevos": hallazgos,
+        "alertas_terminos": alertas_terminos[:8],
+    }
+
+    ruta_xlsx, total, con_nov, meta_resumen = exportar_excel_publicaciones(hallazgos, retornar_meta=True)
+    estado["excel_generado"] = ruta_xlsx or ""
+    estado["total_excel"] = total
+    estado["con_novedad_excel"] = con_nov
+    estado["resumen_excel"] = meta_resumen
+
+    tmp_est = f"{RUTA_ESTADO}.tmp.{os.getpid()}"
+    with open(tmp_est, "w", encoding="utf-8") as f:
+        json.dump(estado, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_est, RUTA_ESTADO)
+
+    try:
+        import aprendizaje_autonomo
+        aprendizaje_autonomo.registrar_resultado_procesos(
+            hallazgos=hallazgos,
+            hubo_descargas=hubo_descargas,
+            hubo_terminos=hubo_terminos,
+            ruta_excel=ruta_xlsx or "",
+        )
+    except Exception:
+        pass
+
+    if hallazgos:
+        resumen_lineas = [f"• {h['nombre']} ({h['fecha']}): {h['titulo']}" for h in hallazgos]
+        with open(RUTA_ALERTA, "w", encoding="utf-8") as f:
+            f.write("Novedad detectada en Rama Judicial:\n" + "\n".join(resumen_lineas))
+    if notificar and hallazgos:
+        cuerpo = resumen_lineas[:3]
+        titulo = "⚖️ Novedad en Rama Judicial"
+        if alertas_terminos:
+            titulo = "⚖️ Novedad y alerta de términos"
+            cuerpo.extend(["", "Términos procesales:", *alertas_terminos[:3]])
+        _notificar_escritorio(titulo, "\n".join(cuerpo))
+    elif notificar and alertas_terminos:
+        _notificar_escritorio("⏳ Términos Procesales", "\n".join(alertas_terminos[:2]))
+    elif notificar and ruta_xlsx:
+        _notificar_escritorio(
+            "📊 Informe de Procesos (7:00 p. m.)",
+            f"Excel actualizado: {total} proceso(s), {con_nov} novedad(es) hoy, {meta_resumen.get('errores_portal', 0)} consulta(s) no confirmada(s).",
+        )
+
+    try:
+        import bitacora_consultorio
+        bitacora_consultorio.registrar_evento(
+            modulo="Vigilancia Rama Judicial",
+            accion="Verificación de publicaciones procesales",
+            detalle=f"Procesos monitoreados: {estado['procesos_activos']} | Novedades: {len(hallazgos)} | Consultas no confirmadas: {meta_resumen.get('errores_portal', 0)}",
+        )
+    except Exception:
+        pass
+
+    return estado
+
+
+def _col_letra(idx):
+    s = ""
+    while idx > 0:
+        idx, rem = divmod(idx - 1, 26)
+        s = chr(65 + rem) + s
+    return s
+
+
+def _recopilar_publicaciones_proceso(proc):
+    """Combina novedades, historial_portal y ultimas_publicaciones_visibles sin duplicados."""
+    pubs = []
+    vistos = set()
+
+    def _agregar(fecha_iso, titulo, detalle, origen):
+        f = str(fecha_iso or "").strip()[:10]
+        tit = re.sub(r"\s+", " ", str(titulo or "")).strip()
+        det = re.sub(r"\s+", " ", str(detalle or "")).strip()
+        clave = (f, _norm(tit))
+        if not (f or tit):
+            return
+        if clave in vistos:
+            return
+        vistos.add(clave)
+        pubs.append({
+            "fecha_iso": f,
+            "titulo": tit or "Publicación procesal",
+            "detalle": det,
+            "origen": origen,
+        })
+
+    for item in (proc.get("novedades") or []):
+        if isinstance(item, dict):
+            _agregar(item.get("fecha_iso") or item.get("fecha"), item.get("titulo"), item.get("texto"), "Novedad detectada")
+
+    for item in (proc.get("historial_portal") or []):
+        if isinstance(item, dict):
+            _agregar(item.get("fecha_iso") or item.get("fecha"), item.get("titulo"), item.get("texto"), "Portal en vivo")
+
+    for item in (proc.get("ultimas_publicaciones_visibles") or []):
+        if isinstance(item, dict):
+            _agregar(item.get("fecha") or item.get("fecha_iso"), item.get("archivo") or item.get("descripcion"), item.get("descripcion"), "Registro histórico")
+
+    pubs.sort(key=lambda x: x.get("fecha_iso") or "", reverse=True)
+    return pubs
+
+
+def _mapa_terminos_por_radicado():
+    """Agrupa términos activos/vencidos de terminos.json por radicado."""
+    hoy = date.today()
+    por_rad = {}
+    conteos = {"vencidos": 0, "hoy": 0, "alerta": 0, "curso": 0}
+    data = terminos_rama.cargar_terminos()
+    for t in data.get("terminos", []):
+        if t.get("estado", "activo") != "activo":
+            continue
+        rad = str(t.get("radicado") or "").strip()
+        try:
+            rest = terminos_rama.dias_habiles_restantes(t["fecha_vencimiento"], hoy)
+        except Exception:
+            continue
+        if rest < 0:
+            conteos["vencidos"] += 1
+            etiq = f"VENCIDO hace {abs(rest)}d ({t.get('fecha_vencimiento', '')})"
+            sev = 3
+        elif rest == 0:
+            conteos["hoy"] += 1
+            etiq = f"¡VENCE HOY! ({t.get('fecha_vencimiento', '')} 5:00 p. m.)"
+            sev = 3
+        elif rest <= 2:
+            conteos["alerta"] += 1
+            etiq = f"ALERTA {rest}d hábil(es) ({t.get('fecha_vencimiento', '')})"
+            sev = 2
+        else:
+            conteos["curso"] += 1
+            etiq = f"En curso: {rest}d hábil(es) ({t.get('fecha_vencimiento', '')})"
+            sev = 1
+        entry = por_rad.setdefault(rad, {"etiquetas": [], "sev": 0})
+        entry["etiquetas"].append(etiq)
+        entry["sev"] = max(entry["sev"], sev)
+    return por_rad, conteos
+
+
+def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
+    procesos = cargar_procesos()
+    if not procesos:
+        if retornar_meta:
+            return None, 0, 0, {"errores_portal": 0, "con_resultados": 0, "sin_indexar": 0, "pendientes": 0}
+        return None, 0, 0
+
+    est = {}
+    if os.path.exists(RUTA_ESTADO):
+        try:
+            with open(RUTA_ESTADO, encoding="utf-8") as f:
+                est = json.load(f)
+        except Exception:
+            est = {}
+
+    hallazgos = hallazgos_recientes if hallazgos_recientes is not None else (est.get("hallazgos_nuevos") or [])
+    hoy_iso = date.today().isoformat()
+    ahora_txt = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    terminos_rad, conteos_term = _mapa_terminos_por_radicado()
+
+    filas_s1 = []
+    filas_historial = []
+    con_novedad_hoy = 0
+    cnt_con_pub = 0
+    cnt_sin_indexar = 0
+    cnt_error_portal = 0
+    cnt_pendientes = 0
+
+    for idx, proc in enumerate(procesos, 1):
+        nombre = (proc.get("nombre") or "SIN NOMBRE").strip().upper()
+        rad = str(proc.get("radicado") or "SIN RADICADO").strip()
+        despacho = (proc.get("despacho") or "JUZGADO NO ESPECIFICADO").strip().upper()
+        desde = str(proc.get("desde") or "").strip()
+        ult_rev = str(proc.get("ultima_revision") or "Sin corte registrado").strip()
+        estado_consulta = str(proc.get("estado_consulta") or "").strip()
+        detalle_estado = str(proc.get("detalle_estado") or "").strip()
+
+        pubs_ord = _recopilar_publicaciones_proceso(proc)
+        for p_it in pubs_ord:
+            filas_historial.append((
+                len(filas_historial) + 1,
+                nombre,
+                rad,
+                p_it["fecha_iso"] or "Sin fecha",
+                p_it["titulo"],
+                p_it["detalle"][:280] if p_it["detalle"] else p_it["titulo"],
+                p_it["origen"],
+            ))
+
+        novedades_rad = [
+            h for h in hallazgos
+            if str(h.get("radicado", "")).strip() == rad
+            and str(h.get("fecha_iso") or h.get("fecha") or "").strip()[:10] == hoy_iso
+        ]
+        pubs_de_hoy = [x for x in pubs_ord if str(x.get("fecha_iso", "")).strip()[:10] == hoy_iso]
+
+        if pubs_ord:
+            ult = pubs_ord[0]
+            fecha_txt = _fecha_larga_es(ult.get("fecha_iso", ""))
+            tit_ult = ult.get("titulo") or "Actuación procesal"
+            det_ult = ult.get("detalle") or ""
+            if det_ult and _norm(tit_ult) not in _norm(det_ult):
+                act_txt = f"{fecha_txt} — {tit_ult} ({det_ult[:110]})"
+            else:
+                act_txt = f"{fecha_txt} — {tit_ult}"
+        else:
+            act_txt = "Sin publicaciones indexadas ni historial previo registrado"
+
+        tiene_nov = False
+        if novedades_rad:
+            desc_nov = "; ".join(n.get("titulo", "actuación nueva") for n in novedades_rad)
+            nov_txt = f"Sí (se lanzó: {desc_nov})"
+            tiene_nov = True
+            con_novedad_hoy += 1
+        elif pubs_de_hoy:
+            desc_nov = "; ".join(x.get("titulo", "actuación nueva") for x in pubs_de_hoy)
+            nov_txt = f"Sí (publicada hoy: {desc_nov})"
+            tiene_nov = True
+            con_novedad_hoy += 1
+        else:
+            nov_txt = f"No (vigilado desde {desde})" if desde else "No"
+
+        if estado_consulta == "error_portal":
+            estado_lbl = "CONSULTA NO CONFIRMADA (revisar)"
+            st_estado = 9  # Rojo suave
+            cnt_error_portal += 1
+            explicacion = (
+                f"No se pudo confirmar la lectura de Publicaciones Procesales ({detalle_estado or 'sin detalle'}). "
+                f"Se conservan los datos históricos previos; no confirma ausencia de autos hoy."
+            )
+        elif estado_consulta == "ok_con_resultados":
+            estado_lbl = f"VERIFICADO CON PUBLICACIONES ({len(proc.get('historial_portal') or pubs_ord)})"
+            st_estado = 6  # Verde
+            cnt_con_pub += 1
+            explicacion = (
+                "Consulta exitosa en Publicaciones Procesales. "
+                + ("Revisa y descarga el PDF si corresponde calcular términos." if tiene_nov or pubs_ord else "")
+            ).strip()
+        elif estado_consulta == "ok_sin_resultados":
+            estado_lbl = "VERIFICADO SIN INDEXAR (0 resultados)"
+            st_estado = 7  # Azul informativo
+            cnt_sin_indexar += 1
+            explicacion = (
+                "El buscador del portal respondió 0 resultados indexados para este radicado. "
+                "Esto NO garantiza ausencia de providencias si el juzgado publicó estado en PDF sin indexar el número."
+            )
+            if pubs_ord:
+                explicacion += f" Se conserva última actuación histórica del {pubs_ord[0].get('fecha_iso') or 'registro previo'}."
+        else:
+            estado_lbl = "PENDIENTE DE REVISIÓN"
+            st_estado = 8  # Ámbar
+            cnt_pendientes += 1
+            explicacion = "Expediente aún sin corte de verificación en el portal. Di «verifica publicaciones en vivo»."
+
+        info_term = terminos_rad.get(rad)
+        if info_term:
+            term_txt = " | ".join(info_term["etiquetas"][:2])
+            sev = info_term["sev"]
+            st_term = 9 if sev == 3 else (8 if sev == 2 else 6)
+        else:
+            term_txt = "Sin términos activos"
+            st_term = None
+
+        filas_s1.append((
+            idx, nombre, rad, despacho, estado_lbl, st_estado,
+            act_txt, nov_txt, tiene_nov, term_txt, st_term, explicacion, ult_rev,
+        ))
+
+    os.makedirs(CARPETA_INFORMES, exist_ok=True)
+    ruta_xlsx = os.path.join(CARPETA_INFORMES, "Publicaciones_Procesales_USB.xlsx")
+
+    # Estilos:
+    # 0: Default
+    # 1: Banner Navy #1B365D, blanco bold 12pt, centrado
+    # 2: Subtítulo KPI #E8EEF5, navy bold 10pt, izquierda
+    # 3: Cabecera Tabla #1B365D, blanco bold 10pt, centrado
+    # 4: Fila par texto izq (#FFFFFF)
+    # 5: Fila impar texto izq (#F8FAFC)
+    # 6: Semáforo Verde (#E6F4EA, texto #137333 bold)
+    # 7: Semáforo Azul info (#E8F0FE, texto #1967D2 bold)
+    # 8: Semáforo Ámbar (#FEF7E0, texto #B06000 bold)
+    # 9: Semáforo Rojo (#FCE8E6, texto #C5221F bold)
+    # 10: Fila par centrada (#FFFFFF)
+    # 11: Fila impar centrada (#F8FAFC)
+    styles_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<fonts count="8">'
+        '<font><sz val="10"/><color rgb="FF1F2937"/><name val="Arial"/></font>'
+        '<font><b/><sz val="12"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>'
+        '<font><b/><sz val="10"/><color rgb="FF1B365D"/><name val="Arial"/></font>'
+        '<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>'
+        '<font><b/><sz val="10"/><color rgb="FF137333"/><name val="Arial"/></font>'
+        '<font><b/><sz val="10"/><color rgb="FF1967D2"/><name val="Arial"/></font>'
+        '<font><b/><sz val="10"/><color rgb="FFB06000"/><name val="Arial"/></font>'
+        '<font><b/><sz val="10"/><color rgb="FFC5221F"/><name val="Arial"/></font>'
+        '</fonts>'
+        '<fills count="10">'
+        '<fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF1B365D"/><bgColor indexed="64"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFE8EEF5"/><bgColor indexed="64"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/><bgColor indexed="64"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFE6F4EA"/><bgColor indexed="64"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFE8F0FE"/><bgColor indexed="64"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFFEF7E0"/><bgColor indexed="64"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFFCE8E6"/><bgColor indexed="64"/></patternFill></fill>'
+        '</fills>'
+        '<borders count="2">'
+        '<border><left/><right/><top/><bottom/><diagonal/></border>'
+        '<border>'
+        '<left style="thin"><color rgb="FFCBD5E1"/></left>'
+        '<right style="thin"><color rgb="FFCBD5E1"/></right>'
+        '<top style="thin"><color rgb="FFCBD5E1"/></top>'
+        '<bottom style="thin"><color rgb="FFCBD5E1"/></bottom>'
+        '<diagonal/>'
+        '</border>'
+        '</borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="12">'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="4" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="5" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="6" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="7" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '</cellXfs>'
+        '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+        '</styleSheet>'
+    )
+
+    def _celda(col_idx, row_idx, val, style_id):
+        ref = f"{_col_letra(col_idx)}{row_idx}"
+        txt = escape(str(val if val is not None else ""))
+        return f'<c r="{ref}" s="{style_id}" t="inlineStr"><is><t>{txt}</t></is></c>'
+
+    for _viejo in glob.glob(os.path.join(CARPETA_INFORMES, "Publicaciones_Procesales_USB_*.xlsx")):
+        try:
+            os.remove(_viejo)
+        except Exception:
+            pass
+
+    # --- HOJA 1: Publicaciones_Rama (10 columnas A..J) ---
+    rows_s1 = []
+    tit_banner = "CONSULTORIO JURÍDICO USB CARTAGENA — CONTROL DE PUBLICACIONES PROCESALES"
+    c_r1 = [_celda(1, 1, tit_banner, 1)] + [_celda(c, 1, "", 1) for c in range(2, 11)]
+    rows_s1.append(f'<row r="1" ht="30" customHeight="1">{"".join(c_r1)}</row>')
+
+    sub_banner = (
+        f"Corte: {ahora_txt}   |   Expedientes: {len(filas_s1)}   |   "
+        f"Con publicaciones: {cnt_con_pub}   |   Sin indexar: {cnt_sin_indexar}   |   "
+        f"Consultas no confirmadas: {cnt_error_portal}   |   Novedades hoy: {con_novedad_hoy}"
+    )
+    c_r2 = [_celda(1, 2, sub_banner, 2)] + [_celda(c, 2, "", 2) for c in range(2, 11)]
+    rows_s1.append(f'<row r="2" ht="24" customHeight="1">{"".join(c_r2)}</row>')
+    rows_s1.append('<row r="3" ht="8" customHeight="1"/>')
+
+    headers_s1 = [
+        "N°",
+        "Parte / Cliente",
+        "Radicado Número",
+        "Juzgado / Despacho",
+        "Estado de Verificación",
+        "Última Actuación / Publicación Conocida",
+        "¿Novedad Hoy?",
+        "Términos Procesales (Art. 118 CGP)",
+        "Explicación y Acción Sugerida",
+        "Última Revisión",
+    ]
+    c_r4 = [_celda(i, 4, h, 3) for i, h in enumerate(headers_s1, 1)]
+    rows_s1.append(f'<row r="4" ht="28" customHeight="1">{"".join(c_r4)}</row>')
+
+    for idx_fila, fila in enumerate(filas_s1, start=5):
+        (num, nombre, rad, despacho, estado_lbl, st_estado,
+         act_txt, nov_txt, tiene_nov, term_txt, st_term, explicacion, ult_rev) = fila
+        st_txt = 4 if (idx_fila % 2 == 1) else 5
+        st_ctr = 10 if (idx_fila % 2 == 1) else 11
+        st_nov = 6 if tiene_nov else st_txt
+        st_term_celda = st_term if st_term is not None else st_ctr
+
+        lineas_est = max(
+            2,
+            math.ceil(len(act_txt) / 40),
+            math.ceil(len(explicacion) / 48),
+            math.ceil(len(despacho) / 30),
+        )
+        alto = max(38, min(145, lineas_est * 15 + 12))
+
+        celdas = [
+            _celda(1, idx_fila, num, st_ctr),
+            _celda(2, idx_fila, nombre, st_txt),
+            _celda(3, idx_fila, rad, st_ctr),
+            _celda(4, idx_fila, despacho, st_txt),
+            _celda(5, idx_fila, estado_lbl, st_estado),
+            _celda(6, idx_fila, act_txt, st_txt),
+            _celda(7, idx_fila, nov_txt, st_nov),
+            _celda(8, idx_fila, term_txt, st_term_celda),
+            _celda(9, idx_fila, explicacion, st_txt),
+            _celda(10, idx_fila, ult_rev, st_ctr),
+        ]
+        rows_s1.append(f'<row r="{idx_fila}" ht="{alto}" customHeight="1">{"".join(celdas)}</row>')
+
+    ultima_s1 = 4 + len(filas_s1)
+    cols_s1 = (
+        '<cols>'
+        '<col min="1" max="1" width="5" customWidth="1"/>'
+        '<col min="2" max="2" width="24" customWidth="1"/>'
+        '<col min="3" max="3" width="26" customWidth="1"/>'
+        '<col min="4" max="4" width="32" customWidth="1"/>'
+        '<col min="5" max="5" width="28" customWidth="1"/>'
+        '<col min="6" max="6" width="44" customWidth="1"/>'
+        '<col min="7" max="7" width="28" customWidth="1"/>'
+        '<col min="8" max="8" width="28" customWidth="1"/>'
+        '<col min="9" max="9" width="50" customWidth="1"/>'
+        '<col min="10" max="10" width="18" customWidth="1"/>'
+        '</cols>'
+    )
+    sheet1_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<sheetViews><sheetView workbookViewId="0">'
+        '<pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/>'
+        '</sheetView></sheetViews>'
+        f'{cols_s1}'
+        f'<sheetData>{"".join(rows_s1)}</sheetData>'
+        '<mergeCells count="2">'
+        '<mergeCell ref="A1:J1"/>'
+        '<mergeCell ref="A2:J2"/>'
+        '</mergeCells>'
+        f'<autoFilter ref="A4:J{ultima_s1}"/>'
+        '</worksheet>'
+    )
+
+    # --- HOJA 2: Historial_Publicaciones (7 columnas A..G) ---
+    rows_s2 = [
+        f'<row r="1" ht="28" customHeight="1">{"".join([_celda(1, 1, "HISTORIAL CONSOLIDADO DE PUBLICACIONES DETECTADAS", 1)] + [_celda(c, 1, "", 1) for c in range(2, 8)])}</row>',
+        '<row r="2" ht="8" customHeight="1"/>',
+        f'<row r="3" ht="26" customHeight="1">{"".join(_celda(i, 3, h, 3) for i, h in enumerate(["N°", "Parte / Cliente", "Radicado", "Fecha", "Documento / Título", "Descripción / Extracto", "Origen"], 1))}</row>',
+    ]
+    if not filas_historial:
+        rows_s2.append(
+            f'<row r="4" ht="28" customHeight="1">{"".join([_celda(1, 4, "Aún no hay publicaciones registradas en el historial.", 4)] + [_celda(c, 4, "", 4) for c in range(2, 8)])}</row>'
+        )
+        merges_s2 = '<mergeCells count="2"><mergeCell ref="A1:G1"/><mergeCell ref="A4:G4"/></mergeCells>'
+        ultima_s2 = 4
+    else:
+        for idx_h, fh in enumerate(filas_historial, start=4):
+            num_h, nom_h, rad_h, f_h, tit_h, det_h, ori_h = fh
+            st_txt = 4 if (idx_h % 2 == 0) else 5
+            st_ctr = 10 if (idx_h % 2 == 0) else 11
+            alto_h = max(30, min(110, math.ceil(len(det_h) / 52) * 15 + 10))
+            celdas_h = [
+                _celda(1, idx_h, num_h, st_ctr),
+                _celda(2, idx_h, nom_h, st_txt),
+                _celda(3, idx_h, rad_h, st_ctr),
+                _celda(4, idx_h, f_h, st_ctr),
+                _celda(5, idx_h, tit_h, st_txt),
+                _celda(6, idx_h, det_h, st_txt),
+                _celda(7, idx_h, ori_h, st_ctr),
+            ]
+            rows_s2.append(f'<row r="{idx_h}" ht="{alto_h}" customHeight="1">{"".join(celdas_h)}</row>')
+        merges_s2 = '<mergeCells count="1"><mergeCell ref="A1:G1"/></mergeCells>'
+        ultima_s2 = 3 + len(filas_historial)
+
+    cols_s2 = (
+        '<cols>'
+        '<col min="1" max="1" width="5" customWidth="1"/>'
+        '<col min="2" max="2" width="24" customWidth="1"/>'
+        '<col min="3" max="3" width="26" customWidth="1"/>'
+        '<col min="4" max="4" width="14" customWidth="1"/>'
+        '<col min="5" max="5" width="34" customWidth="1"/>'
+        '<col min="6" max="6" width="56" customWidth="1"/>'
+        '<col min="7" max="7" width="20" customWidth="1"/>'
+        '</cols>'
+    )
+    sheet2_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<sheetViews><sheetView workbookViewId="0">'
+        '<pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/>'
+        '</sheetView></sheetViews>'
+        f'{cols_s2}'
+        f'<sheetData>{"".join(rows_s2)}</sheetData>'
+        f'{merges_s2}'
+        f'<autoFilter ref="A3:G{ultima_s2}"/>'
+        '</worksheet>'
+    )
+
+    # --- HOJA 3: Resumen_y_Terminos ---
+    resumen_term_txt = (
+        f"{conteos_term['vencidos']} vencido(s) | {conteos_term['hoy']} hoy | "
+        f"{conteos_term['alerta']} alerta | {conteos_term['curso']} en curso"
+    )
+    rows_s3 = [
+        f'<row r="1" ht="28" customHeight="1">{_celda(1, 1, "RESUMEN EJECUTIVO DE VIGILANCIA JUDICIAL Y TÉRMINOS", 1)}{_celda(2, 1, "", 1)}</row>',
+        '<row r="2" ht="8" customHeight="1"/>',
+        f'<row r="3" ht="24" customHeight="1">{_celda(1, 3, "Indicador / Criterio", 3)}{_celda(2, 3, "Valor / Detalle", 3)}</row>',
+        f'<row r="4" ht="24" customHeight="1">{_celda(1, 4, "Fecha y hora del corte", 4)}{_celda(2, 4, ahora_txt, 4)}</row>',
+        f'<row r="5" ht="24" customHeight="1">{_celda(1, 5, "Total de expedientes monitoreados", 5)}{_celda(2, 5, len(filas_s1), 5)}</row>',
+        f'<row r="6" ht="24" customHeight="1">{_celda(1, 6, "Verificados con publicaciones indexadas", 4)}{_celda(2, 6, cnt_con_pub, 6 if cnt_con_pub else 4)}</row>',
+        f'<row r="7" ht="24" customHeight="1">{_celda(1, 7, "Verificados sin resultados indexados", 5)}{_celda(2, 7, cnt_sin_indexar, 7 if cnt_sin_indexar else 5)}</row>',
+        f'<row r="8" ht="24" customHeight="1">{_celda(1, 8, "Consultas no confirmadas", 4)}{_celda(2, 8, cnt_error_portal, 9 if cnt_error_portal else 4)}</row>',
+        f'<row r="9" ht="24" customHeight="1">{_celda(1, 9, "Novedades detectadas hoy", 5)}{_celda(2, 9, con_novedad_hoy, 6 if con_novedad_hoy else 5)}</row>',
+        f'<row r="10" ht="24" customHeight="1">{_celda(1, 10, "Términos vencidos / vencen hoy / alerta ≤2d / en curso", 4)}{_celda(2, 10, resumen_term_txt, 4)}</row>',
+        f'<row r="11" ht="38" customHeight="1">{_celda(1, 11, "Interpretación de '0 resultados'", 5)}{_celda(2, 11, "Cuando el portal muestra 0 resultados indexados, significa que el buscador Liferay no indexó ese radicado en texto; no equivale a garantía de ausencia de autos si el juzgado subió PDF consolidado.", 5)}</row>',
+        f'<row r="12" ht="32" customHeight="1">{_celda(1, 12, "Programación automática", 4)}{_celda(2, 12, "Revisión automática cada día hábil judicial a las 7:00 p. m. (descontando fines de semana, festivos y vacancia judicial).", 4)}</row>',
+    ]
+    sheet3_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<cols><col min="1" max="1" width="44" customWidth="1"/><col min="2" max="2" width="76" customWidth="1"/></cols>'
+        f'<sheetData>{"".join(rows_s3)}</sheetData>'
+        '<mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells>'
+        '</worksheet>'
+    )
+
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets>'
+        '<sheet name="Publicaciones_Rama" sheetId="1" r:id="rId1"/>'
+        '<sheet name="Historial_Publicaciones" sheetId="2" r:id="rId2"/>'
+        '<sheet name="Resumen_y_Terminos" sheetId="3" r:id="rId3"/>'
+        '</sheets>'
+        '</workbook>'
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        '</Relationships>'
+    )
+    wb_rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
+        '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>'
+        '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '</Relationships>'
+    )
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats.org/spreadsheetml/worksheet+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats.org/spreadsheetml/worksheet+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats.org/spreadsheetml/worksheet+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        '</Types>'
+    )
+
+    tmp_xlsx = f"{ruta_xlsx}.tmp.{os.getpid()}"
+    with zipfile.ZipFile(tmp_xlsx, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", content_types)
+        z.writestr("_rels/.rels", rels_xml)
+        z.writestr("xl/workbook.xml", workbook_xml)
+        z.writestr("xl/_rels/workbook.xml.rels", wb_rels_xml)
+        z.writestr("xl/styles.xml", styles_xml)
+        z.writestr("xl/worksheets/sheet1.xml", sheet1_xml)
+        z.writestr("xl/worksheets/sheet2.xml", sheet2_xml)
+        z.writestr("xl/worksheets/sheet3.xml", sheet3_xml)
+    os.replace(tmp_xlsx, ruta_xlsx)
+
+    meta = {
+        "errores_portal": cnt_error_portal,
+        "con_resultados": cnt_con_pub,
+        "sin_indexar": cnt_sin_indexar,
+        "pendientes": cnt_pendientes,
+        "terminos": conteos_term,
+    }
+    if retornar_meta:
+        return ruta_xlsx, len(filas_s1), con_novedad_hoy, meta
+    return ruta_xlsx, len(filas_s1), con_novedad_hoy
+
+
+def _abrir_excel_si_escritorio(ruta_xlsx):
+    if not ruta_xlsx or os.environ.get("AVATAR_SIN_GUI"):
+        return
+    try:
+        plataforma.abrir(ruta_xlsx)
+    except Exception:
+        pass
+
+
+def _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, modo_nota="", forzar_vivo=False):
+    procesos = cargar_procesos()
+    errores = int((meta or {}).get("errores_portal", 0))
+    sin_idx = int((meta or {}).get("sin_indexar", 0))
+    con_res = int((meta or {}).get("con_resultados", 0))
+    term_info = (meta or {}).get("terminos") or {}
+
+    encabezado = f"Listo en {dur}s" + (f" ({modo_nota})" if modo_nota else "")
+    lineas = [
+        f"{encabezado}. Cuadro completo de procesos en Excel generado ({total} expediente(s), {con_nov} novedad(es) hoy):",
+        f"- Archivo Excel: {ruta_xlsx}",
+        f"- Estado del portal: {con_res} con publicaciones, {sin_idx} sin indexar en buscador, {errores} consulta(s) no confirmada(s).",
+    ]
+    if any(term_info.get(k, 0) for k in ("vencidos", "hoy", "alerta")):
+        lineas.append(
+            f"- Términos: {term_info.get('vencidos', 0)} vencido(s), {term_info.get('hoy', 0)} vence(n) hoy, {term_info.get('alerta', 0)} en alerta."
+        )
+    for p in procesos[:6]:
+        nom = p.get("nombre", "Proceso")
+        ec = p.get("estado_consulta", "")
+        pubs = _recopilar_publicaciones_proceso(p)
+        ult_txt = f"{pubs[0]['fecha_iso']} ({pubs[0]['titulo']})" if pubs else "sin publicaciones registradas"
+        if ec == "error_portal":
+            lineas.append(f"  • {nom}: ⚠️ consulta no confirmada (último registro: {ult_txt}).")
+        elif ec == "ok_sin_resultados":
+            lineas.append(f"  • {nom}: 0 resultados indexados hoy (no garantiza ausencia de autos; último registro: {ult_txt}).")
+        else:
+            lineas.append(f"  • {nom}: verificado — {ult_txt}.")
+    if not forzar_vivo and modo_nota:
+        lineas.append("(Di «verifica publicaciones en vivo» si quieres forzar una consulta directa al portal ahora).")
+    return "\n".join(lineas)
+
+
+def interceptar_chat(texto):
+    t = _norm(texto)
+
+    if len(t.split()) < 2:
+        return None
+    if any(eco in t for eco in (
+        "informe de publicaciones procesales",
+        "publicaciones_procesales_usb",
+        "abri el cuadro en excel",
+        "revision parcial rama judicial",
+        "revision rama judicial",
+    )):
+        return None
+    if any(k in t for k in (
+        "memorial", "impulso", "subsanacion", "reposicion", "sustitucion",
+        "demanda", "tutela", "registra", "agrega", "elimina", "borra",
+        "audiencia", "conciliacion", "audita", "auditar", "descarga", "descargame",
+        "bajame", "bajar el auto", "que dice el auto", "resume el auto",
+        "computo de terminos", "calculo de terminos", "control de terminos",
+    )):
+        return None
+
+    # No secuestrar preguntas de explicación ("por qué Rita no tiene actuaciones?")
+    if re.match(r"^(?:por\s+qu[eé]|y\s+por\s+qu[eé]|c[oó]mo\s+as[ií]|qu[eé]\s+significa)\b", t):
+        return None
+
+    es_verificacion = (
+        "publicaciones procesales" in t
+        or any(k in t for k in (
+            "los procesos", "mis procesos", "todos los procesos",
+            "como van los procesos", "como van mis procesos",
+            "estado de los procesos", "estado de mis procesos",
+            "informe de procesos", "informe de los procesos", "informe de mis procesos",
+            "reporte de procesos", "reporte de los procesos", "reporte de mis procesos",
+            "cuadro de procesos", "cuadro de los procesos", "procesos en excel",
+            "novedades de procesos", "novedades de los procesos", "novedades en la rama",
+            "que ha pasado con los procesos", "como va el proceso",
+        ))
+        or (
+            any(v in t for v in (
+                "verifica", "verificar", "revisa", "revisar", "consulta", "consultar",
+                "chequea", "actualiza", "actualizar", "dame", "genera", "generar",
+                "haz", "hazme", "redacta", "redactame", "muestra", "muestrame",
+                "exporta", "saca", "prepara",
+            ))
+            and any(o in t for o in (
+                "publicaciones", "rama judicial", "la rama", "los juzgados",
+                "procesos", "expedientes", "radicados",
+            ))
+        )
+    )
+
+    if not es_verificacion:
+        return None
+
+    procesos = cargar_procesos()
+    if not procesos:
+        return "No hay expedientes activos registrados en radicados.json para generar el cuadro en Excel."
+
+    t0 = time.time()
+    forzar_vivo = any(k in t for k in ("en vivo", "forzar", "fuerza", "ahora mismo", "de nuevo", "otra vez"))
+
+    if not forzar_vivo and _lock_reciente(RUTA_CHAT_LOCK, 25):
+        ruta_xlsx, total, con_nov, meta = exportar_excel_publicaciones(retornar_meta=True)
+        _abrir_excel_si_escritorio(ruta_xlsx)
+        dur = round(time.time() - t0, 2)
+        return _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, modo_nota="corte reciente vigente")
+
+    estrategia = {"modo_rapido": False, "razon": "consulta estándar"}
+    if not forzar_vivo:
+        try:
+            import aprendizaje_autonomo
+            estrategia = aprendizaje_autonomo.evaluar_estrategia_procesos(procesos)
+        except Exception:
+            pass
+
+    if estrategia.get("modo_rapido"):
+        ruta_xlsx, total, con_nov, meta = exportar_excel_publicaciones(retornar_meta=True)
+        _abrir_excel_si_escritorio(ruta_xlsx)
+        dur = round(time.time() - t0, 2)
+        return _formatear_respuesta_chat(
+            ruta_xlsx, total, con_nov, meta, dur,
+            modo_nota=f"corte rápido — {estrategia['razon']}",
+            forzar_vivo=False,
+        )
+
+    est = ciclo_vigilancia(notificar=False, forzar_completo=forzar_vivo)
+    ruta_xlsx = est.get("excel_generado")
+    total = est.get("total_excel", len(procesos))
+    con_nov = est.get("con_novedad_excel", 0)
+    meta = est.get("resumen_excel")
+    if not ruta_xlsx or meta is None:
+        ruta_xlsx, total, con_nov, meta = exportar_excel_publicaciones(est.get("hallazgos_nuevos") or [], retornar_meta=True)
+
+    _abrir_excel_si_escritorio(ruta_xlsx)
+    dur = round(time.time() - t0, 2)
+    return _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, forzar_vivo=forzar_vivo)
+
+
+if __name__ == "__main__":
+    if "--daemon" in sys.argv:
+        forzar = "--forzar" in sys.argv
+        hoy = date.today()
+        if not forzar and not terminos_rama.es_dia_habil(hoy, incluir_vacancia=True):
+            print(json.dumps({
+                "omitido": True,
+                "fecha": hoy.isoformat(),
+                "razon": "Día no hábil judicial (fin de semana, festivo en Colombia o vacancia judicial).",
+            }, ensure_ascii=False))
+            sys.exit(0)
+        res = ciclo_vigilancia(notificar=True)
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        print(exportar_excel_publicaciones())
