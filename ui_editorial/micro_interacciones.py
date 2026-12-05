@@ -170,7 +170,7 @@ class InsigniaVersionHUD(QWidget):
         super().__init__(parent)
         self._tema = dict(MODOS_BASE["oscuro"])
         self._base = version
-        self._texto = "v1.0"
+        self._texto = "v" + _version_app()
         self.setFixedSize(138, 26)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -347,3 +347,13 @@ class HojaConfirmacionMac(QWidget):
             p.drawRoundedRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0), 14.0, 14.0)
         finally:
             p.end()
+
+
+def _version_app():
+    """Versión actual, leída del archivo VERSION de la raíz del proyecto."""
+    from pathlib import Path
+    try:
+        ruta = Path(__file__).resolve().parent.parent / "VERSION"
+        return ruta.read_text(encoding="utf-8").strip() or "?"
+    except Exception:
+        return "?"
