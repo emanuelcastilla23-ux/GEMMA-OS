@@ -583,6 +583,7 @@ class EditorialAvatarWindow(QMainWindow):
 
         self.quick_actions = BarraAccesosRapidosHUD()
         self.quick_actions.accion_solicitada.connect(self._run_quick_action)
+        self.quick_actions.actualizar_solicitado.connect(self._buscar_actualizacion)
         page.addWidget(self.quick_actions)
         aplicar_retroceso_a_botones(self.quick_actions, color_acento="#38BDF8", radio=9.0)
 
@@ -1129,6 +1130,13 @@ class EditorialAvatarWindow(QMainWindow):
             alto,
         )
         self.command_menu.raise_()
+
+    def _buscar_actualizacion(self):
+        try:
+            import actualizacion
+            actualizacion.buscar_manual(self)
+        except Exception as e:
+            print("[actualizacion] el botón falló:", e, flush=True)
 
     def _run_quick_action(self, action):
         normalized = action.casefold()

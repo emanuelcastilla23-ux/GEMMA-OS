@@ -26,6 +26,7 @@ class BarraAccesosRapidosHUD(QFrame):
     """Barra editorial de accesos rápidos ubicada encima del área de conversación."""
 
     accion_solicitada = Signal(str)
+    actualizar_solicitado = Signal()
 
     def __init__(self, acciones: tuple[str, ...] = ("Consultar Rama Judicial", "Revisar procesos", "Exportar estados"), parent=None):
         super().__init__(parent)
@@ -48,6 +49,10 @@ class BarraAccesosRapidosHUD(QFrame):
             self._botones.append(btn)
 
         lay.addStretch()
+        self.btn_actualizar = BotonGlowHUD("Buscar actualización", "neutral")
+        self.btn_actualizar.clicked.connect(lambda _=False: self.actualizar_solicitado.emit())
+        lay.addWidget(self.btn_actualizar)
+        self._botones.append(self.btn_actualizar)
 
     def aplicar_tema(self, paleta: dict) -> None:
         self._tema = dict(paleta)

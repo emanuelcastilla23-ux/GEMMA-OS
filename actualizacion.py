@@ -183,3 +183,21 @@ def iniciar(padre=None):
     t.timeout.connect(lambda: verificar(padre))
     t.start(INTERVALO_MS)
     _vivos.append(t)
+
+
+def buscar_manual(padre=None):
+    """Búsqueda desde el botón: siempre muestra el resultado."""
+    from PySide6 import QtWidgets
+
+    def aviso(texto, grave=False):
+        icono = QtWidgets.QMessageBox.Icon.Warning if grave else QtWidgets.QMessageBox.Icon.Information
+        m = QtWidgets.QMessageBox(icono, "GEMMA OS · Actualizaciones", texto, parent=padre)
+        _vivos.append(m)
+        m.show()
+
+    r = Revisor()
+    _vivos.append(r)
+    r.hay_nueva.connect(lambda v, n: _mostrar_aviso(padre, v, n))
+    r.sin_novedad.connect(lambda: aviso("Ya tienes la última versión (%s)." % version_local()))
+    r.fallo.connect(lambda e: aviso("No pude consultar GitHub:\n%s" % e, True))
+    r.start()
