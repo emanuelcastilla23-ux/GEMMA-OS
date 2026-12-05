@@ -6,6 +6,7 @@ La clave se lee de la variable de entorno ANTHROPIC_API_KEY o del archivo
 Prueba rápida:
     python motores_api.py "responde solo con la palabra hola"
 """
+import temperatura
 import json
 import os
 import sys
@@ -46,7 +47,7 @@ def disponible():
     return bool(_clave())
 
 
-def responder(texto, sistema="", modelo=None, max_tokens=4096, timeout=90):
+def responder(texto, sistema="", modelo=None, max_tokens=4096, timeout=90, _sin_temperatura=False):
     """Envía un mensaje a Claude y devuelve el texto de la respuesta."""
     clave = _clave()
     if not clave:
@@ -60,6 +61,8 @@ def responder(texto, sistema="", modelo=None, max_tokens=4096, timeout=90):
     }
     if sistema:
         cuerpo["system"] = sistema
+    if not _sin_temperatura:
+        cuerpo["temperature"] = temperatura.temperatura_para(texto)
     peticion = urllib.request.Request(
         URL,
         data=json.dumps(cuerpo).encode("utf-8"),
@@ -75,6 +78,8 @@ def responder(texto, sistema="", modelo=None, max_tokens=4096, timeout=90):
             datos = json.load(r)
     except urllib.error.HTTPError as e:
         detalle = e.read().decode("utf-8", "replace")[:300]
+        if e.code == 400 and "temperature" in detalle.lower() and not _sin_temperatura:
+            return responder(texto, sistema, modelo, max_tokens, timeout, _sin_temperatura=True)
         raise RuntimeError("Claude API " + str(e.code) + ": " + detalle) from None
     except urllib.error.URLError as e:
         raise RuntimeError("No pude conectar con la API de Claude: " + str(e.reason)) from None

@@ -1,3 +1,4 @@
+import temperatura
 import estilo_correo
 import motores_api
 import json
@@ -450,6 +451,7 @@ def _persistir_debate(texto, motor_nombre, respuesta):
 
 
 def _con_codex(texto, rutas, previo, solo_lectura=False):
+    texto = temperatura.con_rigor(texto)
     estado_browser = "" if solo_lectura else _preparar_browser_skill(texto)
     es_browser = _es_tarea_browser(texto)
     rutas = rutas or []
@@ -518,6 +520,7 @@ def _con_codex(texto, rutas, previo, solo_lectura=False):
 
 
 def _con_copilot(texto, rutas, previo, solo_lectura=False):
+    texto = temperatura.con_rigor(texto)
     estado_browser = "" if solo_lectura else _preparar_browser_skill(texto)
     rutas = rutas or []
     imagenes = [] if solo_lectura else [
@@ -582,6 +585,7 @@ def _con_copilot(texto, rutas, previo, solo_lectura=False):
 
 
 def _con_antigravity(texto, rutas, previo, solo_lectura=False):
+    texto = temperatura.con_rigor(texto)
     estado_browser = "" if solo_lectura else _preparar_browser_skill(texto)
     rutas = rutas or []
     imagenes = [] if solo_lectura else [
@@ -627,6 +631,7 @@ def _con_antigravity(texto, rutas, previo, solo_lectura=False):
 
 
 def _con_claude(texto, rutas, previo, solo_lectura=False):
+    texto = temperatura.con_rigor(texto)
     """Motor Claude por API (solo texto). La clave la pone cada usuario en su .env."""
     if not motores_api.disponible():
         print("[avatar] Claude sin clave de API (ANTHROPIC_API_KEY)", file=sys.stderr, flush=True)
@@ -648,6 +653,7 @@ def _con_claude(texto, rutas, previo, solo_lectura=False):
 
 
 def _con_opencode(texto, rutas, previo, modelo=None, solo_lectura=False):
+    texto = temperatura.con_rigor(texto)
     estado_browser = "" if solo_lectura else _preparar_browser_skill(texto)
     texto_final, args_f = (
         (texto, []) if solo_lectura else adjuntos.preparar(texto, rutas)
@@ -816,6 +822,7 @@ def _run_terminal(command, workdir=None):
 
 
 def _ollama_post(datos, iniciar_si_necesario=True):
+    datos = temperatura.aplicar_ollama(datos)
     req = urllib.request.Request(
         OLLAMA_API, data=json.dumps(datos).encode("utf-8"),
         headers={"Content-Type": "application/json"}, method="POST",
@@ -847,6 +854,7 @@ def _ollama_post(datos, iniciar_si_necesario=True):
 
 
 def _con_ollama(texto, rutas, previo, solo_lectura=False):
+    texto = temperatura.con_rigor(texto)
     texto_final, args_f = (
         (texto, []) if solo_lectura else adjuntos.preparar(texto, rutas)
     )
@@ -987,6 +995,7 @@ def _bloque_stockfish(previo):
 
 
 def _con_stockfish(texto, previo):
+    texto = temperatura.con_rigor(texto)
     bloque = _bloque_stockfish(previo)
     if not bloque:
         return _respuesta(
@@ -1069,6 +1078,7 @@ def _normalizar_base_debate(texto, motores, previo, solo_lectura):
 
 
 def _con_debate(texto, rutas, previo, solo_lectura=False):
+    texto = temperatura.con_rigor(texto)
     """Debate formal: base normalizada, tesis/antítesis y juez lógico-dialéctico."""
     motores = [
         ("Codex", lambda p: _con_codex(texto, rutas, p, solo_lectura)),
