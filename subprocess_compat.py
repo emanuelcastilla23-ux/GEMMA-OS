@@ -1,6 +1,35 @@
 import os
 import subprocess as _subprocess
 
+import glob
+import sys
+
+
+def _ampliar_path():
+    """Agrega al PATH las carpetas donde suelen quedar las CLIs instaladas."""
+    home = os.path.expanduser("~")
+    if sys.platform.startswith("win"):
+        extras = [
+            os.path.join(os.environ.get("APPDATA", ""), "npm"),
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Links"),
+            os.path.join(home, ".local", "bin"),
+        ]
+    else:
+        extras = [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            os.path.join(home, ".local", "bin"),
+            os.path.join(home, ".npm-global", "bin"),
+        ] + sorted(glob.glob(os.path.join(home, ".nvm", "versions", "node", "*", "bin")))
+    actual = os.environ.get("PATH", "")
+    partes = [p for p in actual.split(os.pathsep) if p]
+    nuevos = [d for d in extras if d and os.path.isdir(d) and d not in partes]
+    if nuevos:
+        os.environ["PATH"] = os.pathsep.join(partes + nuevos)
+
+
+_ampliar_path()
+
 
 def _process_kwargs(kwargs, os_name=None):
     options = dict(kwargs)

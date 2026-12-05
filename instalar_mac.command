@@ -62,6 +62,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cat > "$APP/Contents/MacOS/gemma" <<EOF
 #!/bin/bash
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:\$PATH"
 cd "$PWD"
 exec "$PWD/.venv/bin/python" "$PWD/lanzar.pyw"
 EOF
