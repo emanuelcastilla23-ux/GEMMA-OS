@@ -1,4 +1,5 @@
-import hashlib, json, os, re, subprocess, threading, time, unicodedata
+import hashlib, json, os, re, threading, time, unicodedata
+import subprocess_compat as subprocess
 from datetime import date, datetime
 
 BASE = os.path.dirname(os.path.abspath(__file__))

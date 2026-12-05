@@ -1,5 +1,6 @@
 import plataforma
-import glob, os, re, shutil, subprocess, sys, tempfile, unicodedata
+import glob, os, re, shutil, sys, tempfile, unicodedata
+import subprocess_compat as subprocess
 from datetime import datetime
 
 BASE = os.path.dirname(os.path.abspath(__file__))

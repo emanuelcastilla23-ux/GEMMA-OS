@@ -6,7 +6,7 @@ import json
 import os
 import shutil
 import socket
-import subprocess
+import subprocess_compat as subprocess
 import sys
 import zipfile
 from pathlib import Path

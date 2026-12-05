@@ -1,4 +1,5 @@
-import os, re, shutil, subprocess, sys, unicodedata
+import os, re, shutil, sys, unicodedata
+import subprocess_compat as subprocess
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_DND = os.path.join(BASE, ".no_molestar")

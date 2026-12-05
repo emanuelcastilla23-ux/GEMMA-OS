@@ -1,5 +1,6 @@
 import plataforma
-import json, os, re, subprocess, sys, unicodedata, zipfile
+import json, os, re, sys, unicodedata, zipfile
+import subprocess_compat as subprocess
 from datetime import date, datetime
 from xml.sax.saxutils import escape
 

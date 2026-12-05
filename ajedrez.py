@@ -1,6 +1,6 @@
 import os
 import re
-import subprocess
+import subprocess_compat as subprocess
 import sys
 
 BASE = os.path.dirname(os.path.abspath(__file__))

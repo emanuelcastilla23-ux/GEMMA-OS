@@ -1,7 +1,7 @@
 import plataforma
 from plataforma import bloquear, desbloquear
 import os
-import subprocess
+import subprocess_compat as subprocess
 import sys
 
 ruta = sys.argv[1]

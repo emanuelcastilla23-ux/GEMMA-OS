@@ -3,7 +3,7 @@ import json
 import os
 import re
 import secrets
-import subprocess
+import subprocess_compat as subprocess
 import sys
 import threading
 import time

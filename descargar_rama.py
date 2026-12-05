@@ -1,6 +1,7 @@
 import plataforma
 import terminos_rama
-import base64, json, os, re, shutil, subprocess, sys, unicodedata
+import base64, json, os, re, shutil, sys, unicodedata
+import subprocess_compat as subprocess
 from datetime import datetime, timedelta
 
 if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):

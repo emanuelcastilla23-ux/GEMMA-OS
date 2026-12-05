@@ -3,7 +3,7 @@ import json
 import os
 import shutil as _shutil
 import signal
-import subprocess
+import subprocess_compat as subprocess
 import sys
 import threading
 import time
@@ -30,7 +30,7 @@ import mira
 import escucha_viva
 import voz
 import ajedrez
-import subprocess as _sp_mem
+import subprocess_compat as _sp_mem
 import hud_prompt
 import auditor_memorial
 import generar_memorial
@@ -152,7 +152,8 @@ def parar_voz():
         pass
 
 def preparar_voz(texto):
-    import re, subprocess
+    import re
+    import subprocess_compat as subprocess
     try:
         limpio = re.sub(r"[*#`_>|~]", "", texto)
         limpio = re.sub(r"https?://\S+", "", limpio).strip()[:1200]
@@ -172,7 +173,7 @@ def preparar_voz(texto):
         return None, 0
 
 def _reproducir_original(mp3):
-    import subprocess
+    import subprocess_compat as subprocess
     try:
         AUDIO["p"] = subprocess.Popen(
             ["mpv", "--no-video", "--really-quiet", mp3],
@@ -1367,7 +1368,7 @@ view.loadFinished.connect(lambda ok: view.page().runJavaScript(JS_MOVER))
 
 # ---- Vigia de ajedrez (Lichess): solo actua cuando el motor es Stockfish ----
 try:
-    import subprocess as _sp
+    import subprocess_compat as _sp
 
     _dir = os.path.dirname(os.path.abspath(__file__))
     _py = os.path.join(_dir, "venv", "bin", "python")

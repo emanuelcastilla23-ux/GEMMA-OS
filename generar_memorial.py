@@ -1,5 +1,6 @@
 import plataforma
-import json, os, re, shutil, subprocess, sys, unicodedata
+import json, os, re, shutil, sys, unicodedata
+import subprocess_compat as subprocess
 from datetime import date
 
 from docx import Document

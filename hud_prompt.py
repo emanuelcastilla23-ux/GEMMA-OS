@@ -485,7 +485,8 @@ def _registrar_desde_chat(r_json, texto, radicado):
     return True
 
 def contexto_rama(texto="", permitir_memorial=True):
-    import re, subprocess, sys
+    import re, sys
+    import subprocess_compat as subprocess
     base_dir = os.path.dirname(os.path.abspath(__file__))
     r_json = os.path.join(base_dir, "radicados.json")
     t = (texto or "").lower()

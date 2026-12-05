@@ -4,7 +4,7 @@ import html
 import json
 import os
 import re
-import subprocess
+import subprocess_compat as subprocess
 import unicodedata
 import zipfile
 

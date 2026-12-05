@@ -1,6 +1,6 @@
 import os
 import shutil
-import subprocess
+import subprocess_compat as subprocess
 import tempfile
 import threading
 import time

@@ -5,7 +5,7 @@ import mimetypes
 import os
 import re
 import shutil
-import subprocess
+import subprocess_compat as subprocess
 import tempfile
 import time
 import zipfile

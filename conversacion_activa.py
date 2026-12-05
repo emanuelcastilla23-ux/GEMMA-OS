@@ -1,4 +1,5 @@
-import array, math, os, shutil, struct, subprocess, tempfile, time, wave
+import array, math, os, shutil, struct, tempfile, time, wave
+import subprocess_compat as subprocess
 
 def grabar_turno_con_silencio(ruta_wav, max_seg=25, silencio_corte=1.35, umbral_rms=380):
     """

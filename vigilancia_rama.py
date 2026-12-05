@@ -4,7 +4,7 @@ import json
 import math
 import os
 import re
-import subprocess
+import subprocess_compat as subprocess
 import sys
 import time
 import unicodedata

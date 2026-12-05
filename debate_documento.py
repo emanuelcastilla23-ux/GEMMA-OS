@@ -9,7 +9,7 @@ import json
 import os
 import re
 import shutil
-import subprocess
+import subprocess_compat as subprocess
 import time
 import unicodedata
 from datetime import datetime

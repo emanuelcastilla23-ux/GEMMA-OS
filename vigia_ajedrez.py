@@ -3,7 +3,7 @@ from plataforma import bloquear, desbloquear
 import json
 import os
 import re
-import subprocess
+import subprocess_compat as subprocess
 import sys
 import time
 import urllib.error

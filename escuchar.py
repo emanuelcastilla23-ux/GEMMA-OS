@@ -2,7 +2,7 @@ from collections import deque
 import os
 import re
 import signal
-import subprocess
+import subprocess_compat as subprocess
 import sys
 import time
 import queue

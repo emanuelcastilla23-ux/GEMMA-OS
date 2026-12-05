@@ -1,5 +1,6 @@
 import plataforma
-import http.server, json, os, re, shutil, signal, socketserver, subprocess, sys, tempfile, threading, time, unicodedata
+import http.server, json, os, re, shutil, signal, socketserver, sys, tempfile, threading, time, unicodedata
+import subprocess_compat as subprocess
 from datetime import date, datetime
 
 import glob as _glob_venv, os as _os_venv, sys as _sys_venv
@@ -881,7 +882,8 @@ _REFRESCO_OO_LOCK = threading.Lock()
 
 def _refrescar_onlyoffice_si_abierto(ruta_docx):
     """Cierra la ventana/proceso del copiloto en ONLYOFFICE, limpia locks y reabre el .docx en Página 1."""
-    import glob, signal, subprocess, time
+    import glob, signal, time
+    import subprocess_compat as subprocess
     if not _REFRESCO_OO_LOCK.acquire(blocking=False):
         return
     try:
@@ -971,7 +973,7 @@ def _refrescar_onlyoffice_si_abierto(ruta_docx):
 
 def actualizar_word_copiloto(est, abrir=False):
     """Genera/actualiza el Word en vivo con diseño ejecutivo, tarjetas de lectura rápida e idioma es-CO."""
-    import subprocess
+    import subprocess_compat as subprocess
     from datetime import datetime
     try:
         from docx import Document

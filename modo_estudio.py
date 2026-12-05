@@ -1,4 +1,5 @@
-import json, os, re, shutil, subprocess, sys, unicodedata
+import json, os, re, shutil, sys, unicodedata
+import subprocess_compat as subprocess
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_SESION = os.path.join(BASE, "estado_estudio.json")

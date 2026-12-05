@@ -1,4 +1,5 @@
-import subprocess, threading, os
+import threading, os
+import subprocess_compat as subprocess
 import numpy as np
 from datetime import datetime
 from faster_whisper import WhisperModel
