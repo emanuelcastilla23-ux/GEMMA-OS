@@ -1,5 +1,5 @@
 import plataforma
-import fcntl
+from plataforma import bloquear, desbloquear
 import os
 import subprocess
 import sys
@@ -9,7 +9,7 @@ ruta = sys.argv[1]
 # (la abierta se recarga sola). El candado se libera cuando el proceso termina.
 candado = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tablero.lock"), "w")
 try:
-    fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    bloquear(candado, True)
 except OSError:
     sys.exit(0)
 try:

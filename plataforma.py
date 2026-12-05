@@ -77,3 +77,49 @@ def reproducir(ruta):
     except Exception as e:
         print("[plataforma] sonido falló: %s" % e, flush=True)
     return None
+
+
+# --- bloqueo de archivos multiplataforma ---
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
+
+
+def _fd(f):
+    return f if isinstance(f, int) else f.fileno()
+
+
+def bloquear(f, no_bloquear=False):
+    """Bloqueo exclusivo de un archivo abierto. Con no_bloquear, falla si está ocupado."""
+    if fcntl:
+        fcntl.flock(_fd(f), fcntl.LOCK_EX | (fcntl.LOCK_NB if no_bloquear else 0))
+        return
+    fd = _fd(f)
+    os.lseek(fd, 0, os.SEEK_SET)
+    if no_bloquear:
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError as e:
+            raise BlockingIOError(*e.args) from e
+        return
+    while True:
+        try:
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            return
+        except OSError:
+            continue
+
+
+def desbloquear(f):
+    """Libera el bloqueo de bloquear()."""
+    if fcntl:
+        fcntl.flock(_fd(f), fcntl.LOCK_UN)
+        return
+    fd = _fd(f)
+    os.lseek(fd, 0, os.SEEK_SET)
+    try:
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass

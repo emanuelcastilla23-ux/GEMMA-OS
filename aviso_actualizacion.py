@@ -168,7 +168,7 @@ class VentanaAvisoActualizacion(QtWidgets.QDialog):
         version_nueva: str = "0.1.6",
         novedades: list[str] | None = None,
         canal: str = "OFICIAL",
-        carpeta_descarga: str = "/home/emanuel23/Descargas/gemma_os_updates",
+        carpeta_descarga: str = os.path.join(os.path.expanduser("~"), "Downloads", "gemma_os_updates"),
         parent: QtWidgets.QWidget | None = None,
     ):
         super().__init__(parent)
@@ -191,7 +191,7 @@ class VentanaAvisoActualizacion(QtWidgets.QDialog):
             novedades=novedades or [
                 "Mejoras de estabilidad en el carrusel de motores y razonamiento.",
                 "Optimización de animaciones cinéticas en la interfaz editorial.",
-                "Descarga aislada en /home/emanuel23/Descargas/ sin modificar /home/emanuel23/avatar.",
+                "Descarga aislada en la carpeta de descargas sin modificar la instalación actual.",
             ],
             canal=canal,
             carpeta_visible=self.carpeta_descarga,
@@ -418,18 +418,18 @@ if __name__ == "__main__":
     dialogo = VentanaAvisoActualizacion(
         version_actual="0.1.5",
         version_nueva="0.1.6",
-        carpeta_descarga="/home/emanuel23/Descargas/gemma_os_updates",
+        carpeta_descarga=os.path.join(os.path.expanduser("~"), "Downloads", "gemma_os_updates"),
         novedades=[
             "Nuevas animaciones cinéticas y efectos hover en el panel HUD.",
             "Sincronización unificada del selector de razonamiento en todos los motores.",
-            "Descarga aislada en /home/emanuel23/Descargas/ sin modificar /home/emanuel23/avatar.",
+            "Descarga aislada en la carpeta de descargas sin modificar la instalación actual.",
         ],
     )
 
     pasos = [
-        (30, "Creando /home/emanuel23/Descargas/gemma_os_updates..."),
+        (30, "Creando la carpeta de descargas..."),
         (65, "Descargando paquete en carpeta aislada..."),
-        (100, "Listo en /home/emanuel23/Descargas/gemma_os_updates (/home/emanuel23/avatar intacto)."),
+        (100, "Listo en la carpeta de descargas (instalación actual intacta)."),
     ]
     indice = {"i": 0}
     timer = QtCore.QTimer()

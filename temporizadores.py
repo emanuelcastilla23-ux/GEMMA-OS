@@ -1,4 +1,4 @@
-import fcntl
+from plataforma import bloquear, desbloquear
 import json
 import os
 import re
@@ -33,11 +33,11 @@ def _norm(txt):
 def _bloqueo_activos():
     os.makedirs(os.path.dirname(RUTA_ACTIVOS), exist_ok=True)
     with open(RUTA_ACTIVOS + ".lock", "a", encoding="utf-8") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        bloquear(lock)
         try:
             yield
         finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            desbloquear(lock)
 
 
 @contextmanager
@@ -45,11 +45,11 @@ def _bloqueo_ciclo():
     ruta = RUTA_ACTIVOS + ".lifecycle.lock"
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
     with open(ruta, "a", encoding="utf-8") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        bloquear(lock)
         try:
             yield
         finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            desbloquear(lock)
 
 
 def _leer_activos():

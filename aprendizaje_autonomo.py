@@ -248,7 +248,7 @@ def _similitud_tokens(a, b):
 
 
 def _detectar_archivo_en_texto(salida):
-    m = re.search(r"(/home/[^\s\n\"']+\.(?:docx|xlsx|pdf|md))", salida or "", re.I)
+    m = re.search(r"((?:/home/|/Users/|[A-Za-z]:[\\/])[^\s\n\"']+\.(?:docx|xlsx|pdf|md))", salida or "", re.I)
     if m:
         return m.group(1)
     m2 = re.search(r"(~/[^\s\n\"']+\.(?:docx|xlsx|pdf|md))", salida or "", re.I)

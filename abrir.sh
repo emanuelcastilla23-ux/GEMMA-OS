@@ -2,9 +2,9 @@
 # Muestra el avatar si ya está abierto; con --reiniciar lo cierra y arranca.
 set -u
 
-cd "$HOME/avatar" || exit 1
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
 
-SCRIPT="$HOME/avatar/avatar.py"
+SCRIPT="$PWD/avatar.py"
 # Coincide con "python avatar.py" y con "python /ruta/avatar/avatar.py",
 # pero no con otros scripts cuyo nombre solo termina en "_avatar.py".
 PATRON='[Pp]ython ([^ ]*/)?avatar\.py( |$)'

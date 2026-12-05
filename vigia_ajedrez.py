@@ -1,5 +1,5 @@
 """Observador de partidas de Lichess (ver instalar_vigia_ajedrez.py)."""
-import fcntl
+from plataforma import bloquear, desbloquear
 import json
 import os
 import re
@@ -181,7 +181,7 @@ def main():
     padre = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 0
     candado = open(os.path.join(BASE, ".vigia_ajedrez.lock"), "w")
     try:
-        fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        bloquear(candado, True)
     except OSError:
         return
     log("Vigia de ajedrez iniciado.")
