@@ -38,7 +38,7 @@ echo [3/4] Instalando componentes. La primera vez tarda...
 if errorlevel 1 goto :error
 
 echo [4/4] Creando acceso directo en el escritorio...
-powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\GEMMA OS.lnk'); $s.TargetPath='%~dp0.venv\Scripts\pythonw.exe'; $s.Arguments='lanzar.pyw'; $s.WorkingDirectory='%~dp0'; $s.IconLocation='%~dp0assets\gemma_os.ico'; $s.Save()" >> "%LOG%" 2>&1
+powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\GEMMA OS.lnk'); $s.TargetPath='%~dp0.venv\Scripts\pythonw.exe'; $s.Arguments='-X utf8 lanzar.pyw'; $s.WorkingDirectory='%~dp0'; $s.IconLocation='%~dp0assets\gemma_os.ico'; $s.Save()" >> "%LOG%" 2>&1
 
 echo.
 echo ==========================================

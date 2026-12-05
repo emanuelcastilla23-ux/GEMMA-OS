@@ -14,6 +14,18 @@ RAIZ = Path(__file__).resolve().parent
 os.chdir(RAIZ)
 sys.path.insert(0, str(RAIZ))
 
+# En Windows, reiniciar en modo UTF-8 (evita tildes rotas al leer archivos y procesos).
+if sys.platform.startswith("win") and not sys.flags.utf8_mode and not os.environ.get("GEMMA_UTF8"):
+    import subprocess
+    _env = dict(os.environ, GEMMA_UTF8="1")
+    subprocess.Popen(
+        [sys.executable, "-X", "utf8", str(RAIZ / "lanzar.pyw")],
+        env=_env,
+        cwd=str(RAIZ),
+        creationflags=0x08000000,
+    )
+    sys.exit(0)
+
 
 def _carpeta_log():
     if sys.platform.startswith("win"):

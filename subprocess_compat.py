@@ -14,6 +14,14 @@ def _process_kwargs(kwargs, os_name=None):
         # responde [WinError 233] al intentar usar stdin.
         if "stdin" not in options and "input" not in options:
             options["stdin"] = getattr(_subprocess, "DEVNULL", None)
+        # Salida en UTF-8: sin esto Windows decodifica con cp1252 (tildes rotas: Ã³).
+        if options.get("text") or options.get("universal_newlines") or "encoding" in options or "errors" in options:
+            options.setdefault("encoding", "utf-8")
+            options.setdefault("errors", "replace")
+        env = dict(options.get("env") or os.environ)
+        env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        options["env"] = env
     return options
 
 
