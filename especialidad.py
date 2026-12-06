@@ -19,6 +19,23 @@ _RE_JUR = re.compile(
 _cache = {"mtime": None, "secciones": {}}
 
 
+_NOMBRES_APP = ("radicados.json", "estado_vigilancia.json", "perfil_abogado.json", "generar_memorial.py")
+_RE_ARCHIVO = re.compile(r"(?<![\w/\\.~\-])([A-Za-z0-9_\-]+\.(?:json|py))\b")
+
+
+def _rutas_reales(texto):
+    """Pone la ruta real de la app en las instrucciones (en vez de ~/avatar/...)."""
+    texto = texto.replace("~/avatar/", BASE + os.sep)
+
+    def reemplazo(m):
+        nombre = m.group(1)
+        if nombre in _NOMBRES_APP or os.path.exists(os.path.join(BASE, nombre)):
+            return os.path.join(BASE, nombre)
+        return m.group(0)
+
+    return _RE_ARCHIVO.sub(reemplazo, texto)
+
+
 def _cargar():
     try:
         mtime = os.path.getmtime(ARCHIVO)
@@ -38,6 +55,7 @@ def _cargar():
                 buf.append(linea)
     if nombre:
         secciones[nombre] = "".join(buf).strip()
+    secciones = {k: _rutas_reales(v) for k, v in secciones.items()}
     _cache.update(mtime=mtime, secciones=secciones)
     return secciones
 
