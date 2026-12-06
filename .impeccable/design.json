@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T04:58:00-05:00",
+  "title": "Design System: GEMMA OS",
+  "extensions": {
+    "colorMeta": {
+      "obsidian-canvas": { "role": "neutral", "displayName": "Obsidian Canvas", "canonical": "#0A0E17", "tonalRamp": ["#060A12", "#0A0E17", "#0D1422", "#111827", "#162033", "#1E293B", "#334155", "#94A3B8"] },
+      "hud-surface": { "role": "neutral", "displayName": "HUD Card Surface", "canonical": "#111827", "tonalRamp": ["#0A0E17", "#111827", "#162033", "#1E293B", "#334155", "#475569", "#94A3B8", "#F1F5F9"] },
+      "primary": { "role": "primary", "displayName": "Electric Sky Cyan", "canonical": "#38BDF8", "tonalRamp": ["#082F49", "#0C4A6E", "#0284C7", "#0EA5E9", "#38BDF8", "#7DD3FC", "#BAE6FD", "#E0F2FE"] },
+      "emerald": { "role": "secondary", "displayName": "Verified Emerald", "canonical": "#10B981", "tonalRamp": ["#022C22", "#064E3B", "#047857", "#059669", "#10B981", "#34D399", "#6EE7B7", "#D1FAE5"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Hero headline only (Sora 800)." },
+      "headline": { "displayName": "Headline", "purpose": "Section headings h2 (Sora 700)." },
+      "body": { "displayName": "Body", "purpose": "Editorial prose (Public Sans 400)." },
+      "label": { "displayName": "Mono Label", "purpose": "CLI commands, Python paths, and 23-digit radicados (JetBrains Mono 600)." }
+    },
+    "shadows": [
+      { "name": "hud-elevation", "value": "0 22px 50px -14px rgba(2, 6, 23, 0.85), 0 8px 20px -8px rgba(2, 6, 23, 0.65)", "purpose": "Primary HUD window, architecture dossier, and live console elevation." }
+    ],
+    "motion": [
+      { "name": "ease-expo", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "HUD state transitions, carousel switching, and hover response." }
+    ],
+    "breakpoints": [
+      { "name": "lg", "value": "1060px" },
+      { "name": "sm", "value": "720px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Download Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "High-contrast cyan action button for downloading GEMMA OS.",
+      "html": "<a class=\"ds-btn-primary\" href=\"#\">Descargar GEMMA OS</a>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;gap:8px;min-height:45px;padding:11px 19px;border-radius:10px;background:#38BDF8;color:#06101D;font-weight:700;text-decoration:none;border:1px solid #38BDF8;transition:background-color 160ms cubic-bezier(0.16,1,0.3,1)}.ds-btn-primary:hover{background:#67D0FB}.ds-btn-primary:focus-visible{outline:2px solid #38BDF8;outline-offset:3px}"
+    },
+    {
+      "name": "Official Status Pill",
+      "kind": "chip",
+      "refersTo": "official-pill",
+      "description": "Emerald badge denoting the official GEMMA OS v1.0 release.",
+      "html": "<span class=\"ds-official-pill\"><span class=\"ds-dot\"></span>v1.0 · OFICIAL</span>",
+      "css": ".ds-official-pill{display:inline-flex;align-items:center;gap:7px;padding:4px 11.5px;border-radius:999px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.44);color:#34D399;font-family:JetBrains Mono,monospace;font-size:12px;font-weight:600}.ds-dot{width:7px;height:7px;border-radius:50%;background:#10B981}"
+    },
+    {
+      "name": "Pipeline Tab Node",
+      "kind": "nav",
+      "refersTo": "hud-panel",
+      "description": "Selectable subsystem tab in the 4-node architecture bar.",
+      "html": "<button class=\"ds-pipeline-node\" type=\"button\"><span class=\"ds-title\">Enrutador determinista</span><span class=\"ds-badge\">enrutador_intenciones.py</span></button>",
+      "css": ".ds-pipeline-node{display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:16px;border-radius:12px;background:#162033;border:1px solid #38BDF8;color:#F1F5F9;text-align:left;cursor:pointer}.ds-title{font-weight:700;font-size:15px}.ds-badge{font-family:JetBrains Mono,monospace;font-size:12px;color:#7DD3FC}"
+    },
+    {
+      "name": "Console Prompt Input",
+      "kind": "input",
+      "refersTo": "hud-panel",
+      "description": "Monospace command input for routing live commands.",
+      "html": "<input class=\"ds-console-input\" type=\"text\" value=\"descarga el último auto\" />",
+      "css": ".ds-console-input{min-height:44px;padding:9px 14px;background:#0D1422;border:1px solid #334155;border-radius:10px;color:#F1F5F9;font-family:JetBrains Mono,monospace;font-size:13.5px}.ds-console-input:focus-visible{outline:2px solid #38BDF8;outline-offset:3px;border-color:#38BDF8}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Obsidian Legal Instrument",
+    "overview": "GEMMA OS traduce la interfaz de escritorio Qt (ui_editorial/temas_ui.py, editorial_hud.py, command_deck.py) a una superficie web estática pensada para abogados litigantes, despachos y consultorios jurídicos. El sistema prioriza la legibilidad continua en salas de estudio y escritorios nocturnos mediante capas tonales en azul obsidiana profundo, divisores de 1px y controles interactivos que demuestran comportamiento real sin adornos SaaS ni gradientes morados.",
+    "keyCharacteristics": [
+      "Superficie obsidiana mate con separación por planos (#0A0E17 → #111827 → #0D1422).",
+      "Divisores hairline de 1px heredados de FichaHairlineHUD en lugar de tarjetas anidadas.",
+      "Tipografía editorial geométrica para títulos y voz de despacho, combinada con monoespaciada estrictamente técnica para comandos, rutas de módulos Python y radicados de 23 dígitos."
+    ],
+    "rules": [
+      { "name": "The Zero-Purple Rule", "body": "Quedan prohibidos los degradados morados o violetas, el texto en degradado y los brillos de neón sin desplazamiento; la identidad cromática vive exclusivamente entre obsidiana, cian y esmeralda.", "section": "colors" },
+      { "name": "The Single Official Signal Rule", "body": "La píldora esmeralda v1.0 · OFICIAL aparece una sola vez en el primer viewport para preservar su peso semántico.", "section": "colors" },
+      { "name": "The Functional Monospace Rule", "body": "La fuente monoespaciada se reserva para comandos (/razonamiento), nombres de archivo (radicados.json), rutas y radicados numéricos.", "section": "typography" },
+      { "name": "The No-Nested-Cards Rule", "body": "Dentro de un contenedor elevado (#111827), los sub-bloques usan pozos planos (#0D1422) o separadores hairline de 1px, nunca tarjetas apiladas con sombras múltiples.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do mantener contraste >= 4.5:1 usando #F1F5F9 o #94A3B8 sobre superficies obsidiana y #06101D sobre botones #38BDF8.",
+      "Do usar 1px solid #1E293B para dividir filas técnicas (FichaHairlineHUD, .dossier-row, .vault-row).",
+      "Do etiquetar datos ilustrativos en demos interactivas ([DEMO]) y conservar nombres reales de archivos del repositorio."
+    ],
+    "donts": [
+      "Don't introducir gradientes morados, texto con gradiente o bordes laterales gruesos (> 1px) en alertas o tarjetas.",
+      "Don't repetir el patrón visual de ventanas de macOS con tres puntos de colores en consolas; usar el indicador propio del HUD GEMMA OS.",
+      "Don't añadir prefijos tipo kicker/eyebrow sobre encabezados h1 o h2."
+    ]
+  }
+}

@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<!--
+  THESIS: GEMMA OS es una estación de trabajo jurídica local, no un chatbot genérico en la nube; la página demuestra su mecanismo en vivo desde el primer viewport mediante un panel HUD operativo y una consola de enrutamiento determinista.
+  OWN-WORLD: Obsidiana #0A0E17, paneles #111827, divisores hairline #1E293B / #334155, acento cian #38BDF8, píldora esmeralda #10B981 (● OFICIAL), Sora + Public Sans + JetBrains Mono. Sin degradados morados ni plantillas SaaS.
+  STORY: El abogado litigante entiende el valor de la orquestación local multi-motor, inspecciona los 4 subsistemas críticos en una línea horizontal de arquitectura, prueba comandos reales en la consola y descarga o clona verificando que radicados.json y .env permanecen aislados.
+  FIRST VIEWPORT: Barra HUD superior mínima + split 54/46 con H1 editorial, badge ● v1.0 · OFICIAL, CTAs (Descargar ZIP / GitHub) y vista previa interactiva del HUD con carrusel de 7 motores y stepper de 3 fases en reposo listo para simular.
+  FORM: Kinetic Signal Pipeline (Candidate 6 · seed 005f0482 · modo persuade), barra de arquitectura horizontal en 4 nodos + consola de comandos + matriz de despliegue/aislamiento.
+-->
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0A0E17">
+  <title>GEMMA OS v1.0 · Asistente Jurídico Local Multi-Motor</title>
+  <meta name="description" content="GEMMA OS: HUD de escritorio para abogados litigantes y despachos en Colombia. Enrutador determinista, 7 motores de IA, control /razonamiento, análisis por stdin y vigilancia en la Rama Judicial.">
+  <link rel="icon" type="image/svg+xml" href="assets/gemma-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Public+Sans:wght@400;500;600;700&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#contenido-principal">Saltar al contenido principal</a>
+
+  <header class="hud-topbar" role="banner">
+    <div class="container topbar-inner">
+      <a class="brand" href="#inicio" aria-label="GEMMA OS inicio">
+        <img class="brand-mark" src="assets/gemma-mark.svg" alt="" width="30" height="30">
+        <span class="brand-name">GEMMA OS</span>
+      </a>
+
+      <nav class="topbar-nav" aria-label="Navegación principal">
+        <a href="#arquitectura">Arquitectura</a>
+        <a href="#consola">Consola</a>
+        <a href="#instalacion">Instalación</a>
+        <a class="nav-repo" href="https://github.com/emanuelcastilla23-ux/GEMMA-OS" target="_blank" rel="noopener noreferrer">
+          <span>GitHub</span>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M5 11L11 5M11 5H6M11 5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="contenido-principal">
+    <!-- SECCIÓN 1: HERO HUD -->
+    <section id="inicio" class="hero-section" aria-labelledby="hero-title">
+      <div class="hero-grid-backdrop" aria-hidden="true"></div>
+      <div class="container hero-layout">
+        <div class="hero-copy">
+          <div class="hero-status-strip">
+            <span class="official-pill" aria-label="Versión oficial 1.0">
+              <span class="official-dot" aria-hidden="true"></span>
+              <span>v1.0 · OFICIAL</span>
+            </span>
+          </div>
+
+          <h1 id="hero-title" class="hero-title">
+            Tu despacho jurídico, orquestado en local.
+          </h1>
+
+          <p class="hero-lead">
+            <strong>GEMMA OS</strong> integra un enrutador determinista sin LLM, vigilancia automatizada de la Rama Judicial y un carrusel de 7 motores de IA en una ventana HUD nativa. Tus expedientes, radicados y claves permanecen aislados en tu equipo.
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/emanuelcastilla23-ux/GEMMA-OS/archive/refs/heads/main.zip" download>
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M10 3.5V12.5M10 12.5L6.5 9M10 12.5L13.5 9M4 15.5H16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>Descargar GEMMA OS</span>
+            </a>
+
+            <a class="btn btn-secondary" href="https://github.com/emanuelcastilla23-ux/GEMMA-OS" target="_blank" rel="noopener noreferrer">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+              </svg>
+              <span>GitHub · GEMMA-OS</span>
+            </a>
+
+            <a class="btn-link" href="#instalacion">
+              <span>Instalación</span>
+              <span aria-hidden="true">↓</span>
+            </a>
+          </div>
+
+          <dl class="hero-specs" aria-label="Especificaciones clave del sistema">
+            <div class="spec-row">
+              <dt>Enrutador local</dt>
+              <dd><code>enrutador_intenciones.py</code> sin costo de tokens</dd>
+            </div>
+            <div class="spec-row">
+              <dt>7 motores</dt>
+              <dd class="engine-inline-list">
+                <span>Auto</span>, <span>Codex</span>, <span>GitHub Copilot</span>, <span>Antigravity</span>, <span>OpenCode</span>, <span>Gemini</span>, <span>DeepSeek</span>
+              </dd>
+            </div>
+            <div class="spec-row">
+              <dt>Aislamiento</dt>
+              <dd><code>radicados.json</code> y <code>.env</code> excluidos de Git</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- VISTA PREVIA INTERACTIVA DEL PANEL HUD -->
+        <aside class="hud-preview-shell" aria-label="Vista previa interactiva del panel HUD de GEMMA OS">
+          <div class="hud-window">
+            <div class="hud-window-head">
+              <div class="hud-identity">
+                <span class="aura-core" id="hud-aura" aria-hidden="true"></span>
+                <span class="hud-brand-label">GEMMA OS</span>
+                <span class="hud-state-tag" id="hud-state-tag">EN REPOSO</span>
+              </div>
+
+              <div class="hud-controls-mini">
+                <button type="button" class="hud-ctrl-btn" id="hud-reasoning-btn" aria-label="Cambiar nivel de razonamiento">
+                  <span class="hud-ctrl-key">/razonamiento</span>
+                  <span class="hud-ctrl-val" id="hud-reasoning-value">medium</span>
+                </button>
+                <button type="button" class="hud-ctrl-btn hud-ctrl-btn--action" id="hud-simulate-btn">
+                  Simular turno
+                </button>
+              </div>
+            </div>
+
+            <!-- Carrusel de 7 motores -->
+            <div class="engine-carousel" role="region" aria-label="Carrusel de 7 motores de IA" tabindex="0">
+              <div class="engine-carousel-meta">
+                <span class="engine-meta-label">CARRUSEL DE MOTORES</span>
+                <span class="engine-counter" id="engine-counter">01 / 07</span>
+              </div>
+
+              <div class="engine-stage">
+                <button type="button" class="carousel-arrow" id="engine-prev" aria-label="Motor anterior">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+
+                <div class="engine-slots" id="engine-slots" role="listbox" aria-label="Selector de motor">
+                  <button type="button" class="engine-pill engine-pill--side" id="slot-prev" tabindex="-1">DeepSeek</button>
+                  <button type="button" class="engine-pill engine-pill--active" id="slot-active" aria-selected="true">
+                    <span class="engine-dot" id="slot-active-dot" aria-hidden="true"></span>
+                    <span id="slot-active-name">Auto</span>
+                  </button>
+                  <button type="button" class="engine-pill engine-pill--side" id="slot-next" tabindex="-1">Codex</button>
+                </div>
+
+                <button type="button" class="carousel-arrow" id="engine-next" aria-label="Siguiente motor">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="engine-bars" id="engine-bars" role="tablist" aria-label="Seleccionar motor por índice"></div>
+            </div>
+
+            <!-- FichaHairlineHUD -->
+            <div class="ficha-hairline" aria-live="polite">
+              <div class="ficha-row">
+                <span class="ficha-key">MOTOR ACTIVO</span>
+                <span class="ficha-val ficha-val--accent" id="ficha-motor">Auto</span>
+              </div>
+              <div class="ficha-row">
+                <span class="ficha-key">PERFIL</span>
+                <span class="ficha-val" id="ficha-perfil">Enrutamiento inteligente según complejidad</span>
+              </div>
+              <div class="ficha-row">
+                <span class="ficha-key">ESFUERZO / CANAL</span>
+                <span class="ficha-val mono-inline" id="ficha-canal">medium · Codex → fallback OpenCode</span>
+              </div>
+            </div>
+
+            <!-- Stepper de telemetría (01 -> 02 -> 03), en reposo hasta simular -->
+            <div class="hud-stepper" id="hud-stepper" aria-label="Fases de procesamiento del HUD">
+              <div class="stepper-node" data-step="0">
+                <span class="stepper-dot" aria-hidden="true"></span>
+                <span>01 · ANÁLISIS</span>
+              </div>
+              <div class="stepper-node" data-step="1">
+                <span class="stepper-dot" aria-hidden="true"></span>
+                <span>02 · MOTOR IA</span>
+              </div>
+              <div class="stepper-node" data-step="2">
+                <span class="stepper-dot" aria-hidden="true"></span>
+                <span>03 · SÍNTESIS</span>
+              </div>
+            </div>
+
+            <!-- Mini registro de sesión HUD (sincronizado con ENGINES[0].note) -->
+            <div class="hud-transcript" aria-live="polite">
+              <div class="hud-msg-head">
+                <span class="hud-msg-tag">DEMO INTERACTIVA · PANEL HUD</span>
+                <span class="hud-msg-mode" id="hud-msg-mode">motor: auto · esfuerzo medium</span>
+              </div>
+              <p class="hud-msg-body" id="hud-msg-body">
+                Selecciona Codex como motor principal y cambia automáticamente a OpenCode si detecta límite de cuota o sesión pausada.
+              </p>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- SECCIÓN 2: ARQUITECTURA Y CAPACIDADES (PIPELINE HORIZONTAL + DOSSIER ANCHO) -->
+    <section id="arquitectura" class="section-band" aria-labelledby="arch-title">
+      <div class="container">
+        <div class="section-intro">
+          <h2 id="arch-title" class="section-title">
+            Arquitectura de control determinista antes de tocar un modelo
+          </h2>
+          <p class="section-lead">
+            En lugar de delegar todo a un prompt genérico, GEMMA OS separa la clasificación de intenciones, el esfuerzo de razonamiento, la lectura de archivos y la consulta judicial en módulos auditables.
+          </p>
+        </div>
+
+        <div class="pipeline-stage">
+          <div class="pipeline-tabs" role="tablist" aria-label="Subsistemas de arquitectura de GEMMA OS">
+            <button type="button" class="pipeline-node is-active" role="tab" aria-selected="true" aria-controls="arch-panel" data-arch="enrutador">
+              <span class="pipeline-node-title">Enrutador determinista</span>
+              <span class="pipeline-node-badge">enrutador_intenciones.py</span>
+            </button>
+
+            <button type="button" class="pipeline-node" role="tab" aria-selected="false" aria-controls="arch-panel" data-arch="razonamiento">
+              <span class="pipeline-node-title">Control de razonamiento</span>
+              <span class="pipeline-node-badge">/razonamiento low|medium|high</span>
+            </button>
+
+            <button type="button" class="pipeline-node" role="tab" aria-selected="false" aria-controls="arch-panel" data-arch="stdin">
+              <span class="pipeline-node-title">Adjuntos seguros por stdin</span>
+              <span class="pipeline-node-badge">adjuntos.py + motor.py</span>
+            </button>
+
+            <button type="button" class="pipeline-node" role="tab" aria-selected="false" aria-controls="arch-panel" data-arch="rama">
+              <span class="pipeline-node-title">Vigilancia Rama Judicial</span>
+              <span class="pipeline-node-badge">vigilancia_rama.py + descargar_rama.py</span>
+            </button>
+          </div>
+
+          <div class="arch-dossier" id="arch-panel" role="tabpanel" aria-live="polite">
+            <div class="dossier-header">
+              <div>
+                <h3 class="dossier-title" id="dossier-title">Enrutador local determinista</h3>
+                <p class="dossier-subtitle" id="dossier-subtitle">Clasificación previa libre de E/S que evita que un módulo secuestre el turno de otro.</p>
+              </div>
+              <span class="dossier-module" id="dossier-module">enrutador_intenciones.py</span>
+            </div>
+
+            <div class="dossier-columns">
+              <div class="dossier-hairline" id="dossier-specs">
+                <div class="dossier-row">
+                  <span class="dossier-key">Función central</span>
+                  <span class="dossier-val"><code>clasificar_intencion(texto)</code> → <code>interceptar_chat(texto, interceptores)</code></span>
+                </div>
+                <div class="dossier-row">
+                  <span class="dossier-key">Mecanismo</span>
+                  <span class="dossier-val">Normaliza tildes con Unicode NFD y evalúa jerarquía explícita: reglas y <code>/grill-me</code> antes de trámites (<code>generar_memorial</code>, <code>conciliacion</code>, <code>terminos_rama</code>, <code>vigilancia_rama</code>).</span>
+                </div>
+                <div class="dossier-row">
+                  <span class="dossier-key">Guardas reales</span>
+                  <span class="dossier-val"><code>generar_memorial</code> exige objeto + verbo de acción (<code>_RE_ACCION</code>), y <code>_RE_EXPLICACION</code> protege preguntas informativas de conciliación para cederlas al motor general.</span>
+                </div>
+              </div>
+
+              <div class="dossier-interactive" id="dossier-interactive">
+                <div class="dossier-code-bar">
+                  <span class="code-label">TRAZA DE EJECUCIÓN REAL</span>
+                  <span class="code-tag" id="dossier-tag">0 ms · sin red</span>
+                </div>
+                <pre class="dossier-code" id="dossier-code"><code># Pipeline en enrutador_intenciones.py
+t = _normalizar(original)  # NFD + sin diacríticos
+if _RE_REGLA_NUEVA.search(original): return "reglas_permanentes"
+if _RE_GRILL.match(original):        return "modo_interrogatorio"
+if tiene_objeto_memorial and _RE_ACCION.search(t):
+    return "generar_memorial"
+if tiene_clave_conciliacion and not _RE_EXPLICACION.match(t):
+    return "conciliacion"</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN 3: CONSOLA DE COMANDOS EN VIVO -->
+    <section id="consola" class="section-band section-band--alt" aria-labelledby="console-title">
+      <div class="container">
+        <div class="section-intro">
+          <h2 id="console-title" class="section-title">
+            Consola de comandos en vivo
+          </h2>
+          <p class="section-lead">
+            Selecciona una orden real del consultorio o escribe la tuya para observar qué módulo de GEMMA OS la intercepta, qué archivo local toca y qué respuesta produce. Los radicados mostrados son ejemplos sintéticos de demostración.
+          </p>
+        </div>
+
+        <div class="console-bench">
+          <div class="console-inputs">
+            <div class="prompt-group-label">EJEMPLOS REALES DEL CONSULTORIO</div>
+            <div class="prompt-list" id="preset-commands">
+              <button type="button" class="prompt-chip is-selected" data-cmd="descarga el último auto">
+                <span class="prompt-chip-cmd">descarga el último auto</span>
+                <span class="prompt-chip-hint">descargar_rama.py · portal publicaciones procesales</span>
+              </button>
+
+              <button type="button" class="prompt-chip" data-cmd="/razonamiento high">
+                <span class="prompt-chip-cmd">/razonamiento high</span>
+                <span class="prompt-chip-hint">motor.py · actualiza razonamiento_motores.json</span>
+              </button>
+
+              <button type="button" class="prompt-chip" data-cmd="agrega el radicado 13001311000720260057000 de Rita Petrona en el Juzgado 007 de Familia de Cartagena">
+                <span class="prompt-chip-cmd">agrega el radicado 13001311000720260057000 de Rita Petrona en el Juzgado 007 de Familia de Cartagena</span>
+                <span class="prompt-chip-hint">gestion_radicados.py · extrae 23 dígitos, despacho y cliente</span>
+              </button>
+
+              <button type="button" class="prompt-chip" data-cmd="elabora un impulso procesal para el radicado 13001311000720260057000">
+                <span class="prompt-chip-cmd">elabora un impulso procesal para el radicado 13001311000720260057000</span>
+                <span class="prompt-chip-hint">enrutador_intenciones.py → generar_memorial.py</span>
+              </button>
+
+              <button type="button" class="prompt-chip" data-cmd="calcula términos procesales desde el 2026-12-01 por 5 días hábiles">
+                <span class="prompt-chip-cmd">calcula términos procesales desde el 2026-12-01 por 5 días hábiles</span>
+                <span class="prompt-chip-hint">enrutador_intenciones.py → terminos_rama.py</span>
+              </button>
+
+              <button type="button" class="prompt-chip" data-cmd="¿qué dice el auto adjunto en el PDF?">
+                <span class="prompt-chip-cmd">¿qué dice el auto adjunto en el PDF?</span>
+                <span class="prompt-chip-hint">adjuntos.py + motor.py · lectura vía stdin</span>
+              </button>
+            </div>
+
+            <form class="console-form" id="console-form">
+              <label class="sr-only" for="console-custom-input">Escribe un comando para probar el enrutador de GEMMA OS</label>
+              <input
+                id="console-custom-input"
+                class="console-input"
+                type="text"
+                value="descarga el último auto"
+                placeholder="Ej: /razonamiento low, revisa mis procesos, redacta memorial..."
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <button type="submit" class="btn btn-primary btn-sm">Enrutar</button>
+            </form>
+          </div>
+
+          <div class="console-screen" aria-live="polite">
+            <div class="console-screen-head">
+              <div class="console-hud-sigil">
+                <span class="hud-signal-dot" aria-hidden="true"></span>
+                <span class="console-screen-title">ENRUTADOR HUD · SIMULACIÓN DETERMINISTA</span>
+              </div>
+              <span class="console-latency" id="console-latency">01 → 02 → 03</span>
+            </div>
+
+            <div class="console-trace">
+              <div class="trace-cell">
+                <span class="trace-label">CLASIFICADOR</span>
+                <span class="trace-value" id="trace-classifier">vigilancia_rama / descargar_rama</span>
+              </div>
+              <div class="trace-cell">
+                <span class="trace-label">MÓDULO DESTINO</span>
+                <span class="trace-value trace-value--cyan" id="trace-module">descargar_rama.py</span>
+              </div>
+              <div class="trace-cell">
+                <span class="trace-label">MOTOR · ESFUERZO</span>
+                <span class="trace-value" id="trace-engine">Auto · medium</span>
+              </div>
+              <div class="trace-cell">
+                <span class="trace-label">DATOS LOCALES</span>
+                <span class="trace-value trace-value--emerald" id="trace-storage">radicados.json → Descargas_Rama/</span>
+              </div>
+            </div>
+
+            <div class="console-output-wrap">
+              <div class="console-prompt-echo">
+                <span class="echo-sigil">&gt;</span>
+                <span id="console-echo">descarga el último auto</span>
+              </div>
+              <pre class="console-output" id="console-output"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN 4: INSTALACIÓN RÁPIDA Y PRIVACIDAD -->
+    <section id="instalacion" class="section-band" aria-labelledby="install-title">
+      <div class="container">
+        <div class="section-intro">
+          <h2 id="install-title" class="section-title">
+            Instalación en minutos y aislamiento estricto de datos
+          </h2>
+          <p class="section-lead">
+            Requiere Python 3.11 a 3.13 y entorno virtual aislado. El repositorio solo distribuye el código fuente del HUD; tus clientes, radicados y credenciales nunca suben a GitHub.
+          </p>
+        </div>
+
+        <div class="deploy-grid">
+          <div class="deploy-pane">
+            <div class="deploy-pane-head">
+              <h3>Despliegue rápido por sistema</h3>
+              <div class="os-tabs" role="tablist" aria-label="Elegir sistema operativo">
+                <button type="button" class="os-tab is-active" role="tab" aria-selected="true" data-os="linux">Linux</button>
+                <button type="button" class="os-tab" role="tab" aria-selected="false" data-os="macos">macOS</button>
+                <button type="button" class="os-tab" role="tab" aria-selected="false" data-os="windows">Windows</button>
+              </div>
+            </div>
+
+            <ol class="install-steps" id="install-steps">
+              <li class="install-step">
+                <div class="step-head">
+                  <span class="step-title">1. Clonar el repositorio oficial</span>
+                  <button type="button" class="copy-btn" data-copy="git clone https://github.com/emanuelcastilla23-ux/GEMMA-OS.git && cd GEMMA-OS">Copiar</button>
+                </div>
+                <pre class="step-code"><code>git clone https://github.com/emanuelcastilla23-ux/GEMMA-OS.git &amp;&amp; cd GEMMA-OS</code></pre>
+              </li>
+              <li class="install-step">
+                <div class="step-head">
+                  <span class="step-title" id="install-step-2-title">2. Crear entorno virtual e instalar dependencias Python</span>
+                  <button type="button" class="copy-btn" id="install-copy-2" data-copy="python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt">Copiar</button>
+                </div>
+                <pre class="step-code"><code id="install-cmd-2">python3 -m venv venv &amp;&amp; source venv/bin/activate &amp;&amp; pip install -r requirements.txt</code></pre>
+              </li>
+              <li class="install-step">
+                <div class="step-head">
+                  <span class="step-title" id="install-step-3-title">3. Iniciar el HUD dentro del entorno virtual</span>
+                  <button type="button" class="copy-btn" id="install-copy-3" data-copy="source venv/bin/activate && ./abrir.sh">Copiar</button>
+                </div>
+                <pre class="step-code"><code id="install-cmd-3">source venv/bin/activate &amp;&amp; ./abrir.sh</code></pre>
+              </li>
+            </ol>
+
+            <div class="req-strip">
+              <span class="req-item"><code>PySide6==6.12.0</code> · UI HUD</span>
+              <span class="req-item"><code>PyMuPDF</code> · PDF y OCR visual</span>
+              <span class="req-item"><code>python-docx</code> · Memoriales .docx</span>
+              <span class="req-item"><code>faster-whisper</code> · Voz local</span>
+            </div>
+          </div>
+
+          <div class="privacy-pane">
+            <div class="deploy-pane-head">
+              <h3>Aislamiento garantizado por <code>.gitignore</code></h3>
+              <span class="mono-chip">LOCAL ONLY</span>
+            </div>
+
+            <p class="privacy-desc">
+              El archivo <code>.gitignore</code> bloquea desde el primer commit cualquier dato personal, procesal o credencial generada durante el uso del consultorio.
+            </p>
+
+            <div class="vault-table" role="table" aria-label="Separación entre archivos privados locales y código público">
+              <div class="vault-row vault-row--head" role="row">
+                <span role="columnheader">Archivo / carpeta</span>
+                <span role="columnheader">Contenido</span>
+                <span role="columnheader">Estado en Git</span>
+              </div>
+              <div class="vault-row" role="row">
+                <span role="cell" data-label="Archivo"><code>radicados.json</code></span>
+                <span role="cell" data-label="Contenido">Expedientes de 23 dígitos, juzgados, clientes y novedades</span>
+                <span role="cell" data-label="Estado en Git" class="vault-status vault-status--isolated">Aislado local</span>
+              </div>
+              <div class="vault-row" role="row">
+                <span role="cell" data-label="Archivo"><code>.env</code> / <code>.env.*</code></span>
+                <span role="cell" data-label="Contenido">Claves de API y variables sensibles del equipo</span>
+                <span role="cell" data-label="Estado en Git" class="vault-status vault-status--isolated">Aislado local</span>
+              </div>
+              <div class="vault-row" role="row">
+                <span role="cell" data-label="Archivo"><code>historial_chat.json</code></span>
+                <span role="cell" data-label="Contenido">Conversaciones, consultas y sesiones de trabajo</span>
+                <span role="cell" data-label="Estado en Git" class="vault-status vault-status--isolated">Aislado local</span>
+              </div>
+              <div class="vault-row" role="row">
+                <span role="cell" data-label="Archivo"><code>reglas_permanentes.json</code></span>
+                <span role="cell" data-label="Contenido">Instrucciones personalizadas y perfil del abogado</span>
+                <span role="cell" data-label="Estado en Git" class="vault-status vault-status--isolated">Aislado local</span>
+              </div>
+              <div class="vault-row" role="row">
+                <span role="cell" data-label="Archivo"><code>*.py</code> · <code>ui_editorial/</code></span>
+                <span role="cell" data-label="Contenido">Código del HUD, enrutador, motores y <code>.env.example</code></span>
+                <span role="cell" data-label="Estado en Git" class="vault-status vault-status--repo">Público en repo</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/gemma-mark.svg" alt="" width="24" height="24">
+        <span>GEMMA OS · v1.0</span>
+      </div>
+      <p class="footer-note">
+        Los radicados y salidas de la consola web son simulaciones de demostración basadas en la arquitectura real del repositorio.
+      </p>
+      <div class="footer-links">
+        <a href="https://github.com/emanuelcastilla23-ux/GEMMA-OS" target="_blank" rel="noopener noreferrer">Repositorio GitHub</a>
+        <a href="https://github.com/emanuelcastilla23-ux/GEMMA-OS/archive/refs/heads/main.zip" download>Descargar ZIP</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

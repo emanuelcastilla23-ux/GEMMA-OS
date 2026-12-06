@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Emblema oficial de GEMMA OS">
+  <defs>
+    <linearGradient id="gemma-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#060A12"/>
+    </linearGradient>
+    <linearGradient id="gemma-ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="456" height="456" rx="116" fill="url(#gemma-bg)" stroke="#334155" stroke-width="10"/>
+  <circle cx="256" cy="256" r="154" fill="none" stroke="url(#gemma-ring)" stroke-width="16" stroke-dasharray="680 280" stroke-linecap="round"/>
+  <circle cx="384" cy="144" r="14" fill="#10B981"/>
+  <polygon points="256,148 288,224 364,256 288,288 256,364 224,288 148,256 224,224" fill="#F0F9FF"/>
+</svg>
