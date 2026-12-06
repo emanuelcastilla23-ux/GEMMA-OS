@@ -1,6 +1,12 @@
 (() => {
   "use strict";
 
+  const REPO_SLUG = "emanuelcastilla23-ux/GEMMA-OS";
+  const DEFAULT_VERSION = "1.0.6";
+  const GITHUB_API_HEADERS = {
+    Accept: "application/vnd.github+json"
+  };
+
   const ENGINES = [
     {
       name: "Auto",
@@ -737,8 +743,144 @@ return {
     });
   });
 
+  // Dynamic Version & Release Resolution
+  const officialPill = document.getElementById("official-pill");
+  const officialVersionText = document.getElementById("official-version-text");
+  const releaseLink = document.getElementById("release-link");
+  const heroDownloadBtn = document.getElementById("hero-download-btn");
+  const footerBrandVersion = document.getElementById("footer-brand-version");
+
+  function cleanVersion(raw) {
+    if (typeof raw !== "string") return "";
+    const trimmed = raw.trim().replace(/^v+/i, "");
+    return /^\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$/.test(trimmed) ? trimmed : "";
+  }
+
+  function applyVersion(version) {
+    const clean = cleanVersion(version) || DEFAULT_VERSION;
+    const pillLabel = `v${clean} · OFICIAL`;
+    const footerLabel = `GEMMA OS · v${clean}`;
+    const pageTitle = `GEMMA OS v${clean} · Asistente Jurídico Local Multi-Motor`;
+
+    if (officialVersionText && officialVersionText.textContent !== pillLabel) {
+      officialVersionText.textContent = pillLabel;
+    }
+    if (officialPill) {
+      officialPill.setAttribute("aria-label", `Versión oficial ${clean}`);
+    }
+    if (footerBrandVersion && footerBrandVersion.textContent !== footerLabel) {
+      footerBrandVersion.textContent = footerLabel;
+    }
+    if (document.title !== pageTitle) {
+      document.title = pageTitle;
+    }
+  }
+
+  function applyReleaseMetadata(release, cleanVer) {
+    if (!release || typeof release !== "object") return;
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+    const zipAsset = assets.find(
+      (asset) =>
+        asset &&
+        typeof asset.name === "string" &&
+        asset.name.toLowerCase().endsWith(".zip") &&
+        typeof asset.browser_download_url === "string"
+    );
+    const hasNotes = typeof release.body === "string" && release.body.trim().length > 0;
+    const releaseUrl = typeof release.html_url === "string" ? release.html_url : "";
+
+    if (zipAsset && heroDownloadBtn) {
+      heroDownloadBtn.href = zipAsset.browser_download_url;
+    }
+
+    if (!releaseLink) return;
+    if (zipAsset && releaseUrl && hasNotes) {
+      releaseLink.href = releaseUrl;
+      releaseLink.textContent = `Notas v${cleanVer} ↗`;
+      releaseLink.title = `Ver notas del release v${cleanVer}`;
+      releaseLink.removeAttribute("download");
+      releaseLink.hidden = false;
+    } else if (zipAsset) {
+      releaseLink.href = zipAsset.browser_download_url;
+      releaseLink.textContent = `Release .zip · v${cleanVer}`;
+      releaseLink.title = `Descargar paquete oficial v${cleanVer} (.zip)`;
+      releaseLink.setAttribute("download", "");
+      releaseLink.hidden = false;
+    } else if (releaseUrl) {
+      releaseLink.href = releaseUrl;
+      releaseLink.textContent = hasNotes ? `Notas v${cleanVer} ↗` : `Release v${cleanVer} ↗`;
+      releaseLink.title = `Ver release v${cleanVer} en GitHub`;
+      releaseLink.removeAttribute("download");
+      releaseLink.hidden = false;
+    }
+  }
+
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
+    if (typeof AbortController !== "function") {
+      return fetch(url, options);
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  async function syncDynamicVersion() {
+    try {
+      const releaseRes = await fetchWithTimeout(
+        `https://api.github.com/repos/${REPO_SLUG}/releases/latest`,
+        { headers: GITHUB_API_HEADERS }
+      );
+
+      if (releaseRes.ok) {
+        const release = await releaseRes.json();
+        const ver = cleanVersion(release && release.tag_name);
+        if (ver) {
+          applyVersion(ver);
+          applyReleaseMetadata(release, ver);
+          return;
+        }
+      }
+
+      if (releaseRes.status === 404) {
+        const tagsRes = await fetchWithTimeout(
+          `https://api.github.com/repos/${REPO_SLUG}/tags`,
+          { headers: GITHUB_API_HEADERS }
+        );
+        if (tagsRes.ok) {
+          const tags = await tagsRes.json();
+          const firstTagName = Array.isArray(tags) && tags.length > 0 ? tags[0].name : "";
+          const ver = cleanVersion(firstTagName);
+          if (ver) {
+            applyVersion(ver);
+            return;
+          }
+        }
+      }
+    } catch (_err) {
+      // Silencio ante límite de API o entorno sin red; usa respaldo local.
+    }
+
+    try {
+      const localRes = await fetchWithTimeout("./version.json", { cache: "no-store" }, 3000);
+      if (localRes.ok) {
+        const localData = await localRes.json();
+        const ver = cleanVersion(localData && localData.version);
+        if (ver) {
+          applyVersion(ver);
+        }
+      }
+    } catch (_err) {
+      // Mantiene el fallback estático de index.html (DEFAULT_VERSION).
+    }
+  }
+
   // Initialize UI
   updateHudView();
   renderArchTopic("enrutador");
   executeConsole(state.lastCommand);
+  syncDynamicVersion();
 })();

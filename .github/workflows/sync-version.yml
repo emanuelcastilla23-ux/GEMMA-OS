@@ -1,0 +1,166 @@
+name: Sincronizar versión en landing
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  sync-version:
+    runs-on: ubuntu-latest
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Asegurar rama main en eventos de tag
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            git fetch origin main
+            git checkout -B main origin/main
+          fi
+
+      - name: Resolver versión y actualizar docs/
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          SEMVER_RE = re.compile(r"^\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$")
+
+          def clean(raw: str) -> str:
+              s = (raw or "").strip().lstrip("vV")
+              return s if SEMVER_RE.match(s) else ""
+
+          def key(ver: str):
+              core = re.split(r"[-+]", ver, maxsplit=1)[0]
+              nums = tuple(int(p) for p in core.split("."))
+              is_stable = 1 if "-" not in ver else 0
+              return (nums, is_stable, ver)
+
+          candidates = []
+
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/"):
+              v = clean(ref[len("refs/tags/"):])
+              if v:
+                  candidates.append(v)
+
+          try:
+              out = subprocess.check_output(
+                  ["git", "tag", "-l", "v*", "--sort=-v:refname"],
+                  text=True,
+              )
+              for line in out.splitlines():
+                  v = clean(line)
+                  if v:
+                      candidates.append(v)
+                      break
+          except Exception:
+              pass
+
+          version_file = Path("VERSION")
+          if version_file.exists():
+              v = clean(version_file.read_text(encoding="utf-8"))
+              if v:
+                  candidates.append(v)
+
+          for py_name in ("actualizacion.py", "avatar.py"):
+              py_path = Path(py_name)
+              if py_path.exists():
+                  txt = py_path.read_text(encoding="utf-8", errors="ignore")
+                  m = re.search(
+                      r'^\s*(?:__version__|VERSION_ACTUAL)\s*=\s*["\']v?([^"\']+)["\']',
+                      txt,
+                      re.MULTILINE,
+                  )
+                  if m:
+                      v = clean(m.group(1))
+                      if v:
+                          candidates.append(v)
+
+          if not candidates:
+              raise SystemExit("No se encontró ninguna versión válida.")
+
+          target = max(candidates, key=key)
+          print(f"Versión resuelta: {target}")
+
+          if version_file.exists():
+              expected_ver_txt = f"{target}\n"
+              if version_file.read_text(encoding="utf-8") != expected_ver_txt:
+                  version_file.write_text(expected_ver_txt, encoding="utf-8")
+
+          vjson_path = Path("docs/version.json")
+          vjson_expected = json.dumps({"version": target}, indent=2) + "\n"
+          if not vjson_path.exists() or vjson_path.read_text(encoding="utf-8") != vjson_expected:
+              vjson_path.write_text(vjson_expected, encoding="utf-8")
+
+          html_path = Path("docs/index.html")
+          html = html_path.read_text(encoding="utf-8")
+          new_html = html
+          new_html = re.sub(
+              r"(badge ● )v[0-9]+(?:\.[0-9]+)+(?:[-+][\w.-]+)?( · OFICIAL)",
+              rf"\g<1>v{target}\g<2>",
+              new_html,
+          )
+          new_html = re.sub(
+              r"(<title>GEMMA OS )v[0-9]+(?:\.[0-9]+)+(?:[-+][\w.-]+)?( · [^<]+</title>)",
+              rf"\g<1>v{target}\g<2>",
+              new_html,
+          )
+          new_html = re.sub(
+              r'(id="official-pill"\s+aria-label="Versión oficial )[^"]+(")',
+              rf"\g<1>{target}\g<2>",
+              new_html,
+          )
+          new_html = re.sub(
+              r'(<span id="official-version-text">)v[0-9]+(?:\.[0-9]+)+(?:[-+][\w.-]+)?( · OFICIAL</span>)',
+              rf"\g<1>v{target}\g<2>",
+              new_html,
+          )
+          new_html = re.sub(
+              r'(<span id="footer-brand-version">GEMMA OS · )v[0-9]+(?:\.[0-9]+)+(?:[-+][\w.-]+)?(</span>)',
+              rf"\g<1>v{target}\g<2>",
+              new_html,
+          )
+          if new_html != html:
+              html_path.write_text(new_html, encoding="utf-8")
+
+          app_path = Path("docs/app.js")
+          if app_path.exists():
+              app_js = app_path.read_text(encoding="utf-8")
+              new_app_js = re.sub(
+                  r'(const DEFAULT_VERSION\s*=\s*")[^"]+(";)',
+                  rf"\g<1>{target}\g<2>",
+                  app_js,
+              )
+              if new_app_js != app_js:
+                  app_path.write_text(new_app_js, encoding="utf-8")
+          PY
+
+      - name: Commit y push si la versión cambió
+        shell: bash
+        run: |
+          if [ -z "$(git status --porcelain -- VERSION docs/version.json docs/index.html docs/app.js)" ]; then
+            echo "Sin cambios de versión; no se realiza commit."
+            exit 0
+          fi
+          VER=$(python3 -c 'import json; print(json.load(open("docs/version.json"))["version"])')
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add VERSION docs/version.json docs/index.html docs/app.js
+          git commit -m "chore(docs): sincronizar versión v${VER}"
+          git pull --rebase origin main
+          git push origin HEAD:main

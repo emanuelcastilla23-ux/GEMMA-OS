@@ -61,6 +61,9 @@ def version_local():
         return "0.0.0"
 
 
+__version__ = version_local()
+
+
 def _tupla(v):
     return tuple(int(x) for x in re.findall(r"\d+", v)) or (0,)
 

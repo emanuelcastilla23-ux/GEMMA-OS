@@ -22,19 +22,19 @@ A diferencia de chats web genéricos en la nube, GEMMA OS ejecuta clasificación
 
 - Aplicación de escritorio Python (`PySide6`, `PyMuPDF`, `python-docx`, `faster-whisper`) con ventana HUD obsidiana (`#0A0E17` / `#0B101B`), tarjetas `#111827` / `#111927`, bordes `#1E293B` / `#334155` y acentos cian `#38BDF8` y esmeralda `#10B981`.
 - Datos sensibles y procesales del despacho (`radicados.json`, `.env`, `historial_chat.json`, `perfil_abogado.json`, `reglas_permanentes.json`) aislados localmente mediante `.gitignore`.
-- Repositorio oficial en GitHub: `emanuelcastilla23-ux/GEMMA-OS` (versión `1.0.6`, etiquetada en la landing como `v1.0 · OFICIAL`).
+- Repositorio oficial en GitHub: `emanuelcastilla23-ux/GEMMA-OS` (versión `1.0.6`, etiquetada en la landing como `v1.0.6 · OFICIAL` con detección automática de releases y tags).
 
 ## Capabilities and Constraints
 
 - **Estática y lista para GitHub Pages:** HTML5, CSS3 y JavaScript moderno sin frameworks pesados ni build steps obligatorios; alojada en `/docs`.
 - **Identidad visual obligatoria:** Fondo obsidiana `#0A0E17`, tarjetas `#111827`, bordes `#1E293B` / `#334155`, acentos cian `#38BDF8` y esmeralda `#10B981` (`● OFICIAL`), tipografía editorial sans-serif combinada con monoespaciada para comandos y radicados de 23 dígitos. Sin degradados morados genéricos ni plantillas SaaS estándar.
-- **Cuatro secciones obligatorias:** (1) Hero HUD con badge `v1.0 · OFICIAL`, enlaces a GitHub y descarga ZIP (`archive/refs/heads/main.zip`) + `#instalacion`, y vista previa interactiva del panel HUD con carrusel de 7 motores; (2) Arquitectura y Capacidades (`enrutador_intenciones.py`, `/razonamiento`, `stdin` para adjuntos, vigilancia/descarga Rama Judicial); (3) Consola de Comandos en Vivo interactiva con ejemplos reales (`descarga el último auto`, `/razonamiento high`, `agrega el radicado...`); (4) Instalación rápida, requisitos Python (3.11–3.13) y aislamiento de datos locales (`radicados.json`, `.env`).
+- **Cuatro secciones obligatorias:** (1) Hero HUD con badge `v1.0.6 · OFICIAL`, enlaces a GitHub y descarga ZIP (`archive/refs/heads/main.zip`) + `#instalacion`, y vista previa interactiva del panel HUD con carrusel de 7 motores; (2) Arquitectura y Capacidades (`enrutador_intenciones.py`, `/razonamiento`, `stdin` para adjuntos, vigilancia/descarga Rama Judicial); (3) Consola de Comandos en Vivo interactiva con ejemplos reales (`descarga el último auto`, `/razonamiento high`, `agrega el radicado...`); (4) Instalación rápida, requisitos Python (3.11–3.13) y aislamiento de datos locales (`radicados.json`, `.env`).
 - **Fidelidad de producto:** No inventar clientes, testimonios, métricas de rendimiento falsas ni capacidades ausentes en el repositorio.
 
 ## Brand Commitments
 
 - Nombre oficial: **GEMMA OS**
-- Badge de estado: `v1.0 · OFICIAL` con píldora esmeralda `● OFICIAL` (`#10B981`).
+- Badge de estado: `v1.0.6 · OFICIAL` (actualizado automáticamente con `VERSION`, `docs/version.json`, tags y releases de GitHub) con píldora esmeralda `● OFICIAL` (`#10B981`).
 - Marca geométrica: órbita abierta y estrella de ocho puntas derivada de `assets/gemma_os.svg`.
 - Tono: preciso, sobrio, técnico-jurídico, directo (español de Colombia).
 

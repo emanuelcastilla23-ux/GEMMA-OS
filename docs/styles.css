@@ -274,6 +274,23 @@ input {
   white-space: nowrap;
 }
 
+.release-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  text-decoration: none;
+  transition: border-color 160ms var(--ease-expo), color 160ms var(--ease-expo);
+}
+
+.release-chip:hover {
+  border-color: var(--cyan);
+  color: var(--cyan-text);
+}
+
+.release-chip[hidden] {
+  display: none;
+}
+
 .hero-title {
   margin: 0 0 1.1rem;
   font-family: var(--font-display);
