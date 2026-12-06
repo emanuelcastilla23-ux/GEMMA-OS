@@ -12,6 +12,15 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent
 os.chdir(RAIZ)
+
+# Archivos de datos mínimos para una instalación nueva.
+for _nombre, _vacio in (("radicados.json", '{"procesos": []}'),):
+    _ruta = RAIZ / _nombre
+    if not _ruta.exists():
+        try:
+            _ruta.write_text(_vacio, encoding="utf-8")
+        except Exception:
+            pass
 sys.path.insert(0, str(RAIZ))
 
 # En Windows, reiniciar en modo UTF-8 (evita tildes rotas al leer archivos y procesos).

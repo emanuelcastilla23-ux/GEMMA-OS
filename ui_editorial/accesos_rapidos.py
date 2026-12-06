@@ -49,7 +49,9 @@ class BarraAccesosRapidosHUD(QFrame):
             self._botones.append(btn)
 
         lay.addStretch()
-        self.btn_actualizar = BotonGlowHUD("Buscar actualización", "neutral")
+        self.btn_actualizar = BotonGlowHUD("↻", "neutral")
+        self.btn_actualizar.setToolTip("Buscar actualización")
+        self.btn_actualizar.setFixedWidth(40)
         self.btn_actualizar.clicked.connect(lambda _=False: self.actualizar_solicitado.emit())
         lay.addWidget(self.btn_actualizar)
         self._botones.append(self.btn_actualizar)

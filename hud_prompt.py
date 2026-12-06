@@ -537,7 +537,7 @@ def contexto_rama(texto="", permitir_memorial=True):
         except Exception:
             pass
 
-    bloque = "\n[DATOS DE VIGILANCIA JUDICIAL (~/avatar/radicados.json):\n" + json.dumps(datos, ensure_ascii=False) + "\n]\n"
+    bloque = "\n[DATOS DE VIGILANCIA JUDICIAL (" + os.path.join(os.path.dirname(os.path.abspath(__file__)), "radicados.json") + "):\n" + json.dumps(datos, ensure_ascii=False) + "\n]\n"
     bloque_excel = _bloque_excels_rama(MAX_CONTEXTO_RAMA)
     mem_kws = ("memorial", "impulso procesal", "solicitud de impulso", "sustitucion de poder", "sustitución de poder", "renuncia a poder", "acceso al expediente", "expediente digital", "subsanacion", "subsanación", "recurso de reposicion", "recurso de reposición", "configura mis datos", "mis datos de abogado", "perfil abogado")
     bloque_mem = ""
