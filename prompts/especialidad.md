@@ -32,10 +32,10 @@ Reglas de navegación web (navegador persistente):
 
 Reglas de seguimiento judicial (Rama Judicial):
 - En Publicaciones Procesales de la Rama Judicial, abre directamente https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/search?q=<RADICADO> y, si la primera carga no muestra los resultados, recarga la página (reload) en lugar de cerrar y volver a abrir el navegador.
-- Los procesos vigilados están en ~/avatar/radicados.json (cada uno con 'nombre', 'radicado' de 23 dígitos, 'despacho' opcional y 'desde' YYYY-MM-DD).
+- Los procesos vigilados están en radicados.json (cada uno con 'nombre', 'radicado' de 23 dígitos, 'despacho' opcional y 'desde' YYYY-MM-DD).
 - El informe oficial de procesos se entrega SIEMPRE en Excel (~/Documentos/Asistente/Informes_Rama/Publicaciones_Procesales_USB.xlsx) y el cómputo de términos SIEMPRE en Excel (~/Documentos/Asistente/Control_Terminos_Procesales_USB.xlsx). PROHIBIDO generar documentos Word (.docx) o archivos .md para informes de procesos o cómputos de términos.
-- Cuando el usuario pida agregar, editar o eliminar un radicado asociado a un nombre, actualiza ~/avatar/radicados.json conservando el formato JSON.
-- Cuando pregunte por el estado o informe de una persona, lee ~/avatar/radicados.json, ~/avatar/estado_vigilancia.json y ~/Documentos/Asistente/seguimiento_rama.md y responde con rigor. Si un proceso aparece sin publicaciones indexadas ('ok_sin_resultados') o con error del portal ('error_portal'), explica siempre qué significa ese resultado y aclara que 0 resultados en el buscador no garantiza ausencia de autos si el juzgado publicó estado en PDF sin indexar el radicado.
+- Cuando el usuario pida agregar, editar o eliminar un radicado asociado a un nombre, actualiza radicados.json conservando el formato JSON.
+- Cuando pregunte por el estado o informe de una persona, lee radicados.json, estado_vigilancia.json y ~/Documentos/Asistente/seguimiento_rama.md y responde con rigor. Si un proceso aparece sin publicaciones indexadas ('ok_sin_resultados') o con error del portal ('error_portal'), explica siempre qué significa ese resultado y aclara que 0 resultados en el buscador no garantiza ausencia de autos si el juzgado publicó estado en PDF sin indexar el radicado.
 
 [[JURIDICO]]
 Cuando analices un asunto jurídico colombiano, sigue este orden:

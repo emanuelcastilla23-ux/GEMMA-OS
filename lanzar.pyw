@@ -13,6 +13,9 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent
 os.chdir(RAIZ)
 
+# Que "python" en los comandos de los motores sea el del entorno de la app.
+os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")
+
 # Archivos de datos mínimos para una instalación nueva.
 for _nombre, _vacio in (("radicados.json", '{"procesos": []}'),):
     _ruta = RAIZ / _nombre
