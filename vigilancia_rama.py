@@ -124,11 +124,8 @@ def _ejecutar_script(nombre_script):
 
 def _notificar_escritorio(titulo, cuerpo):
     try:
-        subprocess.Popen(
-            ["notify-send", "-u", "normal", "-a", "Asistente Jurídico USB", titulo, cuerpo],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        import plataforma
+        plataforma.notificar(titulo, cuerpo, app="Asistente Jurídico USB")
     except Exception:
         pass
 

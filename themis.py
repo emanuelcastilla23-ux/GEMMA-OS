@@ -33,10 +33,14 @@ def _norm(t):
 
 
 def _tokens(t):
-    return [w for w in re.findall(r"[a-z0-9]+", _norm(t)) if len(w) > 2 and w not in _STOP]
+    return [w for w in re.findall(r"[a-z0-9]+", _norm(t)) if (len(w) > 2 or w.isdigit()) and w not in _STOP]
 
 
 def _archivos():
+    try:
+        os.makedirs(BASE_DIR, exist_ok=True)
+    except OSError:
+        pass
     out = []
     for raiz, _, fs in os.walk(BASE_DIR):
         for f in fs:
