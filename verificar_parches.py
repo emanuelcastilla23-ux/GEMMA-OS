@@ -99,8 +99,8 @@ try:
     import actualizacion
 
     print("versión local :", actualizacion.version_local())
-    url = "https://api.github.com/repos/%s/contents/VERSION?ref=%s" % (actualizacion.REPO, actualizacion.RAMA)
-    remota = actualizacion._pedir(url, "application/vnd.github.raw+json").read().decode().strip()
+    url = "https://raw.githubusercontent.com/%s/%s/VERSION" % (actualizacion.REPO, actualizacion.RAMA)
+    remota = actualizacion._pedir(url, "*/*").read().decode().strip()
     print("versión GitHub:", remota)
     print("¿hay nueva?   :", actualizacion._tupla(remota) > actualizacion._tupla(actualizacion.version_local()))
 except Exception as e:

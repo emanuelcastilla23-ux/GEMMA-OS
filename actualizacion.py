@@ -87,8 +87,8 @@ class Revisor(QtCore.QThread):
 
     def run(self):
         try:
-            url = "https://api.github.com/repos/%s/contents/VERSION?ref=%s" % (REPO, RAMA)
-            remota = _pedir(url, "application/vnd.github.raw+json").read().decode().strip()
+            url = "https://raw.githubusercontent.com/%s/%s/VERSION" % (REPO, RAMA)
+            remota = _pedir(url, "*/*").read().decode().strip()
             if _tupla(remota) <= _tupla(version_local()):
                 self.sin_novedad.emit()
                 return
@@ -118,8 +118,8 @@ class Descargador(QtCore.QThread):
             self.carpeta.mkdir(parents=True, exist_ok=True)
             zip_ruta = self.carpeta / ("GEMMA-OS-v%s.zip" % self.version)
             self.progreso.emit(5, "Conectando con GitHub...")
-            url = "https://api.github.com/repos/%s/zipball/%s" % (REPO, RAMA)
-            resp = _pedir(url, "application/vnd.github+json")
+            url = "https://github.com/%s/archive/refs/heads/%s.zip" % (REPO, RAMA)
+            resp = _pedir(url, "*/*")
             total = int(resp.headers.get("Content-Length") or 0)
             hecho = 0
             with open(zip_ruta, "wb") as out:
