@@ -457,13 +457,15 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
                 docs = json.loads(raw or "[]")
             except Exception:
                 docs = []
-            if not docs and intentos < 30:
+            if not docs and intentos < (4 if st["busqueda_interna_hecha"] else 30):
                 QTimer.singleShot(1500, lambda: recolectar_docs_detalle(intentos + 1))
                 return
-            if not docs:
+            if not docs and st["docs_tabla"]:
+                log("El filtro dejó la tabla vacía; uso la lista completa de documentos.")
+            elif not docs:
                 terminar("Abrí el detalle de la publicación pero no aparecieron PDFs adjuntos.")
                 return
-            pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|{re.escape(rad)})"
+            pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})"
             ya_esta_auto = any(re.search(pat_rad, _norm(d["nombre"])) and not re.match(r"^\d+\s+ESTADO\b", _norm(d["nombre"])) for d in docs)
             if not ya_esta_auto and not st["busqueda_interna_hecha"]:
                 st["busqueda_interna_hecha"] = True
@@ -497,7 +499,7 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
         pistas = set(_norm(anotacion + " " + palabras_extra).split())
         pistas -= {"AUTO", "DE", "DEL", "LA", "EL", "LOS", "LAS", "POR", "CON", "PARA", "QUE", "DOCUMENTO", "DESCARGA", "RESUMEN"}
         apellidos = [w for w in _norm(proc.get("nombre", "")).split() if len(w) >= 4]
-        pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|{re.escape(rad)})"
+        pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})"
 
         mejor_doc, mejor_pts = None, -999
         for d in st["docs_tabla"]:
