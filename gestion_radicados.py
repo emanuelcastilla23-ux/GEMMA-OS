@@ -440,11 +440,39 @@ def _abrir_lista_ui():
         )
 
     def descargar(p):
+        import json, os, sys
+        from PySide6 import QtCore, QtGui
         nombre, rad = quien(p)
-        enviar(
-            "Descarga la providencia de la \u00faltima actuaci\u00f3n del proceso %s de %s." % (rad, nombre),
-            True,
-        )
+        consulta = "Descarga la providencia de la última actuación del proceso %s de %s." % (rad, nombre)
+        carpeta = os.path.dirname(os.path.abspath(__file__))
+        proc = QtCore.QProcess(dlg)
+        proc.setWorkingDirectory(carpeta)
+        proc.setProgram(sys.executable)
+        proc.setArguments([os.path.join(carpeta, "descargar_rama.py"), consulta])
+
+        def fin(*_):
+            salida = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
+            res, dec = None, json.JSONDecoder()
+            for i, ch in enumerate(salida):
+                if ch == "{":
+                    try:
+                        cand, _ = dec.raw_decode(salida[i:])
+                        if isinstance(cand, dict) and "ok" in cand:
+                            res = cand
+                            break
+                    except ValueError:
+                        pass
+            if res and res.get("ok") and res.get("archivo_guardado"):
+                ruta = res["archivo_guardado"]
+                dlg.lbl_feedback.setText("Descargada: " + ruta)
+                QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(ruta))
+            else:
+                msg = (res or {}).get("mensaje") or "No se pudo completar la descarga."
+                dlg.lbl_feedback.setText("No pude descargarla: " + str(msg)[:300])
+            dlg.lbl_feedback.show()
+
+        proc.finished.connect(fin)
+        proc.start()
 
     def eliminar(p):
         _nombre, rad = quien(p)
