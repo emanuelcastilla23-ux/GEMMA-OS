@@ -1,10 +1,11 @@
-import plataforma
+import re, sys
+_ILEGALES = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')
 import glob
 import json
 import math
 import os
 import re
-import subprocess_compat as subprocess
+import subprocess
 import sys
 import time
 import unicodedata
@@ -20,7 +21,7 @@ RUTA_ESTADO = os.path.join(BASE, "estado_vigilancia.json")
 RUTA_ALERTA = os.path.join(BASE, "alerta_rama_pendiente.txt")
 RUTA_LOCK = os.path.join(BASE, ".vigilancia.lock")
 RUTA_CHAT_LOCK = os.path.join(BASE, ".vigilancia_chat.lock")
-CARPETA_INFORMES = os.path.expanduser("~/Documentos/Asistente-v1/Informes_Rama")
+CARPETA_INFORMES = os.path.expanduser("~/Documentos/Asistente/Informes_Rama")
 
 MESES = [
     "enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -538,7 +539,7 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
 
     def _celda(col_idx, row_idx, val, style_id):
         ref = f"{_col_letra(col_idx)}{row_idx}"
-        txt = escape(str(val if val is not None else ""))
+        txt = escape(_ILEGALES.sub("", str(val if val is not None else "")))
         return f'<c r="{ref}" s="{style_id}" t="inlineStr"><is><t>{txt}</t></is></c>'
 
     for _viejo in glob.glob(os.path.join(CARPETA_INFORMES, "Publicaciones_Procesales_USB_*.xlsx")):
@@ -630,11 +631,11 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
         '</sheetView></sheetViews>'
         f'{cols_s1}'
         f'<sheetData>{"".join(rows_s1)}</sheetData>'
+        f'<autoFilter ref="A4:J{ultima_s1}"/>'
         '<mergeCells count="2">'
         '<mergeCell ref="A1:J1"/>'
         '<mergeCell ref="A2:J2"/>'
         '</mergeCells>'
-        f'<autoFilter ref="A4:J{ultima_s1}"/>'
         '</worksheet>'
     )
 
@@ -688,8 +689,8 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
         '</sheetView></sheetViews>'
         f'{cols_s2}'
         f'<sheetData>{"".join(rows_s2)}</sheetData>'
-        f'{merges_s2}'
         f'<autoFilter ref="A3:G{ultima_s2}"/>'
+        f'{merges_s2}'
         '</worksheet>'
     )
 
@@ -788,7 +789,12 @@ def _abrir_excel_si_escritorio(ruta_xlsx):
     if not ruta_xlsx or os.environ.get("AVATAR_SIN_GUI"):
         return
     try:
-        plataforma.abrir(ruta_xlsx)
+        if sys.platform.startswith("win"):
+            os.startfile(ruta_xlsx)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", ruta_xlsx])
+        else:
+            subprocess.Popen(["xdg-open", ruta_xlsx], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
         pass
 
