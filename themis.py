@@ -108,13 +108,19 @@ def buscar(consulta, top=TOP):
 def contexto(texto, forzar=False):
     """Texto para anteponer al mensaje. Vacío si la consulta no es jurídica."""
     try:
-        if not forzar and not _RE_JUR.search(texto or ""):
+        calc = ""
+        try:
+            import themis_calculos
+            calc = themis_calculos.calcular(texto)
+        except Exception:
+            calc = ""
+        if not forzar and not calc and not _RE_JUR.search(texto or ""):
             return ""
         frags = buscar(texto)
         if frags:
             cuerpo = "\n\n".join("(Fuente: %s)\n%s" % (c["fuente"], c["texto"]) for c in frags)
         else:
             cuerpo = "(Sin fragmentos en la base local para esta consulta. Todo lo que cites debe marcarse «no verificado».)"
-        return "\n\n" + REGLAS + "\n[FRAGMENTOS]\n" + cuerpo + "\n[FIN DE FRAGMENTOS]\n"
+        return "\n\n" + REGLAS + "\n[FRAGMENTOS]\n" + cuerpo + "\n[FIN DE FRAGMENTOS]\n" + ("\n" + calc + "\n" if calc else "")
     except Exception:
         return ""
