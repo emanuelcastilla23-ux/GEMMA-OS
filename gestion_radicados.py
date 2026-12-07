@@ -448,6 +448,10 @@ def _abrir_lista_ui():
         proc = QtCore.QProcess(dlg)
         proc.setWorkingDirectory(carpeta)
         proc.setProgram(sys.executable)
+        _env = QtCore.QProcessEnvironment.systemEnvironment()
+        _env.insert("PYTHONIOENCODING", "utf-8")
+        _env.insert("PYTHONUTF8", "1")
+        proc.setProcessEnvironment(_env)
         proc.setArguments([os.path.join(carpeta, "descargar_rama.py"), consulta])
 
         def fin(*_):

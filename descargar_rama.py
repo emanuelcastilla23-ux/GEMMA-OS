@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
-CARPETA_DESCARGAS = os.path.expanduser("~/Documentos/Asistente-v1/Descargas_Rama")
+CARPETA_DESCARGAS = os.path.expanduser("~/Documentos/Asistente/Descargas_Rama")
 RUTA_LOG = plataforma.tmp("descargar_rama.log")
 URL_INICIO = "https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/inicio"
 
