@@ -38,6 +38,36 @@ MODOS_BASE = {
     },
 }
 
+
+# --- Diseño GEMMA OS v1.1.2: 4 temas ---
+MODOS_BASE.update({
+    "obsidian": {
+        "nombre": "Obsidian & Champagne", "es_claro": False,
+        "bg_app": "#111113", "bg_card": "#18181B", "bg_sub": "#202024",
+        "borde": "#27272A", "texto": "#F4F4F5", "texto_sec": "#A1A1AA",
+        "acento_def": "#E2C285",
+    },
+    "nordic": {
+        "nombre": "Nordic Slate & Iris", "es_claro": False,
+        "bg_app": "#0F1117", "bg_card": "#161922", "bg_sub": "#1E222E",
+        "borde": "#262B3A", "texto": "#F1F5F9", "texto_sec": "#94A3B8",
+        "acento_def": "#8B8DF8",
+    },
+    "forest": {
+        "nombre": "Deep Forest & Mist", "es_claro": False,
+        "bg_app": "#0C1210", "bg_card": "#131C19", "bg_sub": "#192521",
+        "borde": "#21302B", "texto": "#ECFDF5", "texto_sec": "#A7B8B2",
+        "acento_def": "#6EE7B7",
+    },
+    "alabaster": {
+        "nombre": "Alabaster & Graphite", "es_claro": True,
+        "bg_app": "#F7F7F5", "bg_card": "#FFFFFF", "bg_sub": "#F0F0EC",
+        "borde": "#E2E2DC", "texto": "#18181B", "texto_sec": "#52525B",
+        "acento_def": "#2563EB",
+    },
+})
+TEMAS_GEMMA = ("obsidian", "nordic", "forest", "alabaster")
+
 ACENTOS_PRESET = [
     ("Cian", "#38BDF8"),
     ("Esmeralda", "#10B981"),
@@ -99,8 +129,8 @@ class GestorTemasHUD(QObject):
         self._ruta = ruta_config or os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "..", "config_ui.json"
         )
-        self.modo = "oscuro"
-        self.acento = "#38BDF8"
+        self.modo = "nordic"
+        self.acento = "#8B8DF8"
         self.fondo_tipo = "degradado"
         self.imagen_path = ""
         self.velo_imagen = 0.78
@@ -178,6 +208,8 @@ class GestorTemasHUD(QObject):
     def set_modo(self, modo: str) -> None:
         if modo in MODOS_BASE:
             self.modo = modo
+            if modo in TEMAS_GEMMA:
+                self.acento = MODOS_BASE[modo]["acento_def"]
             self._notificar()
 
     def set_acento(self, hex_color: str) -> None:
@@ -213,8 +245,8 @@ class GestorTemasHUD(QObject):
         self._notificar()
 
     def restablecer(self) -> None:
-        self.modo = "oscuro"
-        self.acento = "#38BDF8"
+        self.modo = "nordic"
+        self.acento = "#8B8DF8"
         self.fondo_tipo = "degradado"
         self.imagen_path = ""
         self.velo_imagen = 0.78

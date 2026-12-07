@@ -37,7 +37,7 @@ def _extraer_radicado(texto):
 
 def _extraer_despacho(texto):
     m = re.search(
-        r"\b(juzgado\s+[a-z0-9áéíóúñ°ºª.\- ]{3,95}?)(?=\s*(?:,|;|\.|radicado|demandante|cliente|para|de\s+[A-ZÁÉÍÓÚÑ]|$))",
+        r"\b(juzgado\s+[a-z0-9áéíóúñ°ºª.\- ]{3,95}?)(?=\s*(?:,|;|\.|radicado|demandante|cliente|para|$))",
         texto,
         re.I,
     )

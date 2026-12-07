@@ -1,0 +1,587 @@
+"""Ventana de GEMMA OS con el diseño HTML (v1.1.2, 4 temas).
+
+Reutiliza toda la lógica de EditorialAvatarWindow (envío, comandos, historial,
+callbacks hacia avatar.py) y solo cambia lo que se ve: la vista clásica queda
+oculta y se muestra gemma_ui.html dentro de un QWebEngineView.
+Si algo falla al montar el HTML, se queda la ventana clásica.
+"""
+import json
+import os
+import re
+import sys
+
+from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QFileDialog, QMainWindow
+
+from ui_editorial.editorial_hud import info_motor_editorial
+from ui_editorial.temas_ui import MODOS_BASE
+from ui_editorial.ventana import EditorialAvatarWindow
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+_PREFIJO = "__GEMMA__"
+_TEMAS_HTML = ("obsidian", "nordic", "forest", "alabaster")
+_COLORES = {
+    "auto": "#8B8DF8",
+    "codex": "#5EEAD4",
+    "copilot": "#60A5FA",
+    "antigravity": "#FBBF24",
+    "opencode": "#38BDF8",
+}
+_MESES = ("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
+
+
+def _fecha_es(iso):
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(iso or ""))
+    if not m:
+        return str(iso or "")
+    return "%s %s %s" % (m.group(3), _MESES[int(m.group(2)) - 1], m.group(1))
+
+
+class _Pagina(QWebEnginePage):
+    def __init__(self, ventana, parent=None):
+        super().__init__(parent)
+        self._ventana = ventana
+
+    def javaScriptConsoleMessage(self, nivel, mensaje, linea, origen):
+        if mensaje.startswith(_PREFIJO):
+            try:
+                datos = json.loads(mensaje[len(_PREFIJO):])
+            except ValueError:
+                return
+            QTimer.singleShot(0, lambda d=datos: self._ventana._al_evento_js(d))
+
+
+class _ProxyBoton:
+    """Reenvía todo al botón real y avisa a la página cuando cambia el texto."""
+
+    def __init__(self, real, al_texto):
+        self._real = real
+        self._al_texto = al_texto
+
+    def setText(self, texto):
+        self._real.setText(texto)
+        self._al_texto(texto)
+
+    def __getattr__(self, nombre):
+        return getattr(self._real, nombre)
+
+
+class _ProxyEntrada:
+    def __init__(self, real, al_foco):
+        self._real = real
+        self._al_foco = al_foco
+
+    def setFocus(self, *args):
+        self._al_foco()
+
+    def __getattr__(self, nombre):
+        return getattr(self._real, nombre)
+
+
+class HtmlAvatarWindow(EditorialAvatarWindow):
+    _web_ok = False
+    _web_listo = False
+    _cola_js = None
+    _rad_original = None
+    _estado_enviado = None
+    _motor_enviado = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._cola_js = []
+        self._rad_original = {}
+        self._estado_enviado = {}
+        try:
+            self._montar_web()
+        except Exception as error:  # se queda la ventana clásica
+            self._web_ok = False
+            print("[ui_html] no pude montar la interfaz HTML:", error, flush=True)
+
+    # ------------------------------------------------------------------ montaje
+    def _montar_web(self):
+        ruta = os.path.join(BASE, "gemma_ui.html")
+        if not os.path.exists(ruta):
+            raise FileNotFoundError(ruta)
+        web = QWebEngineView(self)
+        pagina = _Pagina(self, web)
+        web.setPage(pagina)
+        ajustes = pagina.settings()
+        ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
+        ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+        pagina.setBackgroundColor(QColor("#0F1117"))
+        web.setAcceptDrops(False)
+        self._web = web
+        self._pagina = pagina
+
+        self.mira_button = _ProxyBoton(self.mira_button, lambda t: self._js_estado("setMira", t))
+        self.input = _ProxyEntrada(self.input, self._foco_web)
+
+        viejo = self.takeCentralWidget()
+        if viejo is not None:
+            viejo.hide()
+        self._vista_clasica = viejo  # se mantiene viva: la lógica sigue usando sus widgets
+        self.setCentralWidget(web)
+        self.setMinimumSize(560, 640)
+        self.resize(720, 860)
+        web.load(QUrl.fromLocalFile(ruta))
+        self._web_ok = True
+
+        self._reloj = QTimer(self)
+        self._reloj.timeout.connect(self._sincronizar)
+        self._reloj.start(1200)
+
+    def showEvent(self, event):
+        if self._web_ok:
+            QMainWindow.showEvent(self, event)  # sin la cortina de la ventana clásica
+        else:
+            super().showEvent(event)
+
+    def _foco_web(self):
+        if self._web_ok:
+            self._web.setFocus()
+            self._js("foco")
+
+    # ------------------------------------------------------------------ utilidades
+    def _js(self, funcion, *args):
+        if not self._web_ok:
+            return
+        codigo = "if(window.gemmaPy&&gemmaPy.%s)gemmaPy.%s(%s);" % (
+            funcion,
+            funcion,
+            ",".join(json.dumps(a, ensure_ascii=False) for a in args),
+        )
+        if self._web_listo:
+            self._pagina.runJavaScript(codigo)
+        else:
+            self._cola_js.append(codigo)
+
+    def _js_estado(self, funcion, *args):
+        """Como _js, pero omite el envío si el estado no cambió (se sincroniza cada segundo)."""
+        if not self._web_ok:
+            return
+        clave = funcion + (str(args[0]) if funcion == "setControl" else "")
+        valor = json.dumps(args, ensure_ascii=False)
+        if self._estado_enviado.get(clave) == valor:
+            return
+        self._estado_enviado[clave] = valor
+        self._js(funcion, *args)
+
+    def _nivel_razonamiento(self, modo):
+        try:
+            nivel = self._call("reasoning_effort", (modo, None))
+            return nivel if nivel in ("low", "medium", "high") else "medium"
+        except Exception:
+            return "medium"
+
+    def _mensajes_js(self):
+        salida = []
+        for m in list(self._messages)[-100:]:
+            motor = m.get("motor", "")
+            salida.append({
+                "rol": m.get("rol", "assistant"),
+                "texto": str(m.get("texto", "")),
+                "fuente": self._label_by_mode.get(motor, motor),
+            })
+        return salida
+
+    def _push_adjuntos(self):
+        self._js("adjuntos", [os.path.basename(p) for p in self._attached])
+
+    def _version_local(self):
+        try:
+            with open(os.path.join(BASE, "VERSION"), encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def _enviar_init(self):
+        motores = []
+        for modo, etiqueta in self.engines:
+            _color, desc = info_motor_editorial(etiqueta)
+            motores.append({
+                "mode": modo,
+                "label": etiqueta,
+                "color": _COLORES.get(modo, "#94A3B8"),
+                "desc": desc,
+            })
+        actual = self._engine_current_mode
+        self._motor_enviado = actual
+        tema = self.temas.modo if self.temas.modo in _TEMAS_HTML else "nordic"
+        self._js("init", {
+            "engines": motores,
+            "current": actual,
+            "nivel": self._nivel_razonamiento(actual),
+            "theme": tema,
+            "version": self._version_local() or "1.1.2",
+            "fuente": self.system_mode.currentData(),
+            "mensajes": self._mensajes_js(),
+        })
+        for nombre, boton in (("active", self.active_button), ("voice", self.voice_button)):
+            self._js_estado("setControl", nombre, boton.isChecked())
+        self._js_estado("setMira", self.mira_button.text())
+        self._js_estado("setListening", self.mic_button.isChecked())
+
+    def _sincronizar(self):
+        if self._web_listo:
+            self._js_estado("setFuente", self.system_mode.currentData())
+
+    # ------------------------------------------------------------------ eventos desde el HTML
+    def _al_evento_js(self, d):
+        accion = d.get("a")
+        try:
+            if accion == "listo":
+                self._web_listo = True
+                self._estado_enviado = {}
+                self._enviar_init()
+                for codigo in self._cola_js:
+                    self._pagina.runJavaScript(codigo)
+                self._cola_js = []
+            elif accion == "enviar":
+                self._submit_text(str(d.get("t", "")))
+                self._push_adjuntos()
+            elif accion == "quick":
+                self._run_quick_action(str(d.get("t", "")))
+            elif accion == "motor":
+                indice = self.engine.findData(d.get("mode"))
+                if indice >= 0:
+                    self.engine.setCurrentIndex(indice)
+            elif accion == "razon":
+                self._ciclar_razonamiento()
+            elif accion == "ctl":
+                self._control(str(d.get("n", "")))
+            elif accion == "fuente":
+                indice = self.system_mode.findData(d.get("v"))
+                if indice >= 0 and indice != self.system_mode.currentIndex():
+                    self.system_mode.setCurrentIndex(indice)
+            elif accion == "historial":
+                sesiones = self.history.listar_sesiones(100)
+                self._js("historial", [
+                    {
+                        "id": str(s.get("id", "")),
+                        "titulo": str(s.get("titulo", "Consulta")),
+                        "motor": str(s.get("motor", "")),
+                        "n": len(s.get("mensajes", [])),
+                    }
+                    for s in sesiones
+                ])
+            elif accion == "sesion":
+                self._load_session(str(d.get("id", "")))
+                self._js("restore", self._mensajes_js())
+            elif accion == "nueva":
+                self._new_session()
+            elif accion == "limpiar":
+                self._clear_chat()
+            elif accion == "reglas":
+                self._toggle_rules()
+            elif accion == "api":
+                self._call("configure_engine", self.current_engine_mode())
+            elif accion == "adjuntar":
+                rutas, _filtro = QFileDialog.getOpenFileNames(self, "Adjuntar archivos a la consulta")
+                self.attach_paths(rutas)
+                self._push_adjuntos()
+            elif accion == "quitar_adj":
+                i = int(d.get("i", -1))
+                if 0 <= i < len(self._attached):
+                    del self._attached[i]
+                self._push_adjuntos()
+            elif accion == "tema":
+                modo = str(d.get("modo", ""))
+                if modo in MODOS_BASE:
+                    self.temas.set_modo(modo)
+            elif accion == "procesos":
+                self._js("procesos", self._lista_procesos())
+            elif accion == "eliminar":
+                self._eliminar_proceso(str(d.get("rad", "")))
+            elif accion == "providencia":
+                self._descargar_providencia(str(d.get("rad", "")))
+            elif accion == "registrar":
+                self._registrar(d)
+            elif accion == "update_info":
+                self._info_actualizacion()
+            elif accion == "update_check":
+                self._buscar_actualizacion()
+        except Exception as error:
+            print("[ui_html] error en '%s': %s" % (accion, error), flush=True)
+            self._js("toast", "No pude completar la acción (%s)" % accion, "accent")
+
+    def _control(self, nombre):
+        if nombre == "listen":
+            self._call("listen", self.system_mode.currentData())
+        elif nombre in ("active", "voice", "mira", "forget", "copilot", "companion"):
+            self._call(nombre)
+
+    def _ciclar_razonamiento(self):
+        modo = self.current_engine_mode()
+        niveles = ["low", "medium", "high"]
+        actual = self._nivel_razonamiento(modo)
+        siguiente = niveles[(niveles.index(actual) + 1) % 3]
+        nuevo = self._call("reasoning_effort", (modo, siguiente))
+        self._js("nivel", nuevo or siguiente)
+
+    # ------------------------------------------------------------------ procesos
+    def _lista_procesos(self):
+        import gestion_radicados as g
+        if not hasattr(self, "_vig_timer"):
+            self._iniciar_vigilancia()
+
+        registros = g.cargar_db().get("procesos", [])
+        vr = None
+        base_vr = {}
+        try:
+            import vigilancia_rama as vr  # noqa: F811
+
+            base_vr = {str(x.get("radicado", "")).strip(): x for x in vr.cargar_procesos()}
+        except Exception:
+            vr = None
+        self._rad_original = {}
+        salida = []
+        from datetime import datetime, timedelta
+        nov = self._cargar_novedades()
+        hace_24h = (datetime.now() - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
+        for p in registros:
+            crudo = str(p.get("radicado", "")).strip()
+            digitos = re.sub(r"\D", "", crudo)
+            self._rad_original[digitos] = crudo
+            actuacion, fecha = "Sin actuaciones registradas", ""
+            if vr is not None:
+                try:
+                    pubs = vr._recopilar_publicaciones_proceso(base_vr.get(crudo, p))[:1]
+                    if pubs:
+                        actuacion = pubs[0].get("titulo") or actuacion
+                        fecha = pubs[0].get("fecha_iso") or ""
+                except Exception:
+                    pass
+            salida.append({
+                "radicado": digitos,
+                "despacho": str(p.get("despacho") or p.get("juzgado") or ""),
+                "clase": str(p.get("clase") or p.get("area") or p.get("tipo") or "Proceso"),
+                "partes": str(p.get("nombre") or p.get("cliente") or p.get("partes") or ""),
+                "actuacion": str(actuacion),
+                "fecha": _fecha_es(fecha),
+                "conNovedad": bool(p.get("novedad") or p.get("con_novedad") or p.get("nueva_actuacion")
+                                   or nov.get(digitos, "") >= hace_24h),
+                "_orden": nov.get(digitos) or ((fecha[:10] + " 00:00:00") if fecha else ""),
+            })
+        salida.sort(key=lambda x: x["_orden"], reverse=True)
+        for x in salida:
+            x.pop("_orden", None)
+        return salida
+
+    def _cargar_novedades(self):
+        import json
+        try:
+            with open(os.path.join(BASE, "novedades_ui.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def _iniciar_vigilancia(self):
+        from PySide6.QtCore import QTimer
+        intervalo_min = 15
+        self._vig_proc = None
+        self._vig_timer = QTimer(self)
+        self._vig_timer.setInterval(intervalo_min * 60 * 1000)
+        self._vig_timer.timeout.connect(self._vigilancia_tick)
+        self._vig_timer.start()
+        QTimer.singleShot(120000, self._vigilancia_tick)
+
+    def _vigilancia_tick(self):
+        import sys
+        from PySide6.QtCore import QProcess, QProcessEnvironment
+        if self._vig_proc is not None and \
+                self._vig_proc.state() != QProcess.ProcessState.NotRunning:
+            return
+        proc = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONIOENCODING", "utf-8")
+        env.insert("PYTHONUTF8", "1")
+        proc.setProcessEnvironment(env)
+        proc.setWorkingDirectory(BASE)
+        proc.finished.connect(lambda *_: self._vigilancia_fin(proc))
+        self._vig_proc = proc
+        proc.start(sys.executable, [os.path.join(BASE, "vigilancia_fondo.py")])
+
+    def _vigilancia_fin(self, proc):
+        import json
+        from datetime import datetime
+        salida = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
+        hallazgos = []
+        for linea in salida.splitlines():
+            if linea.startswith("__HALLAZGOS__"):
+                try:
+                    hallazgos = json.loads(linea[len("__HALLAZGOS__"):])
+                except Exception:
+                    pass
+        if not hallazgos:
+            return
+        nov = self._cargar_novedades()
+        ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for h in hallazgos:
+            nov[re.sub(r"\D", "", str(h.get("radicado", "")))] = ahora
+        try:
+            with open(os.path.join(BASE, "novedades_ui.json"), "w", encoding="utf-8") as f:
+                json.dump(nov, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+        self._js("procesos", self._lista_procesos())
+        self._js("toast", "Novedad: %s" % hallazgos[0].get("nombre", "proceso"), "accent")
+
+    def _eliminar_proceso(self, digitos):
+        import gestion_radicados as g
+
+        crudo = self._rad_original.get(digitos, digitos)
+        g.eliminar_proceso(crudo)
+        self._js("procesos", self._lista_procesos())
+        self._js("toast", "Radicado eliminado", "accent")
+
+    def _descargar_providencia(self, digitos):
+        crudo = self._rad_original.get(digitos, digitos)
+        self.append_assistant(
+            "Descargando la providencia de la última actuación de %s... (puede tardar unos minutos)" % crudo,
+            source="Rama Judicial",
+        )
+        proceso = QProcess(self)
+        entorno = QProcessEnvironment.systemEnvironment()
+        entorno.insert("PYTHONIOENCODING", "utf-8")
+        entorno.insert("PYTHONUTF8", "1")
+        proceso.setProcessEnvironment(entorno)
+        proceso.setWorkingDirectory(BASE)
+
+        def _fin(_codigo, _estado):
+            salida = bytes(proceso.readAllStandardOutput()).decode("utf-8", "replace")
+            res, dec = None, json.JSONDecoder()
+            for i, car in enumerate(salida):
+                if car == "{":
+                    try:
+                        cand, _pos = dec.raw_decode(salida[i:])
+                    except ValueError:
+                        continue
+                    if isinstance(cand, dict) and "ok" in cand:
+                        res = cand
+                        break
+            if res and res.get("ok") and res.get("archivo_guardado"):
+                ruta = res["archivo_guardado"]
+                self.append_assistant(
+                    "Providencia descargada (%s):\n%s" % (res.get("documento_descargado", ""), ruta),
+                    source="Rama Judicial",
+                )
+                QDesktopServices.openUrl(QUrl.fromLocalFile(ruta))
+            else:
+                motivo = (res or {}).get("mensaje") or "El descargador no devolvió respuesta."
+                self.append_assistant("No pude descargarla: " + str(motivo)[:500], source="Rama Judicial")
+
+        proceso.finished.connect(_fin)
+        proceso.start(
+            sys.executable,
+            [os.path.join(BASE, "descargar_rama.py"),
+             "Descarga el auto de la última actuación del radicado %s" % crudo],
+        )
+        self._proc_descarga = proceso
+
+    def _registrar(self, d):
+        radicado = str(d.get("rad", "")).strip()
+        despacho = str(d.get("despacho", "")).strip()
+        cliente = str(d.get("partes", "")).strip() or "Sin nombre"
+        consulta = "Registra el radicado %s cliente: %s en el %s" % (radicado, cliente, despacho)
+        turno = self.append_user(consulta, [])
+        self._last_submitted_turn_id = turno
+        self.last_submitted_turn_id = turno
+        self.set_processing(True, self._label_by_mode.get(self._engine_current_mode), turn_id=turno)
+        self.submit_requested.emit(consulta, [])
+        QTimer.singleShot(4000, lambda: self._js("procesos", self._lista_procesos()))
+
+    # ------------------------------------------------------------------ actualización
+    def _info_actualizacion(self):
+        local = self._version_local()
+        self._js("updateInfo", {
+            "local": local,
+            "titulo": "GEMMA OS " + ("v" + local.lstrip("vV") if local else ""),
+            "estado": "Instalada",
+            "remoto": "Sin consultar",
+            "notas": ["Pulsa «Buscar actualización» para comparar con GitHub."],
+            "nueva": False,
+            "boton": "Buscar actualización",
+        })
+
+    def _buscar_actualizacion(self):
+        try:
+            import aviso_actualizacion as au
+        except Exception:
+            self._js("toast", "El módulo de actualización no está conectado todavía.", "accent")
+            return
+        for nombre in ("revisar_actualizacion", "buscar_actualizacion",
+                       "verificar_actualizacion", "comprobar_actualizacion"):
+            funcion = getattr(au, nombre, None)
+            if callable(funcion):
+                resultado = funcion()
+                self._js("toast", str(resultado)[:160] if resultado else "Sin cambios.", "active")
+                return
+        self._js("toast", "El módulo de actualización no está conectado todavía.", "accent")
+
+    # ------------------------------------------------------------------ interfaz usada por avatar.py
+    def _ask_clear(self):
+        if self._web_ok:
+            self._js("pedirLimpiar")
+        else:
+            super()._ask_clear()
+
+    def _clear_chat(self):
+        super()._clear_chat()
+        self._js("clear")
+
+    def append_user(self, text, attachments=None):
+        turno = super().append_user(text, attachments)
+        try:
+            cuerpo = self._messages[-1]["texto"]
+        except (IndexError, KeyError):
+            cuerpo = str(text)
+        self._js("addUser", cuerpo)
+        return turno
+
+    def append_assistant(self, text, source=None, turn_id=None):
+        modo = self._turn_sources.get(turn_id, self._engine_current_mode)
+        etiqueta = self._label_by_mode.get(modo, modo)
+        if turn_id in self._turn_widgets:
+            fuente = source or etiqueta
+        else:
+            fuente = source or self._label_by_mode.get(self._pending_source, self._pending_source) or etiqueta
+        super().append_assistant(text, source=source, turn_id=turn_id)
+        self._js("addAssistant", str(text), fuente)
+
+    def append_separator(self, text="Nueva sesión"):
+        super().append_separator(text)
+        self._js("addSeparator", text)
+
+    def append_engine_notice(self, text):
+        self._js("addAssistant", str(text), "MOTOR · CONFIGURACIÓN")
+
+    def set_processing(self, active, source=None, turn_id=None):
+        super().set_processing(active, source=source, turn_id=turn_id)
+        etiqueta = source or self._pending_source or self._label_by_mode.get(self._engine_current_mode, "")
+        self._js("proceso", bool(self._processing), etiqueta)
+
+    def set_engine(self, mode, animated=False):
+        super().set_engine(mode, animated=animated)
+        modo = self._engine_current_mode
+        if self._web_ok and modo != self._motor_enviado:
+            self._motor_enviado = modo
+            self._js("setEngine", modo, self._nivel_razonamiento(modo))
+
+    def set_control(self, name, active, label=None):
+        super().set_control(name, active, label)
+        self._js_estado("setControl", name, bool(active))
+
+    def set_listening(self, active):
+        super().set_listening(active)
+        self._js_estado("setListening", bool(active))
+
+    def set_copilot(self, active, specialty="juridico"):
+        texto = "Debate" if "debate" in specialty else "Jurídico"
+        self._js_estado("setCopilot", bool(active), texto)
+
+    def set_status(self, text):
+        super().set_status(text)
+        self._js("toast", str(text), "accent")

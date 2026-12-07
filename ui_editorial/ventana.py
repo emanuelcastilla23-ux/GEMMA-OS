@@ -62,7 +62,13 @@ from ui_editorial.nucleo_aura import NucleoAuraWidget
 from ui_editorial.panel_hud import PanelPlegableHUD
 from ui_editorial.sonidos_ui import ReproductorSonidosHUD
 from ui_editorial.tarjeta_skeleton import TarjetaSkeletonWidget
-from ui_editorial.temas_ui import ACENTOS_PRESET, GestorTemasHUD, LienzoChatTematizable
+from ui_editorial.temas_ui import (
+    ACENTOS_PRESET,
+    MODOS_BASE,
+    TEMAS_GEMMA,
+    GestorTemasHUD,
+    LienzoChatTematizable,
+)
 
 
 _MOTOR_COLORES = {
@@ -145,7 +151,7 @@ class _SettingsPanel(QFrame):
 
         self._section(layout, "APARIENCIA")
         themes = QHBoxLayout()
-        for label, mode in (("Oscuro HUD", "oscuro"), ("Claro Nítido", "claro"), ("Lectura", "lectura")):
+        for label, mode in (("Obsidian", "obsidian"), ("Nordic", "nordic"), ("Forest", "forest"), ("Alabaster", "alabaster")):
             button = QPushButton(label)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _=False, value=mode: window.temas.set_modo(value))
@@ -446,6 +452,7 @@ class EditorialAvatarWindow(QMainWindow):
         identity.addSpacing(10)
         identity.addWidget(self.version_badge)
         identity.addStretch()
+        self._crear_selector_temas(identity)
         head.addLayout(identity)
         header_actions = QHBoxLayout()
         header_actions.addStretch()
@@ -635,10 +642,59 @@ class EditorialAvatarWindow(QMainWindow):
         QTimer.singleShot(0, lambda: self.title.revelar("GEMMA OS", "#38BDF8"))
         self.input.setFocus()
 
+
+    # --- Selector de 4 temas (diseño GEMMA OS v1.1.2) ---
+    def _crear_selector_temas(self, layout):
+        self._theme_dots = {}
+        caja = QFrame()
+        caja.setObjectName("themeDots")
+        fila = QHBoxLayout(caja)
+        fila.setContentsMargins(8, 4, 8, 4)
+        fila.setSpacing(6)
+        for modo in TEMAS_GEMMA:
+            boton = QPushButton()
+            boton.setFixedSize(16, 16)
+            boton.setCursor(Qt.CursorShape.PointingHandCursor)
+            boton.setToolTip(MODOS_BASE[modo]["nombre"] + "  (Alt+T)")
+            boton.clicked.connect(lambda _=False, m=modo: self.temas.set_modo(m))
+            fila.addWidget(boton)
+            self._theme_dots[modo] = boton
+        self.theme_dots_box = caja
+        layout.addWidget(caja)
+
+    def _actualizar_selector_temas(self, palette):
+        caja = getattr(self, "theme_dots_box", None)
+        if caja is None:
+            return
+        caja.setStyleSheet(
+            "QFrame#themeDots{background:%s;border:1px solid %s;border-radius:11px}"
+            % (palette["bg_sub"], palette["borde"])
+        )
+        for modo, boton in self._theme_dots.items():
+            activo = palette.get("modo") == modo
+            boton.setStyleSheet(
+                "QPushButton{background:%s;border-radius:8px;border:2px solid %s}"
+                "QPushButton:hover{border-color:%s}"
+                % (
+                    MODOS_BASE[modo]["acento_def"],
+                    palette["texto"] if activo else palette["borde"],
+                    palette["texto"],
+                )
+            )
+
+    def _siguiente_tema(self):
+        actual = self.temas.modo
+        if actual in TEMAS_GEMMA:
+            siguiente = TEMAS_GEMMA[(TEMAS_GEMMA.index(actual) + 1) % len(TEMAS_GEMMA)]
+        else:
+            siguiente = TEMAS_GEMMA[0]
+        self.temas.set_modo(siguiente)
+
     def _bind_shortcuts(self):
         QShortcut(QKeySequence("Ctrl+M"), self, activated=self._cycle_engine)
         QShortcut(QKeySequence("Ctrl+L"), self, activated=self._ask_clear)
         QShortcut(QKeySequence("Escape"), self, activated=self._close_panels)
+        QShortcut(QKeySequence("Alt+T"), self, activated=self._siguiente_tema)
 
     def focus_input(self):
         self.input.setFocus()
@@ -1217,6 +1273,7 @@ class EditorialAvatarWindow(QMainWindow):
 
     def _apply_theme(self, palette=None):
         palette = palette or self.temas.pal()
+        self._actualizar_selector_temas(palette)
         self.chat_canvas.update()
         self.chat_body.setStyleSheet("QWidget#ChatBody{background:transparent}")
         app = QApplication.instance()

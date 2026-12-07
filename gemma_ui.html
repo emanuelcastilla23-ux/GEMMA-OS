@@ -1,0 +1,1649 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="nordic">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GEMMA OS</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Tokens de diseño por tema ([data-theme]) */
+    :root,
+    [data-theme="obsidian"] {
+      --bg-backdrop: #09090B;
+      --bg-base: #111113;
+      --bg-card: #18181B;
+      --bg-elevated: #202024;
+      --border-hairline: #27272A;
+      --border-subtle: rgba(255, 255, 255, 0.06);
+      --text-primary: #F4F4F5;
+      --text-secondary: #A1A1AA;
+      --text-muted: #71717A;
+      --accent: #E2C285;
+      --accent-hover: #ECCF96;
+      --accent-contrast: #111113;
+      --accent-soft: rgba(226, 194, 133, 0.12);
+      --accent-border: rgba(226, 194, 133, 0.34);
+      --active-state: #86EFAC;
+      --active-soft: rgba(134, 239, 172, 0.11);
+      --active-border: rgba(134, 239, 172, 0.28);
+      --danger: #F87171;
+      --watermark-opacity: 0.045;
+      --shadow-window: 0 28px 70px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.03);
+    }
+
+    [data-theme="nordic"] {
+      --bg-backdrop: #080A0E;
+      --bg-base: #0F1117;
+      --bg-card: #161922;
+      --bg-elevated: #1E222E;
+      --border-hairline: #262B3A;
+      --border-subtle: rgba(255, 255, 255, 0.06);
+      --text-primary: #F1F5F9;
+      --text-secondary: #94A3B8;
+      --text-muted: #64748B;
+      --accent: #8B8DF8;
+      --accent-hover: #9D9FFA;
+      --accent-contrast: #0F1117;
+      --accent-soft: rgba(139, 141, 248, 0.13);
+      --accent-border: rgba(139, 141, 248, 0.36);
+      --active-state: #5EEAD4;
+      --active-soft: rgba(94, 234, 212, 0.11);
+      --active-border: rgba(94, 234, 212, 0.28);
+      --danger: #FB7185;
+      --watermark-opacity: 0.05;
+      --shadow-window: 0 28px 70px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(139, 141, 248, 0.06);
+    }
+
+    [data-theme="forest"] {
+      --bg-backdrop: #060A09;
+      --bg-base: #0C1210;
+      --bg-card: #131C19;
+      --bg-elevated: #192521;
+      --border-hairline: #21302B;
+      --border-subtle: rgba(255, 255, 255, 0.06);
+      --text-primary: #ECFDF5;
+      --text-secondary: #A7B8B2;
+      --text-muted: #6B7F78;
+      --accent: #6EE7B7;
+      --accent-hover: #86EFAC;
+      --accent-contrast: #0C1210;
+      --accent-soft: rgba(110, 231, 183, 0.12);
+      --accent-border: rgba(110, 231, 183, 0.34);
+      --active-state: #CBD5E1;
+      --active-soft: rgba(203, 213, 225, 0.10);
+      --active-border: rgba(203, 213, 225, 0.24);
+      --danger: #FCA5A5;
+      --watermark-opacity: 0.045;
+      --shadow-window: 0 28px 70px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(110, 231, 183, 0.05);
+    }
+
+    [data-theme="alabaster"] {
+      --bg-backdrop: #EAEAE6;
+      --bg-base: #F7F7F5;
+      --bg-card: #FFFFFF;
+      --bg-elevated: #F0F0EC;
+      --border-hairline: #E2E2DC;
+      --border-subtle: rgba(24, 24, 27, 0.06);
+      --text-primary: #18181B;
+      --text-secondary: #52525B;
+      --text-muted: #71717A;
+      --accent: #2563EB;
+      --accent-hover: #1D4ED8;
+      --accent-contrast: #FFFFFF;
+      --accent-soft: rgba(37, 99, 235, 0.09);
+      --accent-border: rgba(37, 99, 235, 0.30);
+      --active-state: #059669;
+      --active-soft: rgba(5, 150, 105, 0.10);
+      --active-border: rgba(5, 150, 105, 0.24);
+      --danger: #DC2626;
+      --watermark-opacity: 0.04;
+      --shadow-window: 0 24px 60px rgba(24, 24, 27, 0.11), 0 2px 10px rgba(24, 24, 27, 0.05);
+    }
+
+    /* Transiciones suaves de paleta */
+    body,
+    .theme-surface,
+    .theme-card,
+    .theme-elevated,
+    .theme-border,
+    .carousel-shell {
+      transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease, box-shadow 200ms ease;
+    }
+
+    body {
+      background-color: var(--bg-backdrop);
+      background-image: radial-gradient(circle at 50% 25%, var(--accent-soft) 0%, transparent 65%);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: var(--border-hairline);
+      border-radius: 9999px;
+    }
+
+    .carousel-shell {
+      background-color: var(--bg-card);
+      background-image: radial-gradient(ellipse 46% 85% at 50% 50%, var(--accent-soft) 0%, transparent 74%);
+      border: 1px solid var(--border-hairline);
+      border-radius: 12px;
+    }
+
+    .theme-input {
+      background-color: var(--bg-card);
+      color: var(--text-primary);
+      border: 1px solid var(--border-hairline);
+    }
+    .theme-input::placeholder {
+      color: var(--text-muted);
+    }
+    .theme-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    @keyframes waveBar {
+      0%, 100% { height: 4px; }
+      50% { height: 14px; }
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 0.82; transform: scale(1); }
+      50% { opacity: 1; transform: scale(1.18); }
+    }
+
+    .voice-bar {
+      animation: waveBar 0.72s ease-in-out infinite;
+    }
+    .voice-bar:nth-child(2) { animation-delay: 0.14s; }
+    .voice-bar:nth-child(3) { animation-delay: 0.28s; }
+    .voice-bar:nth-child(4) { animation-delay: 0.08s; }
+
+    .status-pulse {
+      animation: pulseDot 2.8s ease-in-out infinite;
+    }
+
+    .fade-in {
+      animation: fadeIn 150ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  /* ===== Ajustes para correr dentro de la ventana de GEMMA OS ===== */
+html, body { height: 100%; }
+body { padding: 0 !important; display: block !important; overflow: hidden; }
+#appWindow { border-radius: 0 !important; box-shadow: none !important; border-left: 0 !important; border-right: 0 !important; }
+.ctl-btn { font-size: 11.5px; font-weight: 500; padding: 4px 9px; border-radius: 9px; background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline); transition: all 150ms ease; white-space: nowrap; }
+.ctl-btn:hover { border-color: var(--accent-border); color: var(--text-primary); }
+.ctl-btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+.ctl-btn.danger:hover { color: var(--danger); border-color: var(--danger); }
+.ctl-sel { font-size: 11.5px; font-weight: 500; padding: 4px 6px; border-radius: 9px; background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline); outline: none; }
+.ctl-sep { width: 1px; height: 16px; background: var(--border-hairline); margin: 0 2px; }
+.gm-code { background: var(--bg-base); border: 1px solid var(--border-hairline); border-radius: 8px; padding: 8px 10px; font-family: 'JetBrains Mono', monospace; font-size: 12px; overflow-x: auto; white-space: pre-wrap; margin: 6px 0; color: var(--text-primary); }
+.gm-inl { font-family: 'JetBrains Mono', monospace; background: var(--bg-elevated); padding: 1px 5px; border-radius: 5px; font-size: 12px; color: var(--text-primary); }
+.gm-body { word-break: break-word; }
+.gm-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; padding: 3px 8px; border-radius: 8px; background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline); }
+.gm-chip button { color: var(--text-muted); }
+
+  </style>
+</head>
+<body class="h-screen overflow-hidden">
+
+  <!-- Barra de contexto superior discreta -->
+  <div id="ctxBar" class="hidden w-full max-w-[920px] mb-3 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px]" style="color: var(--text-muted);">
+    <span class="flex items-center gap-2">
+      <span class="w-1.5 h-1.5 rounded-full" style="background-color: var(--accent);"></span>
+      <span id="topPaletteCaption" class="font-medium" style="color: var(--text-secondary);">Paleta activa · Nordic Slate &amp; Iris</span>
+    </span>
+    <span class="font-mono">Alt+T Tema · ←/→ Motor · Ctrl+K Enfocar · Esc Compactar</span>
+  </div>
+
+  <!-- VENTANA FLOTANTE PRINCIPAL GEMMA OS -->
+  <main id="appWindow" class="theme-surface w-full h-screen flex flex-col overflow-hidden" style="background-color: var(--bg-base); border: 1px solid var(--border-hairline); box-shadow: var(--shadow-window);">
+
+    <!-- 1. BARRA SUPERIOR (HUD HEADER) -->
+    <header class="theme-card px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5" style="background-color: var(--bg-card); border-bottom: 1px solid var(--border-hairline);">
+
+      <!-- Izquierda: Logo minimalista + GEMMA OS + Píldora v1.1.2 · OFICIAL -->
+      <div class="flex items-center gap-2.5">
+        <div class="theme-elevated w-7 h-7 rounded-lg flex items-center justify-center" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+          <svg class="w-3.5 h-3.5" style="color: var(--accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z" />
+          </svg>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="text-[13.5px] font-semibold tracking-tight" style="color: var(--text-primary);">GEMMA OS</h1>
+          <span class="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--active-soft); color: var(--active-state); border: 1px solid var(--active-border);">
+            <span class="w-1.5 h-1.5 rounded-full status-pulse" style="background-color: var(--active-state);"></span>
+            <span id="versionPillText">v1.1.2 · OFICIAL</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Centro: Pestañas segmentadas limpias -->
+      <nav id="tabsNav" class="theme-elevated flex items-center gap-1 p-1 rounded-xl overflow-x-auto max-w-full" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+        <button type="button" data-tab="asistente" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap">
+          Asistente
+        </button>
+        <button type="button" data-tab="procesos" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap flex items-center gap-1.5">
+          <span>Procesos</span>
+          <span id="processCountBadge" class="font-mono text-[10px] px-1.5 py-0.2 rounded" style="background-color: var(--accent-soft); color: var(--accent);">4</span>
+        </button>
+        <button type="button" data-tab="nuevo" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap">
+          Nuevo Radicado
+        </button>
+        <button type="button" data-tab="actualizacion" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap flex items-center gap-1.5">
+          <span>Actualización</span>
+          <span id="updateUnreadDot" class="w-1.5 h-1.5 rounded-full" style="background-color: var(--accent);"></span>
+        </button>
+      </nav>
+
+      <!-- Derecha: Selector de Tema compacto (4 puntos + etiqueta) + Botón Compacto (Esc) -->
+      <div class="flex items-center gap-2">
+        <!-- Píldora Selector de Tema en Vivo -->
+        <div class="theme-elevated inline-flex items-center gap-2 px-2.5 py-1 rounded-xl" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);" role="group" aria-label="Selector de paleta de color">
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-theme-btn="obsidian" title="Obsidian & Champagne (Carbón neutro + Champán)" class="theme-dot-btn w-4 h-4 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-110 focus:outline-none">
+              <span class="w-2.5 h-2.5 rounded-full block" style="background-color: #E2C285; box-shadow: inset 0 0 0 1px rgba(17,17,19,0.5);"></span>
+            </button>
+            <button type="button" data-theme-btn="nordic" title="Nordic Slate & Iris (Pizarra nocturno + Índigo lavanda)" class="theme-dot-btn w-4 h-4 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-110 focus:outline-none">
+              <span class="w-2.5 h-2.5 rounded-full block" style="background-color: #8B8DF8;"></span>
+            </button>
+            <button type="button" data-theme-btn="forest" title="Deep Forest & Mist (Bosque abisal + Jade pálido)" class="theme-dot-btn w-4 h-4 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-110 focus:outline-none">
+              <span class="w-2.5 h-2.5 rounded-full block" style="background-color: #6EE7B7;"></span>
+            </button>
+            <button type="button" data-theme-btn="alabaster" title="Alabaster & Graphite (Modo claro ejecutivo + Cobalto)" class="theme-dot-btn w-4 h-4 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-110 focus:outline-none">
+              <span class="w-2.5 h-2.5 rounded-full block" style="background-color: #F7F7F5; border: 1.5px solid #2563EB;"></span>
+            </button>
+          </div>
+          <span class="h-3 w-[1px]" style="background-color: var(--border-hairline);"></span>
+          <span id="activeThemeLabel" class="font-mono text-[10.5px] font-medium hidden sm:inline" style="color: var(--text-secondary);">Nordic</span>
+        </div>
+
+        <!-- Botón Compacto con pista Esc -->
+        <button id="toggleCompactBtn" type="button" title="Colapsar a barra flotante (Esc)" class="theme-elevated inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-1.5 rounded-xl transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
+          <svg class="w-3.5 h-3.5" style="color: var(--text-primary);" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 14h6m0 0v6m0-6l-7 7m17-11h-6m0 0V4m0 6l7-7" />
+          </svg>
+          <span>Compacto</span>
+          <kbd class="font-mono text-[10px] px-1.5 py-0.2 rounded" style="background-color: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border-hairline);">Esc</kbd>
+        </button>
+      </div>
+    </header>
+
+    <!-- BARRA DE CONTROLES (funciones del asistente) -->
+    <div id="ctlBar" class="theme-card px-4 py-2 flex flex-wrap items-center gap-1.5" style="background-color: var(--bg-card); border-bottom: 1px solid var(--border-hairline);">
+      <button type="button" data-ctl="active" class="ctl-btn" title="Activar o desactivar escucha activa">Activo</button>
+      <button type="button" data-ctl="voice" class="ctl-btn" title="Respuestas habladas">Voz</button>
+      <button type="button" data-ctl="mira" class="ctl-btn" title="Configurar Mira / Captura"><span id="miraLabel">Mira: off</span></button>
+      <select id="fuenteSel" class="ctl-sel" title="Fuente de audio para la escucha">
+        <option value="sistema">Sistema</option>
+        <option value="mic">Micrófono</option>
+        <option value="ambos">Ambos</option>
+        <option value="conversar">Conversar</option>
+      </select>
+      <button type="button" data-ctl="listen" class="ctl-btn" title="Iniciar o detener la escucha"><span id="listenLabel">Micrófono</span></button>
+      <button type="button" data-ctl="forget" class="ctl-btn" title="Limpiar la memoria de sesión">Olvidar</button>
+      <span class="ctl-sep"></span>
+      <button type="button" id="btnHistorial" class="ctl-btn">Historial</button>
+      <button type="button" id="btnReglas" class="ctl-btn">Mis reglas</button>
+      <button type="button" id="btnApi" class="ctl-btn">API Keys</button>
+      <button type="button" id="btnLimpiar" class="ctl-btn danger">Limpiar</button>
+    </div>
+
+
+    <!-- MODO COMPACTO (BARRA FLOTANTE ESTILO SPOTLIGHT / RAYCAST) -->
+    <div id="compactCommandBar" class="hidden p-3.5 fade-in" style="background-color: var(--bg-card);">
+      <form id="compactCommandForm" class="flex flex-wrap sm:flex-nowrap items-center gap-2.5 px-3.5 py-2.5 rounded-xl" style="background-color: var(--bg-base); border: 1px solid var(--border-hairline);">
+        <!-- Selector rápido de motor en compacto -->
+        <button id="compactEngineCycleBtn" type="button" title="Cambiar motor activo" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold shrink-0 transition-colors duration-150" style="background-color: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border-hairline);">
+          <span class="w-1.5 h-1.5 rounded-full" style="background-color: var(--accent);"></span>
+          <span id="compactEngineLabel">Auto</span>
+        </button>
+
+        <!-- Input comando rápido -->
+        <input id="compactCommandInput" type="text" autocomplete="off" placeholder="Escribe un comando rápido o radicado de 23 dígitos..." class="w-full bg-transparent text-[13px] focus:outline-none" style="color: var(--text-primary);" />
+
+        <!-- Los 4 puntos de tema también accesibles en modo compacto -->
+        <div class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg shrink-0" style="background-color: var(--bg-card); border: 1px solid var(--border-hairline);" title="Cambiar tema (Alt+T)">
+          <button type="button" data-theme-btn="obsidian" title="Obsidian & Champagne" class="theme-dot-btn w-3.5 h-3.5 rounded-full flex items-center justify-center">
+            <span class="w-2 h-2 rounded-full block" style="background-color: #E2C285;"></span>
+          </button>
+          <button type="button" data-theme-btn="nordic" title="Nordic Slate & Iris" class="theme-dot-btn w-3.5 h-3.5 rounded-full flex items-center justify-center">
+            <span class="w-2 h-2 rounded-full block" style="background-color: #8B8DF8;"></span>
+          </button>
+          <button type="button" data-theme-btn="forest" title="Deep Forest & Mist" class="theme-dot-btn w-3.5 h-3.5 rounded-full flex items-center justify-center">
+            <span class="w-2 h-2 rounded-full block" style="background-color: #6EE7B7;"></span>
+          </button>
+          <button type="button" data-theme-btn="alabaster" title="Alabaster & Graphite" class="theme-dot-btn w-3.5 h-3.5 rounded-full flex items-center justify-center">
+            <span class="w-2 h-2 rounded-full block" style="background-color: #F7F7F5; border: 1.5px solid #2563EB;"></span>
+          </button>
+        </div>
+
+        <button type="submit" class="px-3 py-1 rounded-lg text-[12px] font-medium shrink-0 transition-opacity duration-150 hover:opacity-90" style="background-color: var(--accent); color: var(--accent-contrast);">
+          Ejecutar
+        </button>
+
+        <button type="button" onclick="setCompactMode(false)" class="px-2.5 py-1 rounded-lg text-[11.5px] font-medium shrink-0 transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
+          Expandir
+        </button>
+      </form>
+    </div>
+
+    <!-- CONTENEDOR PRINCIPAL DE VISTAS -->
+    <section id="workspaceContainer" class="flex-1 min-h-0 overflow-y-auto">
+
+      <!-- VISTA 1: ASISTENTE CON CARRUSEL COMPACTO DE 7 MOTORES -->
+      <div id="view-asistente" class="tab-view p-5 flex flex-col justify-between min-h-full fade-in gap-3.5">
+
+        <!-- BLOQUE SUPERIOR: CARRUSEL DE MOTORES (82px) + BARRA METADATOS -->
+        <div class="space-y-2">
+          <div class="carousel-shell relative h-[82px] px-3.5 flex flex-col items-center justify-center overflow-hidden select-none">
+            <!-- Micro-etiqueta superior izquierda -->
+            <span class="absolute top-2 left-3.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.08em] z-20" style="color: var(--text-muted);">
+              CARRUSEL DE MOTORES
+            </span>
+
+            <!-- Contador superior derecha -->
+            <span id="carouselCounter" class="absolute top-2 right-3.5 font-mono text-[10.5px] font-medium tracking-wider z-20" style="color: var(--text-secondary);">
+              01 / 07
+            </span>
+
+            <!-- Marca de agua trasera -->
+            <span id="carouselWatermark" aria-hidden="true" class="pointer-events-none absolute inset-0 flex items-center justify-center font-sans font-bold text-[34px] sm:text-[38px] tracking-[0.14em] uppercase z-0" style="color: var(--text-primary); opacity: var(--watermark-opacity);">
+              AUTO
+            </span>
+
+            <!-- Controles centrales horizontales (3 píldoras ajustadas) -->
+            <div class="relative z-10 flex items-center justify-center gap-1.5 sm:gap-2 mt-1.5">
+              <button id="prevEngineArrow" type="button" aria-label="Motor anterior" class="w-6 h-6 rounded-md flex items-center justify-center transition-colors duration-150" style="color: var(--text-muted);">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+                </svg>
+              </button>
+
+              <!-- Píldora Izquierda (Anterior) -->
+              <button id="prevEnginePill" type="button" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11.5px] font-medium transition-all duration-150 whitespace-nowrap" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
+                <span id="prevEngineDot" class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: #64748B;"></span>
+                <span id="prevEngineLabel">DeepSeek</span>
+              </button>
+
+              <!-- Píldora Central (Activo) -->
+              <button id="activeEnginePill" type="button" class="inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-[12.5px] font-semibold transition-all duration-150 whitespace-nowrap" style="background-color: var(--bg-base); color: var(--text-primary); border: 1.5px solid var(--accent); box-shadow: 0 0 18px var(--accent-soft);">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background-color: var(--accent);"></span>
+                <span id="activeEngineLabel">Auto</span>
+              </button>
+
+              <!-- Píldora Derecha (Siguiente) -->
+              <button id="nextEnginePill" type="button" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11.5px] font-medium transition-all duration-150 whitespace-nowrap" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
+                <span id="nextEngineDot" class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: #5EEAD4;"></span>
+                <span id="nextEngineLabel">Codex</span>
+              </button>
+
+              <button id="nextEngineArrow" type="button" aria-label="Motor siguiente" class="w-6 h-6 rounded-md flex items-center justify-center transition-colors duration-150" style="color: var(--text-muted);">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+              </button>
+            </div>
+
+            <!-- Fila inferior de 7 guiones indicadores clicables -->
+            <div id="carouselDashes" class="relative z-10 flex items-center justify-center gap-1.5 mt-2.5" role="tablist" aria-label="Seleccionar motor de IA">
+              <!-- Renderizados por JS -->
+            </div>
+          </div>
+
+          <!-- Barra compacta de metadatos y /razonamiento -->
+          <div class="theme-card px-3 py-1.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[11px]" style="background-color: var(--bg-card); border: 1px solid var(--border-hairline);">
+            <div class="flex items-center gap-2 min-w-0 truncate">
+              <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: var(--accent);"></span>
+              <span id="engineProfileText" class="font-medium truncate" style="color: var(--text-secondary);">Enrutamiento inteligente según complejidad</span>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <button id="reasoningCyclerBtn" type="button" title="Alternar nivel de razonamiento (low / medium / high)" class="theme-elevated inline-flex items-center gap-1.5 font-mono text-[10.5px] px-2 py-0.5 rounded-md transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border-hairline);">
+                <span style="color: var(--text-muted);">/razonamiento</span>
+                <span id="reasoningLevelText" class="font-semibold" style="color: var(--accent);">medium</span>
+              </button>
+
+              <span class="inline-flex items-center gap-1.5 font-mono text-[10.5px] px-2 py-0.5 rounded-md" style="background-color: var(--active-soft); color: var(--active-state); border: 1px solid var(--active-border);">
+                <span class="w-1.5 h-1.5 rounded-full" style="background-color: var(--active-state);"></span>
+                <span id="routeBadgeText">listo</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ÁREA INTERACTIVA DE CONVERSACIÓN -->
+        <div id="chatFeed" class="space-y-3 flex-1">
+        </div>
+
+      </div>
+
+      <!-- VISTA 2: PROCESOS (Buscador + Filtros: Todos, Activos, Con novedad) -->
+      <div id="view-procesos" class="tab-view hidden p-5 space-y-4 fade-in">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="relative flex-1">
+            <svg class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2" style="color: var(--text-muted);" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+            </svg>
+            <input id="processSearchInput" type="text" placeholder="Buscar por radicado de 23 dígitos, juzgado, clase o actuación..." class="theme-input w-full text-[13px] pl-10 pr-4 py-2 rounded-xl transition-colors duration-150" />
+          </div>
+
+          <div id="statusFilterGroup" class="theme-elevated flex items-center gap-1 p-1 rounded-xl shrink-0" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+            <button type="button" data-filter="Todos" class="filter-pill px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-all duration-150">Todos</button>
+            <button type="button" data-filter="Activos" class="filter-pill px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-all duration-150">Activos</button>
+            <button type="button" data-filter="Con novedad" class="filter-pill px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-all duration-150">Con novedad</button>
+          </div>
+        </div>
+
+        <!-- Lista de expedientes -->
+        <div id="processList" class="space-y-2.5">
+          <!-- Renderizado por JS -->
+        </div>
+      </div>
+
+      <!-- VISTA 3: NUEVO RADICADO (Validación estricta de 23 dígitos + desglose en vivo) -->
+      <div id="view-nuevo" class="tab-view hidden p-5 fade-in">
+        <form id="newRadicadoForm" class="space-y-4 max-w-2xl">
+          <div class="space-y-1">
+            <h2 class="text-[14.5px] font-semibold" style="color: var(--text-primary);">Registrar expediente en vigilancia local</h2>
+            <p class="text-[12.5px]" style="color: var(--text-secondary);">Ingresa los 23 dígitos del Código Único Nacional de Radicación para validar y desglosar cada segmento.</p>
+          </div>
+
+          <!-- Input Radicado 23 dígitos -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label for="radicadoInput" class="text-[12px] font-medium" style="color: var(--text-primary);">Número de Radicado (23 dígitos)</label>
+              <span id="digitCounter" class="font-mono text-[11px] px-2 py-0.5 rounded transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-muted); border: 1px solid var(--border-hairline);">0 / 23 dígitos</span>
+            </div>
+            <input id="radicadoInput" type="text" inputmode="numeric" maxlength="23" placeholder="13001311000420260025000" class="theme-input w-full font-mono text-[13.5px] tracking-wider px-3.5 py-2.5 rounded-xl transition-colors duration-150" />
+          </div>
+
+          <!-- Desglose estructural en vivo de los 7 segmentos -->
+          <div class="theme-card p-3 rounded-xl space-y-2" style="background-color: var(--bg-card); border: 1px solid var(--border-hairline);">
+            <span class="font-mono text-[10px] font-semibold uppercase tracking-wider block" style="color: var(--text-muted);">Desglose C.U.N.R. en vivo (7 segmentos)</span>
+            <div class="grid grid-cols-2 sm:grid-cols-7 gap-1.5 text-center">
+              <div class="theme-elevated p-1.5 rounded-lg" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+                <span id="seg-ciudad" class="font-mono text-[11.5px] font-semibold block" style="color: var(--text-primary);">-----</span>
+                <span class="text-[9.5px]" style="color: var(--text-muted);">Ciudad/Depto (5)</span>
+              </div>
+              <div class="theme-elevated p-1.5 rounded-lg" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+                <span id="seg-esp" class="font-mono text-[11.5px] font-semibold block" style="color: var(--text-primary);">--</span>
+                <span class="text-[9.5px]" style="color: var(--text-muted);">Especialidad (2)</span>
+              </div>
+              <div class="theme-elevated p-1.5 rounded-lg" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+                <span id="seg-desp" class="font-mono text-[11.5px] font-semibold block" style="color: var(--text-primary);">--</span>
+                <span class="text-[9.5px]" style="color: var(--text-muted);">Despacho (2)</span>
+              </div>
+              <div class="theme-elevated p-1.5 rounded-lg" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+                <span id="seg-juz" class="font-mono text-[11.5px] font-semibold block" style="color: var(--text-primary);">---</span>
+                <span class="text-[9.5px]" style="color: var(--text-muted);">Juzgado (3)</span>
+              </div>
+              <div class="theme-elevated p-1.5 rounded-lg" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+                <span id="seg-anio" class="font-mono text-[11.5px] font-semibold block" style="color: var(--text-primary);">----</span>
+                <span class="text-[9.5px]" style="color: var(--text-muted);">Año (4)</span>
+              </div>
+              <div class="theme-elevated p-1.5 rounded-lg" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+                <span id="seg-cons" class="font-mono text-[11.5px] font-semibold block" style="color: var(--text-primary);">-----</span>
+                <span class="text-[9.5px]" style="color: var(--text-muted);">Consecutivo (5)</span>
+              </div>
+              <div class="theme-elevated p-1.5 rounded-lg col-span-2 sm:col-span-1" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+                <span id="seg-rec" class="font-mono text-[11.5px] font-semibold block" style="color: var(--text-primary);">--</span>
+                <span class="text-[9.5px]" style="color: var(--text-muted);">Recurso (2)</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Campos de Despacho, Clase de proceso y Partes -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="sm:col-span-2 space-y-1.5">
+              <label for="despachoInput" class="text-[12px] font-medium" style="color: var(--text-primary);">Juzgado / Despacho</label>
+              <input id="despachoInput" type="text" placeholder="Ej. Juzgado 004 de Familia de Cartagena" class="theme-input w-full text-[13px] px-3.5 py-2 rounded-xl transition-colors duration-150" />
+            </div>
+
+            <div class="space-y-1.5">
+              <label for="claseSelect" class="text-[12px] font-medium" style="color: var(--text-primary);">Clase de Proceso</label>
+              <select id="claseSelect" class="theme-input w-full text-[13px] px-3 py-2 rounded-xl transition-colors duration-150">
+                <option value="Familia">Familia</option>
+                <option value="Civil">Civil</option>
+                <option value="Tutela">Tutela</option>
+                <option value="Laboral">Laboral</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="partesInput" class="text-[12px] font-medium" style="color: var(--text-primary);">Partes / Etiqueta del Expediente</label>
+            <input id="partesInput" type="text" placeholder="Ej. Alimento de Menores · Castilla vs. Mendoza" class="theme-input w-full text-[13px] px-3.5 py-2 rounded-xl transition-colors duration-150" />
+          </div>
+
+          <div class="pt-1 flex items-center justify-end gap-2.5">
+            <button type="button" id="clearFormBtn" class="text-[12px] font-medium px-3.5 py-2 rounded-lg transition-colors duration-150" style="color: var(--text-secondary);">
+              Limpiar
+            </button>
+            <button id="saveRadicadoBtn" type="submit" disabled class="text-[12px] font-medium px-4 py-2 rounded-lg cursor-not-allowed transition-all duration-150" style="background-color: var(--bg-elevated); color: var(--text-muted); border: 1px solid var(--border-hairline);">
+              Agregar a Procesos
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- VISTA 4: ACTUALIZACIÓN (v1.1.2 Instalada vs v1.1.3 Disponible en GitHub) -->
+      <div id="view-actualizacion" class="tab-view hidden p-5 flex flex-col justify-between min-h-full fade-in">
+        <div class="theme-card p-5 rounded-2xl space-y-4" style="background-color: var(--bg-card); border: 1px solid var(--border-hairline);">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <span id="updateBadgeDot" class="w-2 h-2 rounded-full" style="background-color: var(--accent);"></span>
+                <span id="updateBadgeText" class="font-mono text-[11px] font-semibold uppercase tracking-wider" style="color: var(--accent);">Disponible en GitHub</span>
+              </div>
+              <h2 id="updateHeading" class="text-[15.5px] font-semibold" style="color: var(--text-primary);">v1.1.2 (Instalada) → v1.1.3 (Disponible en GitHub)</h2>
+            </div>
+            <span class="font-mono text-[11px] font-medium px-2.5 py-1 rounded-md" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">
+              emanuelcastilla23-ux/GEMMA-OS
+            </span>
+          </div>
+
+          <!-- Comparativa rápida -->
+          <div class="grid grid-cols-2 gap-3">
+            <div class="theme-elevated p-3 rounded-xl" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+              <span class="text-[11px] block" style="color: var(--text-muted);">Versión actual</span>
+              <span id="installedVersionDisplay" class="font-mono text-[13.5px] font-semibold" style="color: var(--text-primary);">v1.1.2 (Instalada)</span>
+            </div>
+            <div class="theme-elevated p-3 rounded-xl" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+              <span class="text-[11px] block" style="color: var(--text-muted);">Release remoto</span>
+              <span class="font-mono text-[13.5px] font-semibold" style="color: var(--accent);">v1.1.3 (Disponible en GitHub)</span>
+            </div>
+          </div>
+
+          <!-- Notas de cambios -->
+          <div class="theme-elevated space-y-2 p-3.5 rounded-xl" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+            <span class="text-[11px] font-semibold uppercase tracking-wider block" style="color: var(--text-muted);">Notas de cambios · v1.1.3</span>
+            <ul class="space-y-2 text-[12.5px]" style="color: var(--text-secondary);">
+              <li class="flex items-start gap-2.5">
+                <span class="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0" style="background-color: var(--accent);"></span>
+                <span>Selector de 4 paletas (<strong style="color: var(--text-primary);">Obsidian, Nordic, Forest y Alabaster</strong>) sincronizado con hojas de estilo <span class="font-mono text-[12px]" style="color: var(--text-primary);">QSS</span> en PySide6.</span>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span class="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0" style="background-color: var(--accent);"></span>
+                <span>Carrusel compacto de 7 motores con control de nivel <span class="font-mono text-[12px]" style="color: var(--text-primary);">/razonamiento</span> y ejecución <span class="font-mono text-[12px]" style="color: var(--text-primary);">in-process</span> para GitHub Copilot SDK.</span>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span class="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0" style="background-color: var(--active-state);"></span>
+                <span>Verificación automática de integridad <span class="font-mono text-[12px]" style="color: var(--text-primary);">SHA-256</span> antes de reiniciar los módulos locales.</span>
+              </li>
+            </ul>
+          </div>
+
+          <!-- Barra de progreso animada -->
+          <div id="updateProgressWrapper" class="hidden space-y-1.5">
+            <div class="flex items-center justify-between text-[11.5px]">
+              <span id="updateProgressLabel" class="font-medium" style="color: var(--text-primary);">Descargando paquete v1.1.3...</span>
+              <span id="updateProgressPercent" class="font-mono font-semibold" style="color: var(--accent);">0%</span>
+            </div>
+            <div class="theme-elevated w-full h-2 rounded-full overflow-hidden" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+              <div id="updateProgressBar" class="h-full rounded-full transition-all duration-150" style="width: 0%; background-color: var(--accent);"></div>
+            </div>
+          </div>
+
+          <div class="pt-3 flex items-center justify-end gap-2.5" style="border-top: 1px solid var(--border-hairline);">
+            <button id="installUpdateBtn" type="button" class="flex items-center gap-2 text-[12.5px] font-medium px-4 py-2 rounded-xl transition-opacity duration-150 hover:opacity-90" style="background-color: var(--accent); color: var(--accent-contrast);">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
+              </svg>
+              <span>Actualizar a v1.1.3</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="pt-3 flex items-center justify-between text-[11px]" style="color: var(--text-muted);">
+          <span>Sincronización automática vía GitHub Releases</span>
+          <span class="font-mono">Python 3.12.16 · PySide6</span>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- 3. BARRA INFERIOR DE ENTRADA DE COMANDOS -->
+    <footer id="mainFooter" class="theme-card px-5 py-3" style="background-color: var(--bg-card); border-top: 1px solid var(--border-hairline);">
+      <div id="attachRow" class="hidden flex-wrap gap-1.5 mb-2"></div>
+      <form id="commandForm" class="theme-elevated flex items-center gap-2 px-3 py-2 rounded-xl transition-colors duration-150" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
+        <span class="font-mono text-[13px] font-semibold select-none" style="color: var(--accent);">›</span>
+        <input id="commandInput" type="text" autocomplete="off" placeholder="Escribe una consulta jurídica, comando o radicado de 23 dígitos..." class="w-full bg-transparent text-[13px] focus:outline-none" style="color: var(--text-primary);" />
+
+        <!-- Onda de voz animada para faster-whisper -->
+        <div id="voiceWaveIndicator" class="hidden items-center gap-1 px-2" style="color: var(--active-state);">
+          <span class="voice-bar w-[2px] rounded-full" style="background-color: var(--active-state);"></span>
+          <span class="voice-bar w-[2px] rounded-full" style="background-color: var(--active-state);"></span>
+          <span class="voice-bar w-[2px] rounded-full" style="background-color: var(--active-state);"></span>
+          <span class="voice-bar w-[2px] rounded-full" style="background-color: var(--active-state);"></span>
+          <span class="text-[11px] ml-1.5 font-medium whitespace-nowrap">faster-whisper...</span>
+        </div>
+
+        <button id="attachBtn" type="button" title="Adjuntar archivos" class="p-1.5 rounded-lg transition-colors duration-150" style="color: var(--text-secondary);">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l8.9-8.9a3.7 3.7 0 015.2 5.2l-8.9 8.9a1.8 1.8 0 01-2.6-2.6l8.2-8.2" /></svg>
+        </button>
+        <!-- Botón Micrófono -->
+        <button id="micBtn" type="button" title="Dictado local por voz (faster-whisper)" class="p-1.5 rounded-lg transition-colors duration-150" style="color: var(--text-secondary);">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 10v2a7 7 0 01-14 0v-2M12 19v4m-4 0h8" />
+          </svg>
+        </button>
+
+        <!-- Botón Enviar -->
+        <button type="submit" class="px-3 py-1.5 rounded-lg text-[12px] font-medium shrink-0 transition-opacity duration-150 hover:opacity-90" style="background-color: var(--accent); color: var(--accent-contrast);">
+          Enviar
+        </button>
+      </form>
+    </footer>
+
+  </main>
+
+  <!-- Contenedor de Notificaciones Toast -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    // Configuración de las 4 paletas de color
+    const themes = {
+      obsidian: {
+        shortLabel: 'Obsidian',
+        fullName: 'Obsidian & Champagne'
+      },
+      nordic: {
+        shortLabel: 'Nordic',
+        fullName: 'Nordic Slate & Iris'
+      },
+      forest: {
+        shortLabel: 'Forest',
+        fullName: 'Deep Forest & Mist'
+      },
+      alabaster: {
+        shortLabel: 'Alabaster',
+        fullName: 'Alabaster & Graphite'
+      }
+    };
+    const themeOrder = ['obsidian', 'nordic', 'forest', 'alabaster'];
+    let currentTheme = 'nordic';
+
+    // 7 motores oficiales de GEMMA OS
+    const motores = [
+      { name: 'Auto', watermark: 'AUTO', dotColor: '#8B8DF8', description: 'Enrutamiento inteligente según complejidad' },
+      { name: 'Codex', watermark: 'CODEX', dotColor: '#5EEAD4', description: 'Ejecución directa CLI con lectura por stdin' },
+      { name: 'GitHub Copilot', watermark: 'COPILOT', dotColor: '#60A5FA', description: 'SDK oficial in-process en Python 3.12.16' },
+      { name: 'Antigravity', watermark: 'ANTIGRAVITY', dotColor: '#FBBF24', description: 'Orquestación de interfaz y diseño HUD' },
+      { name: 'OpenCode', watermark: 'OPENCODE', dotColor: '#38BDF8', description: 'Respaldo autónomo de código y terminal' },
+      { name: 'Gemini', watermark: 'GEMINI', dotColor: '#A78BFA', description: 'Síntesis jurídica y análisis documental' },
+      { name: 'DeepSeek', watermark: 'DEEPSEEK', dotColor: '#94A3B8', description: 'Razonamiento profundo de baja latencia' }
+    ];
+
+    const reasoningLevels = ['low', 'medium', 'high'];
+    let activeEngineIndex = 0; // Inicia en 01 / 07 (Auto)
+    let reasoningIndex = 1; // medium
+    let currentTab = 'asistente';
+    let isCompact = false;
+    let isListening = false;
+    let voiceTimer = null;
+    let selectedFilter = 'Todos';
+    let pendingDeleteRadicado = null;
+    let isUpdating = false;
+    let isUpdated = false;
+
+    // Lista inicial de radicados jurídicos
+    let procesos = [];
+
+    function formatRadicado(raw) {
+      if (raw.length !== 23) return raw;
+      return `${raw.slice(0,5)}-${raw.slice(5,7)}-${raw.slice(7,9)}-${raw.slice(9,12)}-${raw.slice(12,16)}-${raw.slice(16,21)}-${raw.slice(21,23)}`;
+    }
+
+    // Referencias DOM
+    const htmlRoot = document.documentElement;
+    const activeThemeLabel = document.getElementById('activeThemeLabel');
+    const topPaletteCaption = document.getElementById('topPaletteCaption');
+    const themeDotBtns = document.querySelectorAll('.theme-dot-btn');
+
+    const toggleCompactBtn = document.getElementById('toggleCompactBtn');
+    const tabsNav = document.getElementById('tabsNav');
+    const workspaceContainer = document.getElementById('workspaceContainer');
+    const mainFooter = document.getElementById('mainFooter');
+    const compactCommandBar = document.getElementById('compactCommandBar');
+    const compactCommandForm = document.getElementById('compactCommandForm');
+    const compactCommandInput = document.getElementById('compactCommandInput');
+    const compactEngineCycleBtn = document.getElementById('compactEngineCycleBtn');
+    const compactEngineLabel = document.getElementById('compactEngineLabel');
+
+    const tabBtns = document.querySelectorAll('.tab-btn');
+    const tabViews = document.querySelectorAll('.tab-view');
+
+    // Referencias Carrusel
+    const carouselCounter = document.getElementById('carouselCounter');
+    const carouselWatermark = document.getElementById('carouselWatermark');
+    const prevEngineArrow = document.getElementById('prevEngineArrow');
+    const nextEngineArrow = document.getElementById('nextEngineArrow');
+    const prevEnginePill = document.getElementById('prevEnginePill');
+    const prevEngineDot = document.getElementById('prevEngineDot');
+    const prevEngineLabel = document.getElementById('prevEngineLabel');
+    const activeEngineLabel = document.getElementById('activeEngineLabel');
+    const nextEnginePill = document.getElementById('nextEnginePill');
+    const nextEngineDot = document.getElementById('nextEngineDot');
+    const nextEngineLabel = document.getElementById('nextEngineLabel');
+    const carouselDashes = document.getElementById('carouselDashes');
+    const engineProfileText = document.getElementById('engineProfileText');
+    const reasoningCyclerBtn = document.getElementById('reasoningCyclerBtn');
+    const reasoningLevelText = document.getElementById('reasoningLevelText');
+
+    // Referencias Chat, Procesos, Formulario
+    const chatFeed = document.getElementById('chatFeed');
+    const commandForm = document.getElementById('commandForm');
+    const commandInput = document.getElementById('commandInput');
+    const micBtn = document.getElementById('micBtn');
+    const voiceWaveIndicator = document.getElementById('voiceWaveIndicator');
+
+    const processList = document.getElementById('processList');
+    const processSearchInput = document.getElementById('processSearchInput');
+    const processCountBadge = document.getElementById('processCountBadge');
+
+    const newRadicadoForm = document.getElementById('newRadicadoForm');
+    const radicadoInput = document.getElementById('radicadoInput');
+    const despachoInput = document.getElementById('despachoInput');
+    const claseSelect = document.getElementById('claseSelect');
+    const partesInput = document.getElementById('partesInput');
+    const digitCounter = document.getElementById('digitCounter');
+    const saveRadicadoBtn = document.getElementById('saveRadicadoBtn');
+    const clearFormBtn = document.getElementById('clearFormBtn');
+
+    // Aplicación de tema en vivo + persistencia en localStorage
+    function applyTheme(themeKey, notify = false) {
+      if (!themes[themeKey]) themeKey = 'nordic';
+      currentTheme = themeKey;
+      htmlRoot.setAttribute('data-theme', themeKey);
+
+      try {
+        localStorage.setItem('gemma_os_theme', themeKey);
+      } catch (err) {
+        // Ignorar si localStorage está bloqueado en el entorno
+      }
+
+      activeThemeLabel.textContent = themes[themeKey].shortLabel;
+      topPaletteCaption.textContent = `Paleta activa · ${themes[themeKey].fullName}`;
+
+      themeDotBtns.forEach(btn => {
+        const isSelected = btn.dataset.themeBtn === themeKey;
+        if (isSelected) {
+          btn.style.boxShadow = '0 0 0 1.5px var(--accent)';
+          btn.style.transform = 'scale(1.12)';
+        } else {
+          btn.style.boxShadow = 'none';
+          btn.style.transform = 'scale(1)';
+        }
+      });
+
+      renderCarousel();
+      updateTabStyles();
+      updateFilterPillStyles();
+
+      if (notify) {
+        showToast(`Tema aplicado: ${themes[themeKey].fullName}`, 'accent');
+      }
+    }
+
+    function cycleTheme() {
+      const idx = themeOrder.indexOf(currentTheme);
+      const nextTheme = themeOrder[(idx + 1) % themeOrder.length];
+      applyTheme(nextTheme, true);
+    }
+
+    themeDotBtns.forEach(btn => {
+      btn.addEventListener('click', () => applyTheme(btn.dataset.themeBtn, true));
+    });
+
+    // Toast Notification
+    function showToast(message, tone = 'accent') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      const dotColor = tone === 'active' ? 'var(--active-state)' : 'var(--accent)';
+
+      toast.className = 'fade-in flex items-center gap-2.5 text-[12px] font-medium px-4 py-2.5 rounded-xl pointer-events-auto';
+      toast.style.backgroundColor = 'var(--bg-card)';
+      toast.style.color = 'var(--text-primary)';
+      toast.style.border = '1px solid var(--border-hairline)';
+      toast.style.boxShadow = '0 14px 34px rgba(0,0,0,0.28)';
+      toast.innerHTML = `
+        <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: ${dotColor};"></span>
+        <span>${message}</span>
+      `;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(3px)';
+        toast.style.transition = 'all 150ms ease';
+        setTimeout(() => toast.remove(), 150);
+      }, 2600);
+    }
+
+    // Estilos dinámicos de pestañas
+    function updateTabStyles() {
+      tabBtns.forEach(btn => {
+        const active = btn.dataset.tab === currentTab;
+        if (active) {
+          btn.style.backgroundColor = 'var(--bg-card)';
+          btn.style.color = 'var(--text-primary)';
+          btn.style.boxShadow = '0 1px 3px rgba(0,0,0,0.12)';
+        } else {
+          btn.style.backgroundColor = 'transparent';
+          btn.style.color = 'var(--text-secondary)';
+          btn.style.boxShadow = 'none';
+        }
+      });
+    }
+
+    window.switchTab = function(tabName) {
+      currentTab = tabName;
+      if (isCompact) setCompactMode(false);
+      updateTabStyles();
+      tabViews.forEach(view => {
+        view.classList.toggle('hidden', view.id !== `view-${tabName}`);
+      });
+    };
+
+    tabBtns.forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Modo Compacto (Spotlight / Raycast)
+    window.setCompactMode = function(compact) {
+      isCompact = compact;
+      tabsNav.classList.toggle('hidden', isCompact);
+      toggleCompactBtn.classList.toggle('hidden', isCompact);
+      workspaceContainer.classList.toggle('hidden', isCompact);
+      mainFooter.classList.toggle('hidden', isCompact);
+      compactCommandBar.classList.toggle('hidden', !isCompact);
+
+      if (isCompact) {
+        compactCommandInput.focus();
+      } else {
+        commandInput.focus();
+      }
+    };
+
+    toggleCompactBtn.addEventListener('click', () => setCompactMode(true));
+
+    compactCommandForm.addEventListener('submit', e => {
+      e.preventDefault();
+      const val = compactCommandInput.value.trim();
+      if (!val) return;
+      compactCommandInput.value = '';
+      setCompactMode(false);
+      sendUserCommand(val);
+    });
+
+    // Renderizar Carrusel de 7 Motores
+    function renderCarousel() {
+      const total = motores.length;
+      const prevIdx = (activeEngineIndex - 1 + total) % total;
+      const nextIdx = (activeEngineIndex + 1) % total;
+
+      const prevMotor = motores[prevIdx];
+      const activeMotor = motores[activeEngineIndex];
+      const nextMotor = motores[nextIdx];
+
+      carouselCounter.textContent = `${String(activeEngineIndex + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+      carouselWatermark.textContent = activeMotor.watermark;
+
+      prevEngineDot.style.backgroundColor = prevMotor.dotColor;
+      prevEngineLabel.textContent = prevMotor.name;
+
+      activeEngineLabel.textContent = activeMotor.name;
+      compactEngineLabel.textContent = activeMotor.name;
+
+      nextEngineDot.style.backgroundColor = nextMotor.dotColor;
+      nextEngineLabel.textContent = nextMotor.name;
+
+      engineProfileText.textContent = activeMotor.description;
+
+      carouselDashes.innerHTML = motores.map((m, idx) => {
+        const isActive = idx === activeEngineIndex;
+        return `
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${isActive}"
+            title="${m.name}"
+            onclick="selectEngine(${idx})"
+            class="h-[2.5px] rounded-full transition-all duration-150"
+            style="width: ${isActive ? '18px' : '14px'}; background-color: ${isActive ? 'var(--accent)' : 'var(--border-hairline)'};"
+          ></button>
+        `;
+      }).join('');
+    }
+
+    window.selectEngine = function(index) {
+      const total = motores.length;
+      activeEngineIndex = ((index % total) + total) % total;
+      renderCarousel();
+    };
+
+    prevEngineArrow.addEventListener('click', () => selectEngine(activeEngineIndex - 1));
+    prevEnginePill.addEventListener('click', () => selectEngine(activeEngineIndex - 1));
+    nextEngineArrow.addEventListener('click', () => selectEngine(activeEngineIndex + 1));
+    nextEnginePill.addEventListener('click', () => selectEngine(activeEngineIndex + 1));
+    compactEngineCycleBtn.addEventListener('click', () => selectEngine(activeEngineIndex + 1));
+
+    // Cycler /razonamiento
+    reasoningCyclerBtn.addEventListener('click', () => {
+      if (window.__realReasoning) return;
+      reasoningIndex = (reasoningIndex + 1) % reasoningLevels.length;
+      reasoningLevelText.textContent = reasoningLevels[reasoningIndex];
+    });
+
+    // Estilos dinámicos de filtros de Procesos
+    function updateFilterPillStyles() {
+      document.querySelectorAll('.filter-pill').forEach(p => {
+        const active = p.dataset.filter === selectedFilter;
+        if (active) {
+          p.style.backgroundColor = 'var(--bg-card)';
+          p.style.color = 'var(--text-primary)';
+          p.style.boxShadow = '0 1px 2px rgba(0,0,0,0.12)';
+        } else {
+          p.style.backgroundColor = 'transparent';
+          p.style.color = 'var(--text-secondary)';
+          p.style.boxShadow = 'none';
+        }
+      });
+    }
+
+    // Renderizado de Procesos
+    function renderProcesos() {
+      const q = processSearchInput.value.trim().toLowerCase().replace(/-/g, '');
+      processCountBadge.textContent = procesos.length;
+
+      const filtrados = procesos.filter(p => {
+        const matchFilter =
+          selectedFilter === 'Todos' ||
+          selectedFilter === 'Activos' ||
+          (selectedFilter === 'Con novedad' && p.conNovedad);
+
+        const matchQuery =
+          p.radicado.includes(q) ||
+          p.despacho.toLowerCase().includes(q) ||
+          p.clase.toLowerCase().includes(q) ||
+          p.partes.toLowerCase().includes(q) ||
+          p.actuacion.toLowerCase().includes(q);
+
+        return matchFilter && matchQuery;
+      });
+
+      if (filtrados.length === 0) {
+        processList.innerHTML = `
+          <div class="p-10 text-center rounded-xl text-[12.5px]" style="background-color: var(--bg-card); border: 1px solid var(--border-hairline); color: var(--text-muted);">
+            No se encontraron expedientes para el filtro actual.
+          </div>
+        `;
+        return;
+      }
+
+      processList.innerHTML = filtrados.map(p => {
+        const confirming = pendingDeleteRadicado === p.radicado;
+        return `
+          <div class="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl" style="background-color: var(--bg-card); border: 1px solid var(--border-hairline);">
+            <div class="min-w-0 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-[12.5px] font-semibold tracking-tight" style="color: var(--text-primary);">${formatRadicado(p.radicado)}</span>
+                <span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${p.clase}</span>
+                ${p.conNovedad ? `
+                  <span class="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--active-soft); color: var(--active-state); border: 1px solid var(--active-border);">
+                    <span class="w-1 h-1 rounded-full" style="background-color: var(--active-state);"></span>
+                    Nueva actuación · ${p.fecha}
+                  </span>
+                ` : `
+                  <span class="text-[10.5px] font-mono" style="color: var(--text-muted);">${p.fecha}</span>
+                `}
+              </div>
+              <p class="text-[12.5px] truncate" style="color: var(--text-secondary);">
+                <strong style="color: var(--text-primary);">${p.despacho}</strong> · ${p.partes}
+              </p>
+              <p class="text-[12px] truncate" style="color: var(--text-muted);">
+                Última actuación: <span style="color: var(--text-secondary);">${p.actuacion}</span>
+              </p>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="consultarExpedienteEnAsistente('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-opacity duration-150 hover:opacity-90" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">
+                Consultar
+              </button>
+
+              <button type="button" onclick="descargarProvidencia('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
+                Providencia
+              </button>
+
+              ${confirming ? `
+                <button type="button" onclick="confirmarEliminarProceso('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg" style="background-color: var(--danger); color: #111113;">
+                  Confirmar
+                </button>
+                <button type="button" onclick="cancelarEliminarProceso()" class="text-[11.5px] font-medium px-2 py-1.5 rounded-lg" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
+                  Cancelar
+                </button>
+              ` : `
+                <button type="button" onclick="solicitarEliminarProceso('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-muted); border: 1px solid var(--border-hairline);">
+                  Eliminar
+                </button>
+              `}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    window.consultarExpedienteEnAsistente = function(radicado) {
+      const proc = procesos.find(p => p.radicado === radicado);
+      if (!proc) return;
+      switchTab('asistente');
+      sendUserCommand(`Analizar estado y última actuación del radicado ${formatRadicado(proc.radicado)} (${proc.despacho})`);
+    };
+
+    window.descargarProvidencia = function(radicado) {
+      const proc = procesos.find(p => p.radicado === radicado);
+      if (!proc) return;
+      showToast(`Providencia PDF descargada (${radicado.slice(-7)})`, 'active');
+    };
+
+    window.solicitarEliminarProceso = function(radicado) {
+      pendingDeleteRadicado = radicado;
+      renderProcesos();
+    };
+
+    window.cancelarEliminarProceso = function() {
+      pendingDeleteRadicado = null;
+      renderProcesos();
+    };
+
+    window.confirmarEliminarProceso = function(radicado) {
+      procesos = procesos.filter(p => p.radicado !== radicado);
+      pendingDeleteRadicado = null;
+      renderProcesos();
+      showToast(`Radicado ${radicado.slice(-7)} eliminado`, 'accent');
+    };
+
+    processSearchInput.addEventListener('input', () => {
+      pendingDeleteRadicado = null;
+      renderProcesos();
+    });
+
+    document.querySelectorAll('.filter-pill').forEach(pill => {
+      pill.addEventListener('click', () => {
+        selectedFilter = pill.dataset.filter;
+        updateFilterPillStyles();
+        renderProcesos();
+      });
+    });
+
+    // Parser estructural en vivo de 23 dígitos
+    function updateRadicadoSegments(digits) {
+      document.getElementById('seg-ciudad').textContent = digits.slice(0, 5).padEnd(5, '-');
+      document.getElementById('seg-esp').textContent = digits.slice(5, 7).padEnd(2, '-');
+      document.getElementById('seg-desp').textContent = digits.slice(7, 9).padEnd(2, '-');
+      document.getElementById('seg-juz').textContent = digits.slice(9, 12).padEnd(3, '-');
+      document.getElementById('seg-anio').textContent = digits.slice(12, 16).padEnd(4, '-');
+      document.getElementById('seg-cons').textContent = digits.slice(16, 21).padEnd(5, '-');
+      document.getElementById('seg-rec').textContent = digits.slice(21, 23).padEnd(2, '-');
+    }
+
+    function validateRadicadoForm() {
+      const digits = radicadoInput.value.replace(/\D/g, '');
+      radicadoInput.value = digits;
+      const len = digits.length;
+      digitCounter.textContent = `${len} / 23 dígitos`;
+      updateRadicadoSegments(digits);
+
+      if (len === 23) {
+        digitCounter.style.backgroundColor = 'var(--active-soft)';
+        digitCounter.style.color = 'var(--active-state)';
+        digitCounter.style.borderColor = 'var(--active-border)';
+        radicadoInput.style.borderColor = 'var(--active-state)';
+      } else {
+        digitCounter.style.backgroundColor = 'var(--bg-elevated)';
+        digitCounter.style.color = 'var(--text-muted)';
+        digitCounter.style.borderColor = 'var(--border-hairline)';
+        radicadoInput.style.borderColor = 'var(--border-hairline)';
+      }
+
+      const isValid = len === 23 && despachoInput.value.trim().length > 2;
+      saveRadicadoBtn.disabled = !isValid;
+      if (isValid) {
+        saveRadicadoBtn.style.backgroundColor = 'var(--accent)';
+        saveRadicadoBtn.style.color = 'var(--accent-contrast)';
+        saveRadicadoBtn.style.borderColor = 'var(--accent)';
+        saveRadicadoBtn.classList.remove('cursor-not-allowed');
+        saveRadicadoBtn.classList.add('cursor-pointer');
+      } else {
+        saveRadicadoBtn.style.backgroundColor = 'var(--bg-elevated)';
+        saveRadicadoBtn.style.color = 'var(--text-muted)';
+        saveRadicadoBtn.style.borderColor = 'var(--border-hairline)';
+        saveRadicadoBtn.classList.add('cursor-not-allowed');
+        saveRadicadoBtn.classList.remove('cursor-pointer');
+      }
+    }
+
+    radicadoInput.addEventListener('input', validateRadicadoForm);
+    despachoInput.addEventListener('input', validateRadicadoForm);
+
+    clearFormBtn.addEventListener('click', () => {
+      newRadicadoForm.reset();
+      validateRadicadoForm();
+    });
+
+    newRadicadoForm.addEventListener('submit', e => {
+      e.preventDefault();
+      if (window.__realForm) return;
+      const rad = radicadoInput.value.trim();
+      const desp = despachoInput.value.trim();
+      const clase = claseSelect.value;
+      const partes = partesInput.value.trim() || 'Expediente en vigilancia local';
+      if (rad.length !== 23 || !desp) return;
+
+      procesos.unshift({
+        radicado: rad,
+        despacho: desp,
+        clase: clase,
+        partes: partes,
+        actuacion: 'Registrado en vigilancia automática local',
+        fecha: '07 Dic 2026',
+        conNovedad: true
+      });
+
+      newRadicadoForm.reset();
+      validateRadicadoForm();
+      selectedFilter = 'Todos';
+      updateFilterPillStyles();
+      renderProcesos();
+      switchTab('procesos');
+      showToast('Radicado agregado a Procesos', 'active');
+    });
+
+    // Chat interactivo
+    function appendMessage(role, htmlText, meta = '', isLocal = false) {
+      const wrapper = document.createElement('div');
+      const isUser = role === 'user';
+
+      if (isUser) {
+        wrapper.className = 'fade-in theme-elevated rounded-xl px-4 py-3 space-y-1';
+        wrapper.style.backgroundColor = 'var(--bg-elevated)';
+        wrapper.style.border = '1px solid var(--border-hairline)';
+        wrapper.innerHTML = `
+          <div class="flex items-center justify-between text-[11px]" style="color: var(--text-muted);">
+            <span class="font-semibold" style="color: var(--text-primary);">Tú</span>
+            <span class="font-mono">${meta}</span>
+          </div>
+          <p class="text-[13px] leading-relaxed" style="color: var(--text-primary);">${htmlText}</p>
+        `;
+      } else {
+        const badgeColor = isLocal ? 'var(--active-state)' : 'var(--accent)';
+        const author = isLocal ? 'GEMMA OS' : motores[activeEngineIndex].name;
+        wrapper.className = 'fade-in theme-card rounded-xl px-4 py-3 space-y-1.5';
+        wrapper.style.backgroundColor = 'var(--bg-card)';
+        wrapper.style.border = '1px solid var(--border-hairline)';
+        wrapper.innerHTML = `
+          <div class="flex items-center justify-between text-[11px]" style="color: var(--text-muted);">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold" style="color: ${badgeColor};">${author}</span>
+              <span>·</span>
+              <span class="font-mono" style="color: ${badgeColor};">${meta}</span>
+            </div>
+            <span class="font-mono">${new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}</span>
+          </div>
+          <p class="text-[13px] leading-relaxed" style="color: var(--text-secondary);">${htmlText}</p>
+        `;
+      }
+
+      chatFeed.appendChild(wrapper);
+      workspaceContainer.scrollTop = workspaceContainer.scrollHeight;
+    }
+
+    function sendUserCommand(rawText) {
+      const text = rawText.trim();
+      if (!text) return;
+      if (isCompact) setCompactMode(false);
+      switchTab('asistente');
+
+      const hora = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+      appendMessage('user', text, hora);
+      commandInput.value = '';
+
+      const motor = motores[activeEngineIndex];
+      const level = reasoningLevels[reasoningIndex];
+
+      setTimeout(() => {
+        const lower = text.toLowerCase();
+        const isLocalRoute = motor.name === 'Auto' || lower.includes('tyba') || lower.includes('rama judicial') || lower.includes('2026-00250');
+
+        if (isLocalRoute) {
+          appendMessage(
+            'gemma',
+            `Enrutador determinista ejecutado sobre <strong style="color: var(--text-primary);">${procesos.length} procesos activos</strong> sin consumo de tokens. Sin vencimientos críticos pendientes en <span class="font-mono text-[12px]" style="color: var(--text-primary);">13001-31-10-004-2026-00250-00</span>.`,
+            'enrutador_intenciones.py · 0 tokens',
+            true
+          );
+        } else {
+          appendMessage(
+            'gemma',
+            `Respuesta generada con <strong style="color: var(--text-primary);">${motor.name}</strong> (${motor.description.toLowerCase()}) en nivel <span class="font-mono text-[11.5px]" style="color: var(--accent);">${level}</span>.`,
+            `${motor.name} · razonamiento: ${level}`,
+            false
+          );
+        }
+      }, 420);
+    }
+
+    commandForm.addEventListener('submit', e => {
+      e.preventDefault();
+      sendUserCommand(commandInput.value);
+    });
+
+    document.querySelectorAll('.quick-chip').forEach(chip => {
+      chip.addEventListener('click', () => sendUserCommand(chip.dataset.prompt));
+    });
+
+    // Simulación micrófono faster-whisper
+    micBtn.addEventListener('click', () => {
+      if (window.__realMic) return;
+      isListening = !isListening;
+      if (isListening) {
+        voiceWaveIndicator.classList.remove('hidden');
+        voiceWaveIndicator.classList.add('flex');
+        micBtn.style.backgroundColor = 'var(--active-soft)';
+        micBtn.style.color = 'var(--active-state)';
+        voiceTimer = setTimeout(() => {
+          isListening = false;
+          voiceWaveIndicator.classList.add('hidden');
+          voiceWaveIndicator.classList.remove('flex');
+          micBtn.style.backgroundColor = 'transparent';
+          micBtn.style.color = 'var(--text-secondary)';
+          commandInput.value = 'Consultar Rama Judicial del radicado 13001-31-10-004-2026-00250-00';
+          commandInput.focus();
+        }, 1800);
+      } else {
+        clearTimeout(voiceTimer);
+        voiceWaveIndicator.classList.add('hidden');
+        voiceWaveIndicator.classList.remove('flex');
+        micBtn.style.backgroundColor = 'transparent';
+        micBtn.style.color = 'var(--text-secondary)';
+      }
+    });
+
+    // Actualización interactiva v1.1.2 -> v1.1.3
+    const installUpdateBtn = document.getElementById('installUpdateBtn');
+    const updateProgressWrapper = document.getElementById('updateProgressWrapper');
+    const updateProgressBar = document.getElementById('updateProgressBar');
+    const updateProgressPercent = document.getElementById('updateProgressPercent');
+    const updateProgressLabel = document.getElementById('updateProgressLabel');
+    const updateBadgeDot = document.getElementById('updateBadgeDot');
+    const updateBadgeText = document.getElementById('updateBadgeText');
+    const updateHeading = document.getElementById('updateHeading');
+    const installedVersionDisplay = document.getElementById('installedVersionDisplay');
+    const versionPillText = document.getElementById('versionPillText');
+    const updateUnreadDot = document.getElementById('updateUnreadDot');
+
+    installUpdateBtn.addEventListener('click', () => {
+      if (window.__realUpdate) return;
+      if (isUpdating || isUpdated) return;
+      isUpdating = true;
+      installUpdateBtn.disabled = true;
+      installUpdateBtn.classList.add('opacity-60', 'cursor-not-allowed');
+      updateProgressWrapper.classList.remove('hidden');
+
+      let progress = 0;
+      const interval = setInterval(() => {
+        progress += Math.floor(Math.random() * 16) + 12;
+        if (progress >= 100) {
+          progress = 100;
+          clearInterval(interval);
+
+          updateProgressBar.style.width = '100%';
+          updateProgressPercent.textContent = '100%';
+          updateProgressLabel.textContent = 'Módulos reiniciados · v1.1.3 activa';
+
+          isUpdating = false;
+          isUpdated = true;
+          versionPillText.textContent = 'v1.1.3 · OFICIAL';
+          installedVersionDisplay.textContent = 'v1.1.3 (Instalada)';
+          updateBadgeDot.style.backgroundColor = 'var(--active-state)';
+          updateBadgeText.textContent = 'Sistema al día';
+          updateBadgeText.style.color = 'var(--active-state)';
+          updateHeading.textContent = 'GEMMA OS v1.1.3 instalada correctamente';
+          updateUnreadDot.classList.add('hidden');
+
+          installUpdateBtn.innerHTML = '<span>Instalada · v1.1.3</span>';
+          installUpdateBtn.style.backgroundColor = 'var(--active-soft)';
+          installUpdateBtn.style.color = 'var(--active-state)';
+          installUpdateBtn.style.border = '1px solid var(--active-border)';
+          installUpdateBtn.classList.remove('opacity-60');
+          showToast('GEMMA OS actualizada a v1.1.3 · OFICIAL', 'active');
+        } else {
+          updateProgressBar.style.width = `${progress}%`;
+          updateProgressPercent.textContent = `${progress}%`;
+          if (progress < 45) {
+            updateProgressLabel.textContent = 'Descargando paquete v1.1.3...';
+          } else if (progress < 80) {
+            updateProgressLabel.textContent = 'Verificando SHA-256...';
+          } else {
+            updateProgressLabel.textContent = 'Reiniciando módulos...';
+          }
+        }
+      }, 220);
+    });
+
+    // Atajos de teclado globales (Alt+T tema, Ctrl+K enfocar, Esc compacto, ←/→ motor)
+    document.addEventListener('keydown', e => {
+      const isTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+
+      if (e.altKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        cycleTheme();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        (isCompact ? compactCommandInput : commandInput).focus();
+      } else if (e.key === 'Escape') {
+        setCompactMode(!isCompact);
+      } else if (!isTyping && currentTab === 'asistente' && !isCompact) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          selectEngine(activeEngineIndex - 1);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          selectEngine(activeEngineIndex + 1);
+        }
+      }
+    });
+
+    // Inicialización cargando preferencia guardada
+    let savedTheme = 'nordic';
+    try {
+      const stored = localStorage.getItem('gemma_os_theme');
+      if (stored && themes[stored]) savedTheme = stored;
+    } catch (err) {
+      // Fallback a nordic
+    }
+
+    applyTheme(savedTheme, false);
+    renderProcesos();
+  </script>
+<script>
+(function () {
+  'use strict';
+  var PREFIJO = '__GEMMA__';
+  function send(o) { try { console.log(PREFIJO + JSON.stringify(o)); } catch (e) {} }
+  window.__realUpdate = true; window.__realMic = true; window.__realForm = true; window.__realReasoning = true;
+  var iniciando = true;
+  var QUICK = ['Consultar Rama Judicial', 'Revisar procesos', 'Exportar estados'];
+  var adjCount = 0;
+
+  ['dragover', 'drop'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); }); });
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function md(t) {
+    var s = esc(t);
+    s = s.replace(/```([\s\S]*?)```/g, function (m, c) { return '<pre class="gm-code">' + c.replace(/^\w*\n/, '') + '</pre>'; });
+    s = s.replace(/`([^`\n]+)`/g, '<code class="gm-inl">$1</code>');
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong style="color: var(--text-primary);">$1</strong>');
+    return s.replace(/\n/g, '<br>');
+  }
+  function hhmm() { return new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }); }
+  function bajar() { if (currentTab === 'asistente') workspaceContainer.scrollTop = workspaceContainer.scrollHeight; }
+
+  function addMsg(role, text, fuente) {
+    var user = role === 'user';
+    var w = document.createElement('div');
+    w.className = 'fade-in rounded-xl px-4 py-3 space-y-1.5';
+    w.style.backgroundColor = user ? 'var(--bg-elevated)' : 'var(--bg-card)';
+    w.style.border = '1px solid var(--border-hairline)';
+    var autor = user ? 'Tú' : (fuente || 'GEMMA OS');
+    var colorAutor = user ? 'var(--text-primary)' : (/rama|reglas|t[eé]rminos/i.test(autor) ? 'var(--active-state)' : 'var(--accent)');
+    w.innerHTML =
+      '<div class="flex items-center justify-between text-[11px]" style="color: var(--text-muted);">' +
+      '<span class="font-semibold" style="color: ' + colorAutor + ';">' + esc(autor) + '</span>' +
+      '<span class="font-mono">' + hhmm() + '</span></div>' +
+      '<div class="gm-body text-[13px] leading-relaxed" style="color: var(' + (user ? '--text-primary' : '--text-secondary') + ');">' + md(text) + '</div>';
+    chatFeed.appendChild(w);
+    bajar();
+  }
+  function addSep(texto) {
+    var d = document.createElement('div');
+    d.className = 'text-center text-[11px] py-1';
+    d.style.color = 'var(--text-muted)';
+    d.textContent = '— ' + texto + ' —';
+    chatFeed.appendChild(d);
+    bajar();
+  }
+  function proceso(on, label) {
+    var prev = document.getElementById('procRow');
+    if (prev) prev.remove();
+    if (!on) return;
+    var r = document.createElement('div');
+    r.id = 'procRow';
+    r.className = 'fade-in flex items-center gap-2 px-4 py-2 rounded-xl text-[12px]';
+    r.style.cssText = 'border: 1px dashed var(--border-hairline); color: var(--text-muted);';
+    r.innerHTML = '<span class="w-1.5 h-1.5 rounded-full status-pulse" style="background-color: var(--accent);"></span><span>Procesando con ' + esc(label || 'GEMMA OS') + '…</span>';
+    chatFeed.appendChild(r);
+    bajar();
+  }
+
+  /* ---------- Modal genérico ---------- */
+  function modal(titulo) {
+    var viejo = document.getElementById('gModal');
+    if (viejo) viejo.remove();
+    var o = document.createElement('div');
+    o.id = 'gModal';
+    o.className = 'fixed inset-0 z-50 flex items-center justify-center p-4';
+    o.style.backgroundColor = 'rgba(0,0,0,0.55)';
+    var c = document.createElement('div');
+    c.className = 'fade-in w-full max-w-[460px] rounded-2xl p-4 space-y-3';
+    c.style.cssText = 'background-color: var(--bg-card); border: 1px solid var(--border-hairline); box-shadow: var(--shadow-window); max-height: 80vh; overflow-y: auto;';
+    c.innerHTML = '<div class="flex items-center justify-between"><span class="text-[13.5px] font-semibold" style="color: var(--text-primary);">' + esc(titulo) + '</span>' +
+      '<button type="button" id="gModalX" class="ctl-btn">Cerrar</button></div><div id="gModalBody" class="space-y-2"></div>';
+    o.appendChild(c);
+    o.addEventListener('click', function (e) { if (e.target === o) o.remove(); });
+    document.body.appendChild(o);
+    document.getElementById('gModalX').addEventListener('click', function () { o.remove(); });
+    return document.getElementById('gModalBody');
+  }
+  function pedirLimpiar() {
+    var b = modal('¿Limpiar conversación actual?');
+    b.innerHTML = '<p class="text-[12.5px]" style="color: var(--text-secondary);">Se archiva la sesión y empiezas una nueva.</p>' +
+      '<div class="flex justify-end gap-2"><button type="button" id="mNo" class="ctl-btn">Cancelar</button><button type="button" id="mSi" class="ctl-btn on">Limpiar</button></div>';
+    document.getElementById('mNo').onclick = function () { document.getElementById('gModal').remove(); };
+    document.getElementById('mSi').onclick = function () { document.getElementById('gModal').remove(); send({ a: 'limpiar' }); };
+  }
+
+  /* ---------- Interfaz llamada desde Python ---------- */
+  window.gemmaPy = {
+    init: function (d) {
+      iniciando = true;
+      motores.length = 0;
+      d.engines.forEach(function (e) {
+        motores.push({ name: e.label, watermark: e.label.toUpperCase().replace(/\s+/g, ''), dotColor: e.color, description: e.desc, mode: e.mode });
+      });
+      var i = motores.findIndex(function (m) { return m.mode === d.current; });
+      activeEngineIndex = i < 0 ? 0 : i;
+      renderCarousel();
+      if (d.nivel) reasoningLevelText.textContent = d.nivel;
+      if (d.theme) applyTheme(d.theme, false);
+      if (d.version) versionPillText.textContent = 'v' + String(d.version).replace(/^v/i, '') + ' · OFICIAL';
+      if (d.fuente) document.getElementById('fuenteSel').value = d.fuente;
+      chatFeed.innerHTML = '';
+      (d.mensajes || []).forEach(function (m) {
+        if (m.rol === 'separator') addSep(m.texto); else addMsg(m.rol === 'user' ? 'user' : 'gemma', m.texto, m.fuente);
+      });
+      iniciando = false;
+      workspaceContainer.scrollTop = workspaceContainer.scrollHeight;
+      send({ a: 'procesos' });
+    },
+    addUser: function (t) { addMsg('user', t); },
+    addAssistant: function (t, f) {
+      proceso(false);
+      addMsg('gemma', t, f);
+      var b = document.getElementById('routeBadgeText'); if (b) b.textContent = f || 'listo';
+    },
+    addSeparator: function (t) { addSep(t); },
+    proceso: function (on, label) { proceso(on, label); },
+    clear: function () { chatFeed.innerHTML = ''; proceso(false); },
+    restore: function (msgs) {
+      chatFeed.innerHTML = '';
+      msgs.forEach(function (m) {
+        if (m.rol === 'separator') addSep(m.texto); else addMsg(m.rol === 'user' ? 'user' : 'gemma', m.texto, m.fuente);
+      });
+      switchTab('asistente');
+    },
+    setEngine: function (mode, nivel) {
+      var i = motores.findIndex(function (m) { return m.mode === mode; });
+      if (i >= 0) { activeEngineIndex = i; renderCarousel(); }
+      if (nivel) reasoningLevelText.textContent = nivel;
+    },
+    nivel: function (n) { reasoningLevelText.textContent = n; },
+    setControl: function (name, on) { document.querySelectorAll('[data-ctl="' + name + '"]').forEach(function (b) { b.classList.toggle('on', !!on); }); },
+    setMira: function (t) { document.getElementById('miraLabel').textContent = t; },
+    setCopilot: function (on, texto) {
+      var _cl = document.getElementById('copilotLabel'); if (_cl) _cl.textContent = 'Copiloto: ' + (on ? texto : 'off');
+      document.querySelectorAll('[data-ctl="copilot"]').forEach(function (b) { b.classList.toggle('on', !!on); });
+    },
+    setFuente: function (v) { var s = document.getElementById('fuenteSel'); if (s && document.activeElement !== s && s.value !== v) s.value = v; },
+    setListening: function (on) {
+      document.querySelectorAll('[data-ctl="listen"]').forEach(function (b) { b.classList.toggle('on', !!on); });
+      document.getElementById('listenLabel').textContent = on ? 'Detener escucha' : 'Micrófono';
+      voiceWaveIndicator.classList.toggle('hidden', !on);
+      voiceWaveIndicator.classList.toggle('flex', !!on);
+      micBtn.style.backgroundColor = on ? 'var(--active-soft)' : 'transparent';
+      micBtn.style.color = on ? 'var(--active-state)' : 'var(--text-secondary)';
+    },
+    adjuntos: function (nombres) {
+      adjCount = nombres.length;
+      var row = document.getElementById('attachRow');
+      row.innerHTML = nombres.map(function (n, i) {
+        return '<span class="gm-chip"><span>' + esc(n) + '</span><button type="button" data-q="' + i + '" title="Quitar">×</button></span>';
+      }).join('');
+      row.classList.toggle('hidden', adjCount === 0);
+      row.classList.toggle('flex', adjCount > 0);
+      row.querySelectorAll('[data-q]').forEach(function (b) { b.onclick = function () { send({ a: 'quitar_adj', i: parseInt(b.dataset.q, 10) }); }; });
+    },
+    procesos: function (lista) {
+      procesos.splice(0, procesos.length);
+      lista.forEach(function (p) { procesos.push(p); });
+      pendingDeleteRadicado = null;
+      renderProcesos();
+    },
+    historial: function (lista) {
+      var b = modal('Historial');
+      b.innerHTML = '<button type="button" id="hNueva" class="ctl-btn on">+ Nueva sesión</button>' +
+        (lista.length ? lista.map(function (s) {
+          return '<button type="button" data-sid="' + esc(s.id) + '" class="w-full text-left px-3 py-2 rounded-xl" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
+            '<span class="block text-[12.5px] font-medium" style="color: var(--text-primary);">' + esc(s.titulo || 'Consulta') + '</span>' +
+            '<span class="block text-[11px] font-mono" style="color: var(--text-muted);">' + esc(s.motor || '') + ' · ' + s.n + ' mensajes</span></button>';
+        }).join('') : '<p class="text-[12.5px]" style="color: var(--text-muted);">Sin sesiones guardadas todavía.</p>');
+      document.getElementById('hNueva').onclick = function () { document.getElementById('gModal').remove(); send({ a: 'nueva' }); };
+      b.querySelectorAll('[data-sid]').forEach(function (el) {
+        el.onclick = function () { document.getElementById('gModal').remove(); send({ a: 'sesion', id: el.dataset.sid }); };
+      });
+    },
+    updateInfo: function (d) {
+      installedVersionDisplay.textContent = d.local ? 'v' + String(d.local).replace(/^v/i, '') + ' (Instalada)' : 'Sin dato';
+      if (d.local) versionPillText.textContent = 'v' + String(d.local).replace(/^v/i, '') + ' · OFICIAL';
+      updateHeading.textContent = d.titulo || 'GEMMA OS';
+      updateBadgeText.textContent = d.estado || '';
+      var spans = document.querySelectorAll('#view-actualizacion span.font-mono');
+      spans.forEach(function (s) { if (/Disponible en GitHub\)/.test(s.textContent)) s.textContent = d.remoto || 'Sin consultar'; });
+      var ul = document.querySelector('#view-actualizacion ul');
+      if (ul && d.notas) {
+        ul.innerHTML = d.notas.map(function (n) {
+          return '<li class="flex items-start gap-2.5"><span class="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0" style="background-color: var(--accent);"></span><span>' + esc(n) + '</span></li>';
+        }).join('');
+      }
+      updateUnreadDot.classList.toggle('hidden', !d.nueva);
+      installUpdateBtn.querySelector('span').textContent = d.boton || 'Buscar actualización';
+    },
+    toast: function (m, tono) { showToast(m, tono || 'accent'); },
+    pedirLimpiar: pedirLimpiar,
+    foco: function () { if (typeof commandInput !== 'undefined') commandInput.focus(); }
+  };
+
+  /* ---------- Eventos desde la interfaz hacia Python ---------- */
+  window.sendUserCommand = function (raw) {
+    var text = String(raw || '').trim();
+    if (!text && adjCount === 0) return;
+    if (isCompact) setCompactMode(false);
+    switchTab('asistente');
+    commandInput.value = '';
+    if (QUICK.indexOf(text) >= 0) send({ a: 'quick', t: text }); else send({ a: 'enviar', t: text });
+  };
+  var swOrig = window.switchTab;
+  window.switchTab = function (n) {
+    swOrig(n);
+    if (n === 'procesos') send({ a: 'procesos' });
+    if (n === 'actualizacion') send({ a: 'update_info' });
+  };
+  window.selectEngine = function (i) {
+    var t = motores.length;
+    activeEngineIndex = ((i % t) + t) % t;
+    renderCarousel();
+    send({ a: 'motor', mode: motores[activeEngineIndex].mode });
+  };
+  var applyOrig = window.applyTheme;
+  window.applyTheme = function (k, n) { applyOrig(k, n); if (!iniciando) send({ a: 'tema', modo: k }); };
+
+  reasoningCyclerBtn.addEventListener('click', function () { send({ a: 'razon' }); });
+  micBtn.addEventListener('click', function () { send({ a: 'ctl', n: 'listen' }); });
+  document.querySelectorAll('[data-ctl]').forEach(function (b) { b.addEventListener('click', function () { send({ a: 'ctl', n: b.dataset.ctl }); }); });
+  document.getElementById('fuenteSel').addEventListener('change', function (e) { send({ a: 'fuente', v: e.target.value }); });
+  document.getElementById('btnHistorial').addEventListener('click', function () { send({ a: 'historial' }); });
+  document.getElementById('btnReglas').addEventListener('click', function () { send({ a: 'reglas' }); });
+  document.getElementById('btnApi').addEventListener('click', function () { send({ a: 'api' }); });
+  document.getElementById('btnLimpiar').addEventListener('click', pedirLimpiar);
+  document.getElementById('attachBtn').addEventListener('click', function () { send({ a: 'adjuntar' }); });
+
+  window.confirmarEliminarProceso = function (rad) { pendingDeleteRadicado = null; send({ a: 'eliminar', rad: rad }); };
+  window.descargarProvidencia = function (rad) { showToast('Descargando providencia…', 'accent'); send({ a: 'providencia', rad: rad }); };
+
+  newRadicadoForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var rad = radicadoInput.value.trim(), desp = despachoInput.value.trim();
+    if (rad.length !== 23 || !desp) return;
+    send({ a: 'registrar', rad: rad, despacho: desp, clase: claseSelect.value, partes: partesInput.value.trim() });
+    newRadicadoForm.reset();
+    validateRadicadoForm();
+    switchTab('asistente');
+    showToast('Registrando radicado…', 'active');
+  });
+  installUpdateBtn.addEventListener('click', function () { send({ a: 'update_check' }); });
+
+  send({ a: 'listo' });
+})();
+
+</script>
+</body>
+</html>
