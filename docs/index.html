@@ -3,7 +3,7 @@
   THESIS: GEMMA OS es una estación de trabajo jurídica local, no un chatbot genérico en la nube; la página demuestra su mecanismo en vivo desde el primer viewport mediante un panel HUD operativo y una consola de enrutamiento determinista.
   OWN-WORLD: Obsidiana #0A0E17, paneles #111827, divisores hairline #1E293B / #334155, acento cian #38BDF8, píldora esmeralda #10B981 (● OFICIAL), Sora + Public Sans + JetBrains Mono. Sin degradados morados ni plantillas SaaS.
   STORY: El abogado litigante entiende el valor de la orquestación local multi-motor, inspecciona los 4 subsistemas críticos en una línea horizontal de arquitectura, prueba comandos reales en la consola y descarga o clona verificando que radicados.json y .env permanecen aislados.
-  FIRST VIEWPORT: Barra HUD superior mínima + split 54/46 con H1 editorial, badge ● v1.1.6 · OFICIAL, CTAs (Descargar ZIP / GitHub) y vista previa interactiva del HUD con carrusel de 7 motores y stepper de 3 fases en reposo listo para simular.
+  FIRST VIEWPORT: Barra HUD superior mínima + split 54/46 con H1 editorial, badge ● v1.1.6 · OFICIAL, CTAs (Descargar ZIP / GitHub) y vista previa interactiva del HUD con carrusel de 9 motores y stepper de 3 fases en reposo listo para simular.
   FORM: Kinetic Signal Pipeline (Candidate 6 · seed 005f0482 · modo persuade), barra de arquitectura horizontal en 4 nodos + consola de comandos + matriz de despliegue/aislamiento.
 -->
 <html lang="es">
@@ -13,7 +13,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0A0E17">
   <title>GEMMA OS v1.1.6 · Asistente Jurídico Local Multi-Motor</title>
-  <meta name="description" content="GEMMA OS: HUD de escritorio para abogados litigantes y despachos en Colombia. Enrutador determinista, 7 motores de IA, control /razonamiento, análisis por stdin y vigilancia en la Rama Judicial.">
+  <meta name="description" content="GEMMA OS: HUD de escritorio para abogados litigantes y despachos en Colombia. Enrutador determinista, 9 motores de IA, control /razonamiento, análisis por stdin y vigilancia en la Rama Judicial.">
   <link rel="icon" type="image/svg+xml" href="assets/gemma-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -63,7 +63,7 @@
           </h1>
 
           <p class="hero-lead">
-            <strong>GEMMA OS</strong> integra un enrutador determinista sin LLM, vigilancia automatizada de la Rama Judicial y un carrusel de 7 motores de IA en una ventana HUD nativa. Tus expedientes, radicados y claves permanecen aislados en tu equipo.
+            <strong>GEMMA OS</strong> integra un enrutador determinista sin LLM, vigilancia automatizada de la Rama Judicial y un carrusel de 9 motores de IA en una ventana HUD nativa. Tus expedientes, radicados y claves permanecen aislados en tu equipo.
           </p>
 
           <div class="hero-actions">
@@ -93,9 +93,9 @@
               <dd><code>enrutador_intenciones.py</code> sin costo de tokens</dd>
             </div>
             <div class="spec-row">
-              <dt>7 motores</dt>
+              <dt>9 motores</dt>
               <dd class="engine-inline-list">
-                <span>Auto</span>, <span>Codex</span>, <span>GitHub Copilot</span>, <span>Antigravity</span>, <span>OpenCode</span>, <span>Gemini</span>, <span>DeepSeek</span>
+                <span>Auto</span>, <span>Codex</span>, <span>GitHub Copilot</span>, <span>Antigravity</span>, <span>OpenCode</span>, <span>Gemini</span>, <span>DeepSeek</span>, <span>Claude</span>, <span>Themis</span> (motor oficial del asistente)
               </dd>
             </div>
             <div class="spec-row">
@@ -126,11 +126,11 @@
               </div>
             </div>
 
-            <!-- Carrusel de 7 motores -->
-            <div class="engine-carousel" role="region" aria-label="Carrusel de 7 motores de IA" tabindex="0">
+            <!-- Carrusel de 9 motores -->
+            <div class="engine-carousel" role="region" aria-label="Carrusel de 9 motores de IA" tabindex="0">
               <div class="engine-carousel-meta">
                 <span class="engine-meta-label">CARRUSEL DE MOTORES</span>
-                <span class="engine-counter" id="engine-counter">01 / 07</span>
+                <span class="engine-counter" id="engine-counter">01 / 09</span>
               </div>
 
               <div class="engine-stage">
@@ -141,7 +141,7 @@
                 </button>
 
                 <div class="engine-slots" id="engine-slots" role="listbox" aria-label="Selector de motor">
-                  <button type="button" class="engine-pill engine-pill--side" id="slot-prev" tabindex="-1">DeepSeek</button>
+                  <button type="button" class="engine-pill engine-pill--side" id="slot-prev" tabindex="-1">Themis</button>
                   <button type="button" class="engine-pill engine-pill--active" id="slot-active" aria-selected="true">
                     <span class="engine-dot" id="slot-active-dot" aria-hidden="true"></span>
                     <span id="slot-active-name">Auto</span>

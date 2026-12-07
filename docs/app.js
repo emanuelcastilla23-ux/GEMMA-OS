@@ -56,6 +56,20 @@
       profile: "Análisis lógico, estructuración y verificación técnica",
       channel: "opencode/deepseek · razonamiento estructurado",
       note: "Útil para contrastar fundamentos normativos, verificar coherencia interna y revisar términos procesales."
+    },
+    {
+      name: "Claude",
+      color: "#D97757",
+      profile: "Motor por API (Sonnet, Opus, Haiku) con respaldo local",
+      channel: "api.anthropic.com · ANTHROPIC_API_KEY en .env",
+      note: "Redacción jurídica y análisis documental mediante API de Anthropic; usa Codex y OpenCode como respaldo automático."
+    },
+    {
+      name: "Themis",
+      color: "#E2C285",
+      profile: "Motor oficial del asistente · Derecho colombiano",
+      channel: "themis.py + themis_calculos.py · base jurídica local",
+      note: "Motor oficial de GEMMA OS para derecho colombiano: consulta leyes y sentencias locales, calcula liquidaciones verificadas y cita únicamente fuentes comprobadas."
     }
   ];
 
