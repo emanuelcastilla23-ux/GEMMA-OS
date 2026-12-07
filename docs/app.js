@@ -2,7 +2,7 @@
   "use strict";
 
   const REPO_SLUG = "emanuelcastilla23-ux/GEMMA-OS";
-  const DEFAULT_VERSION = "1.0.8";
+  const DEFAULT_VERSION = "1.0.9";
   const GITHUB_API_HEADERS = {
     Accept: "application/vnd.github+json"
   };
