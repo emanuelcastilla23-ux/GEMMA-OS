@@ -194,6 +194,271 @@ def eliminar_proceso(texto):
     guardar_db(db)
     return f"Eliminé el expediente de {objetivo.get('nombre')} (Radicado {objetivo.get('radicado')}) de radicados.json."
 
+# --- encuesta de registro de procesos ---
+import re as _re
+import threading as _threading
+
+try:
+    from PySide6 import QtCore as _QtCore
+
+    class _PuenteUI(_QtCore.QObject):
+        """Permite abrir ventanas desde el hilo del chat, ejecutándolas en el hilo de la interfaz."""
+        pedir = _QtCore.Signal(object)
+
+        def __init__(self):
+            super().__init__()
+            self.pedir.connect(self._ejecutar)
+
+        @_QtCore.Slot(object)
+        def _ejecutar(self, tarea):
+            tarea()
+
+    _PUENTE = _PuenteUI()
+except Exception:
+    _PUENTE = None
+
+
+def _en_hilo_ui(funcion, espera=900):
+    """Ejecuta funcion en el hilo de la interfaz y devuelve su resultado."""
+    res = {}
+    listo = _threading.Event()
+
+    def tarea():
+        try:
+            res["v"] = funcion()
+        except Exception as e:  # noqa: BLE001
+            res["e"] = e
+        finally:
+            listo.set()
+
+    _PUENTE.pedir.emit(tarea)
+    if not listo.wait(espera):
+        return {}
+    if "e" in res:
+        raise res["e"]
+    return res.get("v")
+
+
+def _dialogo_proceso(texto):
+    """Ventana con 3 preguntas. Devuelve dict con los datos, o {} si se cancela."""
+    from PySide6 import QtCore, QtWidgets
+
+    rad0 = _extraer_radicado(texto) or ""
+    desp0 = ""
+    nom0 = ""
+    try:
+        desp0 = _extraer_despacho(texto) or ""
+        nom0 = _extraer_nombre(texto, rad0, desp0) or ""
+    except Exception:
+        pass
+
+    dlg = QtWidgets.QDialog(QtWidgets.QApplication.activeWindow())
+    dlg.setWindowTitle("GEMMA OS \u00b7 Registrar proceso")
+    dlg.setModal(True)
+    dlg.setMinimumWidth(480)
+    dlg.setStyleSheet(
+        "QDialog{background:#0F172A;}"
+        "QLabel{color:#E2E8F0;font-size:13px;}"
+        "QLabel#titulo{font-size:16px;font-weight:bold;color:#38BDF8;}"
+        "QLabel#error{color:#F87171;}"
+        "QLineEdit{background:#111927;color:#F1F5F9;border:1px solid #22304A;border-radius:8px;"
+        "padding:8px;font-size:13px;}"
+        "QLineEdit:focus{border:1px solid #38BDF8;}"
+        "QPushButton{background:#1E293B;color:#E2E8F0;border:1px solid #22304A;border-radius:8px;"
+        "padding:8px 18px;}"
+        "QPushButton:hover{border:1px solid #38BDF8;}"
+    )
+    lay = QtWidgets.QVBoxLayout(dlg)
+    lay.setContentsMargins(22, 20, 22, 18)
+    lay.setSpacing(6)
+    titulo = QtWidgets.QLabel("Registrar un proceso")
+    titulo.setObjectName("titulo")
+    lay.addWidget(titulo)
+
+    campos = {}
+
+    def campo(clave, etiqueta, ayuda, valor):
+        lay.addSpacing(6)
+        lay.addWidget(QtWidgets.QLabel(etiqueta))
+        e = QtWidgets.QLineEdit(valor)
+        e.setPlaceholderText(ayuda)
+        lay.addWidget(e)
+        campos[clave] = e
+
+    campo("radicado", "1. Radicado (23 d\u00edgitos)", "13001310300420250012300", rad0)
+    campo("nombre", "2. Nombre del cliente o demandante", "Nombre completo", nom0)
+    campo("despacho", "3. Juzgado o despacho", "Juzgado 004 Civil del Circuito de Cartagena", desp0)
+
+    error = QtWidgets.QLabel("")
+    error.setObjectName("error")
+    lay.addSpacing(4)
+    lay.addWidget(error)
+
+    botones = QtWidgets.QDialogButtonBox()
+    guardar = botones.addButton("Guardar", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+    botones.addButton("Cancelar", QtWidgets.QDialogButtonBox.ButtonRole.RejectRole)
+    lay.addWidget(botones)
+
+    def validar():
+        digitos = _re.sub(r"\D", "", campos["radicado"].text())
+        if len(digitos) != 23:
+            error.setText("El radicado debe tener 23 d\u00edgitos (ahora tiene %d)." % len(digitos))
+            campos["radicado"].setFocus()
+            return
+        if not campos["nombre"].text().strip():
+            error.setText("Falta el nombre del cliente o demandante.")
+            campos["nombre"].setFocus()
+            return
+        dlg.accept()
+
+    botones.accepted.connect(validar)
+    botones.rejected.connect(dlg.reject)
+    guardar.setDefault(True)
+    for e in campos.values():
+        e.returnPressed.connect(validar)
+    campos["radicado"].setFocus()
+    dlg.raise_()
+    dlg.activateWindow()
+
+    if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+        return {}
+    return {
+        "radicado": _re.sub(r"\D", "", campos["radicado"].text()),
+        "nombre": campos["nombre"].text(),
+        "despacho": campos["despacho"].text(),
+    }
+
+
+def registrar_datos(nombre, radicado, despacho=""):
+    """Guarda un proceso con datos ya validados (lo usa la encuesta)."""
+    from datetime import datetime as _dt
+
+    nombre = _re.sub(r"\s+", " ", (nombre or "").strip())
+    radicado = _re.sub(r"\D", "", radicado or "")
+    despacho = _re.sub(r"\s+", " ", (despacho or "").strip())
+
+    db = cargar_db()
+    procesos = db["procesos"]
+    existente = next((p for p in procesos if str(p.get("radicado", "")).strip() == radicado), None)
+    anio = _inferir_anio(radicado)
+    despacho_final = despacho or (existente.get("despacho") if existente else "") or "JUZGADO DE CONOCIMIENTO DE CARTAGENA"
+
+    if existente:
+        existente["nombre"] = nombre
+        existente["despacho"] = despacho_final
+        existente["anio"] = existente.get("anio") or anio
+        existente["activo"] = True
+        guardar_db(db)
+        return (
+            "Actualic\u00e9 el expediente existente en radicados.json:\n"
+            f"- Cliente: {nombre}\n- Radicado: {radicado}\n- Despacho: {despacho_final}"
+        )
+
+    procesos.append({
+        "nombre": nombre,
+        "radicado": radicado,
+        "despacho": despacho_final,
+        "anio": anio,
+        "desde": _dt.now().strftime("%Y-%m-%d"),
+        "ultima_revision": "",
+        "activo": True,
+        "agregado_en": _dt.now().strftime("%Y-%m-%d %H:%M"),
+        "novedades": [],
+        "historial_portal": [],
+    })
+    guardar_db(db)
+    try:
+        import bitacora_consultorio
+        bitacora_consultorio.registrar_evento(
+            modulo="Gesti\u00f3n de Procesos",
+            accion="Registro de expediente",
+            detalle=f"Despacho: {despacho_final}",
+            cliente=nombre,
+            radicado=radicado,
+        )
+    except Exception:
+        pass
+    return (
+        "Expediente registrado correctamente en radicados.json (ya disponible para consulta de Rama y memoriales):\n"
+        f"- Cliente: {nombre}\n- Radicado: {radicado}\n- Despacho: {despacho_final}\n- A\u00f1o: {anio}"
+    )
+
+
+def registrar_con_encuesta(texto=""):
+    """Abre la encuesta de 3 preguntas y guarda el proceso."""
+    if _PUENTE is None:
+        return (
+            "Dime por ejemplo: \u00abRegistra el radicado [23 d\u00edgitos] a nombre de [Nombre] "
+            "en el Juzgado [Despacho]\u00bb."
+        )
+    datos = _en_hilo_ui(lambda: _dialogo_proceso(texto))
+    if not datos:
+        return "Registro cancelado. No se guard\u00f3 ning\u00fan proceso."
+    return registrar_datos(datos["nombre"], datos["radicado"], datos.get("despacho", ""))
+
+
+# --- lista de procesos (ventana) ---
+_VIVOS_LISTA = []
+
+
+def _abrir_lista_ui():
+    """Abre la ventana de procesos (debe ejecutarse en el hilo de la interfaz)."""
+    from PySide6 import QtWidgets
+    from selector_procesos import SelectorProcesosRadicados
+
+    procesos = []
+    for p in cargar_db().get("procesos", []):
+        d = dict(p)
+        d["juzgado"] = p.get("despacho") or p.get("juzgado") or ""
+        procesos.append(d)
+    if not procesos:
+        return False
+
+    principal = None
+    for w in QtWidgets.QApplication.topLevelWidgets():
+        if hasattr(w, "_submit_text"):
+            principal = w
+            break
+
+    dlg = SelectorProcesosRadicados(procesos=procesos, parent=principal)
+    _VIVOS_LISTA.append(dlg)
+
+    def enviar(texto, cerrar):
+        if principal is not None:
+            principal._submit_text(texto)
+        if cerrar:
+            dlg.accept()
+
+    def quien(p):
+        return (p.get("nombre") or p.get("alias") or "").strip(), str(p.get("radicado", "")).strip()
+
+    def verificar(p):
+        nombre, rad = quien(p)
+        enviar(
+            "Revisar el proceso de %s (radicado %s) en Rama Judicial y sus \u00faltimas actuaciones." % (nombre, rad),
+            True,
+        )
+
+    def descargar(p):
+        nombre, rad = quien(p)
+        enviar(
+            "Descarga la providencia de la \u00faltima actuaci\u00f3n del proceso %s de %s." % (rad, nombre),
+            True,
+        )
+
+    def eliminar(p):
+        _nombre, rad = quien(p)
+        enviar("Elimina el radicado %s." % rad, False)
+
+    dlg.verificar_solicitado.connect(verificar)
+    dlg.descargar_providencia_solicitado.connect(descargar)
+    dlg.eliminar_solicitado.connect(eliminar)
+    dlg.show()
+    dlg.raise_()
+    dlg.activateWindow()
+    return True
+
+
 def interceptar_chat(texto):
     t = _norm(texto)
 
@@ -203,6 +468,12 @@ def interceptar_chat(texto):
 
     # Listar expedientes
     if any(v in t for v in ("lista", "muestra", "cuales son", "ver", "consulta")) and any(o in t for o in ("radicados", "expedientes", "procesos registrados")):
+        if _PUENTE is not None and not any(k in t for k in ("actuacion", "rama", "revisa", "novedad")):
+            try:
+                if _en_hilo_ui(_abrir_lista_ui):
+                    return "Abr\u00ed la lista de procesos. Elige uno para verificarlo, descargar su \u00faltima providencia o eliminarlo."
+            except Exception:
+                pass
         return listar_procesos()
 
     # Eliminar expediente
@@ -215,7 +486,12 @@ def interceptar_chat(texto):
     if (any(v in t for v in verbos_reg) and any(o in t for o in objetos_reg)) or (
         any(v in t for v in ("registra", "agrega", "guarda")) and bool(_extraer_radicado(texto))
     ):
-        return registrar_proceso(texto)
+        if not _extraer_radicado(texto):
+            return registrar_con_encuesta(texto)
+        _res_reg = registrar_proceso(texto)
+        if _res_reg.startswith("Detect\u00e9 el radicado"):
+            return registrar_con_encuesta(texto)
+        return _res_reg
 
     return None
 
