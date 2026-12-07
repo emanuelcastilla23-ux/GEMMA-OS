@@ -24,6 +24,7 @@ MOTORES_EDITORIAL = {
     "Auto": ("#38BDF8", "Enrutamiento inteligente según complejidad"),
     "Claude Code": ("#F97316", "Agente de arquitectura y edición profunda"),
     "Codex": ("#10B981", "Ejecución rápida de código y parches"),
+    "Themis": ("#E2C285", "Derecho colombiano: normas, jurisprudencia y cálculos"),
     "Antigravity": ("#A855F7", "Agente autónomo multi-archivo"),
     "Copilot": ("#6366F1", "Asistente integrado en flujo de trabajo"),
     "DeepSeek": ("#06B6D4", "Análisis lógico y síntesis técnica"),

@@ -31,12 +31,12 @@ PAUSA_SEGUNDOS = 3600
 TIEMPO_MAX = 180
 
 # Modos: auto (Codex y opencode de respaldo), motores individuales y Stockfish
-MODOS = ["auto", "codex", "copilot", "antigravity", "opencode", "claude"]
+MODOS = ["auto", "codex", "copilot", "antigravity", "opencode", "claude", "themis"]
 MODELO_LLAMA = "llama3.2"
 OLLAMA_API = "http://127.0.0.1:11434/api/chat"
 MODELO_GEMINI = "google/gemini-4-hydrogen"
 MODELO_DEEPSEEK = "opencode/deepseek-v4.1-flash-free"
-ETIQUETAS = {"auto": "Auto", "codex": "Codex", "copilot": "GitHub Copilot", "antigravity": "Antigravity", "opencode": "opencode", "claude": "Claude"}
+ETIQUETAS = {"auto": "Auto", "codex": "Codex", "copilot": "GitHub Copilot", "antigravity": "Antigravity", "opencode": "opencode", "claude": "Claude", "themis": "Themis"}
 NOMBRES = {
     "auto": "Motor: automático (Codex, con opencode de respaldo).",
     "codex": "Motor preferido: Codex (opencode de respaldo).",
@@ -45,6 +45,7 @@ NOMBRES = {
     "opencode": "Motor preferido: opencode (Codex de respaldo).",
     "claude": "Motor preferido: Claude por API (Codex y opencode de respaldo).",
 }
+NOMBRES["themis"] = "Motor: Themis, derecho colombiano (Codex y opencode de respaldo)."
 
 MARCAS_LIMITE = (
     "usage limit", "rate limit", "quota", "insufficient", "credits",
@@ -1216,10 +1217,17 @@ def ejecutar(texto, rutas=None, previo="", *, modo_forzado=None, solo_lectura=Fa
         texto, rutas = audios.preparar(texto, rutas)
         extra, fotos = video.preparar(texto)
     previo = previo + extra + estilo_correo.para(texto)
+    try:
+        import themis
+        previo += themis.contexto(texto, forzar=(modo_forzado or modo()) == "themis")
+    except Exception:
+        pass
     rutas_codex = (rutas or []) + fotos
     if modo_forzado is not None and modo_forzado not in MODOS:
         raise ValueError(f"Modo de motor no válido: {modo_forzado}")
     m = modo_forzado or modo()
+    if m == "themis":
+        m = "auto"
 
     def _medir(nombre_m, fn):
         try:

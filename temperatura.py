@@ -12,7 +12,7 @@ import unicodedata
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA = os.path.join(BASE, "config_temperatura.json")
-POR_DEFECTO = {"rigurosa": 0.1, "equilibrada": 0.4, "creativa": 0.8}
+POR_DEFECTO = {"rigurosa": 0.1, "equilibrada": 0.4, "creativa": 0.8, "themis": 0.3}
 MARCA = "[REGLA DE RIGOR]"
 REGLA = (
     MARCA + " No inventes leyes, artículos, sentencias, radicados, fechas ni citas. "
@@ -48,6 +48,8 @@ def _limpio(texto):
 
 
 def categoria(texto):
+    if "[THEMIS]" in str(texto or ""):
+        return "themis"
     t = _norm(_limpio(texto))
     r = bool(_RIGOR.search(t))
     c = bool(_CREATIVA.search(t))

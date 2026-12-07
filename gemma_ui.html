@@ -226,7 +226,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     <!-- 1. BARRA SUPERIOR (HUD HEADER) -->
     <header class="theme-card px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5" style="background-color: var(--bg-card); border-bottom: 1px solid var(--border-hairline);">
 
-      <!-- Izquierda: Logo minimalista + GEMMA OS + Píldora v1.1.2 · OFICIAL -->
+      <!-- Izquierda: Logo minimalista + GEMMA OS + Píldora v1.1.2 -->
       <div class="flex items-center gap-2.5">
         <div class="theme-elevated w-7 h-7 rounded-lg flex items-center justify-center" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
           <svg class="w-3.5 h-3.5" style="color: var(--accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -237,7 +237,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           <h1 class="text-[13.5px] font-semibold tracking-tight" style="color: var(--text-primary);">GEMMA OS</h1>
           <span class="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--active-soft); color: var(--active-state); border: 1px solid var(--active-border);">
             <span class="w-1.5 h-1.5 rounded-full status-pulse" style="background-color: var(--active-state);"></span>
-            <span id="versionPillText">v1.1.2 · OFICIAL</span>
+            <span id="versionPillText">v1.1.4</span>
           </span>
         </div>
       </div>
@@ -1328,7 +1328,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
 
           isUpdating = false;
           isUpdated = true;
-          versionPillText.textContent = 'v1.1.3 · OFICIAL';
+          versionPillText.textContent = 'v1.1.4';
           installedVersionDisplay.textContent = 'v1.1.3 (Instalada)';
           updateBadgeDot.style.backgroundColor = 'var(--active-state)';
           updateBadgeText.textContent = 'Sistema al día';
@@ -1341,7 +1341,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           installUpdateBtn.style.color = 'var(--active-state)';
           installUpdateBtn.style.border = '1px solid var(--active-border)';
           installUpdateBtn.classList.remove('opacity-60');
-          showToast('GEMMA OS actualizada a v1.1.3 · OFICIAL', 'active');
+          showToast('GEMMA OS actualizada a v1.1.4', 'active');
         } else {
           updateProgressBar.style.width = `${progress}%`;
           updateProgressPercent.textContent = `${progress}%`;
@@ -1495,7 +1495,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       renderCarousel();
       if (d.nivel) reasoningLevelText.textContent = d.nivel;
       if (d.theme) applyTheme(d.theme, false);
-      if (d.version) versionPillText.textContent = 'v' + String(d.version).replace(/^v/i, '') + ' · OFICIAL';
+      if (d.version) versionPillText.textContent = 'v' + String(d.version).replace(/^v/i, '') + '';
       if (d.fuente) document.getElementById('fuenteSel').value = d.fuente;
       chatFeed.innerHTML = '';
       (d.mensajes || []).forEach(function (m) {
@@ -1573,7 +1573,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     },
     updateInfo: function (d) {
       installedVersionDisplay.textContent = d.local ? 'v' + String(d.local).replace(/^v/i, '') + ' (Instalada)' : 'Sin dato';
-      if (d.local) versionPillText.textContent = 'v' + String(d.local).replace(/^v/i, '') + ' · OFICIAL';
+      if (d.local) versionPillText.textContent = 'v' + String(d.local).replace(/^v/i, '') + '';
       updateHeading.textContent = d.titulo || 'GEMMA OS';
       updateBadgeText.textContent = d.estado || '';
       var spans = document.querySelectorAll('#view-actualizacion span.font-mono');

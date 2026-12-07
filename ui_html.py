@@ -28,6 +28,7 @@ _COLORES = {
     "codex": "#5EEAD4",
     "copilot": "#60A5FA",
     "antigravity": "#FBBF24",
+    "themis": "#E2C285",
     "opencode": "#38BDF8",
 }
 _MESES = ("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
