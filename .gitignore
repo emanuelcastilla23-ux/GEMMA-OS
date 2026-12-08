@@ -34,3 +34,11 @@ nueva_trabajar.txt
 parche_conocimiento.py
 parche_*.py
 novedades_ui.json
+# Gestión de casos: datos de clientes, nunca a git
+casos_meta.json
+tareas.json
+eventos.json
+modelo_agy.txt
+Casos/
+Agenda_Casos.ics
+*.bak*

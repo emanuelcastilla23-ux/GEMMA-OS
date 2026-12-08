@@ -42,6 +42,7 @@ import aprendizaje_autonomo
 import bitacora_consultorio
 import conciliacion
 import gestion_radicados
+import casos_chat
 import companero_pantalla
 import copiloto_audiencia
 import guion_audiencia
@@ -67,9 +68,20 @@ SISTEMA = (
 # JavaScript que se inyecta en la pagina: caja de texto + habla mas rapido en textos largos
 JS = hud_prompt.JS_HUD
 
+try:
+    import recursos as _recursos
+    _recursos.fijar_id_windows("GemmaOS.Avatar")
+except Exception:
+    _recursos = None
 app = QApplication(sys.argv)
 app.setStyle("Fusion")
 app.setApplicationName("avatar")
+try:
+    _ruta_icono = _recursos.ruta_icono() if _recursos else ""
+    if _ruta_icono and os.path.isfile(_ruta_icono):
+        app.setWindowIcon(QIcon(_ruta_icono))  # barra de tareas / Dock / alt-tab
+except Exception:
+    pass
 app.setDesktopFileName("avatar")  # app-id fijo: las reglas de niri lo usan
 app.setQuitOnLastWindowClosed(False)
 
@@ -314,6 +326,7 @@ def trabajar(texto, rutas=None, hablar=False, _ui_origen=False):
             _res_mem = _interceptar_temporizador_antes_de_grill(texto, rutas=_rutas_mira)
             if _res_mem is None:
                 _res_mem = aprendizaje_autonomo.ejecutar_pipeline(texto, [
+                    ("casos_chat", casos_chat.interceptar_chat),
                     ("copiloto_audiencia", copiloto_audiencia.interceptar_chat),
                     ("bitacora_consultorio", bitacora_consultorio.interceptar_chat),
                     ("enrutador_intenciones", lambda txt: _interceptar_intencion(txt, rutas=_rutas_mira)),

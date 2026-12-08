@@ -1,4 +1,4 @@
-"""Ventana de GEMMA OS con el diseño HTML (v1.1.2, 4 temas).
+"""Ventana de GEMMA OS con el diseño HTML (v1.1.2, 7 temas).
 
 Reutiliza toda la lógica de EditorialAvatarWindow (envío, comandos, historial,
 callbacks hacia avatar.py) y solo cambia lo que se ve: la vista clásica queda
@@ -22,7 +22,7 @@ from ui_editorial.ventana import EditorialAvatarWindow
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 _PREFIJO = "__GEMMA__"
-_TEMAS_HTML = ("obsidian", "nordic", "forest", "alabaster")
+_TEMAS_HTML = ("obsidian", "nordic", "forest", "alabaster", "espresso", "plum", "sandstone")
 _COLORES = {
     "auto": "#8B8DF8",
     "codex": "#5EEAD4",
@@ -300,6 +300,18 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._descargar_providencia(str(d.get("rad", "")))
             elif accion == "registrar":
                 self._registrar(d)
+            elif accion == "agy_modelos":
+                self._agy_modelos_enviar()
+            elif accion == "agy_modelo":
+                import motor
+                mid = str(d.get("id", ""))
+                if motor.guardar_modelo_agy(mid):
+                    nombre = dict(motor.modelos_agy_cache() or motor.MODELOS_AGY_RESPALDO).get(mid, "por defecto")
+                    self._js("toast", "Antigravity usará: " + nombre, "accent")
+            elif accion in ("caso_get", "caso_set", "tarea_add", "tarea_toggle", "tarea_del",
+                            "evento_add", "evento_del", "archivo_abrir", "archivo_clasificar",
+                            "carpeta_abrir", "agenda_get", "ics_exportar", "termino_del", "archivo_eliminar", "archivo_mover"):
+                self._caso_accion(accion, d)
             elif accion == "update_info":
                 self._info_actualizacion()
             elif accion == "update_check":
@@ -342,6 +354,15 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         from datetime import datetime, timedelta
         nov = self._cargar_novedades()
         hace_24h = (datetime.now() - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
+        import casos as _c
+        _prox = {}
+        try:
+            _hoy = datetime.now().strftime("%Y-%m-%d")
+            for _i in _c.agenda(dias=3650):
+                if _i["fecha"][:10] >= _hoy:
+                    _prox.setdefault(_i["radicado"], _i["fecha"][:10])
+        except Exception:
+            pass
         for p in registros:
             crudo = str(p.get("radicado", "")).strip()
             digitos = re.sub(r"\D", "", crudo)
@@ -362,8 +383,9 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 "partes": str(p.get("nombre") or p.get("cliente") or p.get("partes") or ""),
                 "actuacion": str(actuacion),
                 "fecha": _fecha_es(fecha),
-                "conNovedad": bool(p.get("novedad") or p.get("con_novedad") or p.get("nueva_actuacion")
-                                   or nov.get(digitos, "") >= hace_24h),
+                "conNovedad": bool(p.get("novedad") or p.get("con_novedad") or p.get("nueva_actuacion") or nov.get(digitos, "") >= hace_24h),
+                "prioridad": _c.get_meta(digitos)["prioridad"],
+                "proximo": _prox.get(digitos, ""),
                 "_orden": nov.get(digitos) or ((fecha[:10] + " 00:00:00") if fecha else ""),
             })
         salida.sort(key=lambda x: x["_orden"], reverse=True)
@@ -495,6 +517,114 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         QTimer.singleShot(4000, lambda: self._js("procesos", self._lista_procesos()))
 
     # ------------------------------------------------------------------ actualización
+    def _agy_modelos_enviar(self):
+        """Lista de modelos: caché, o `agy models` en segundo plano (8 s máx.); respaldo fijo si falla."""
+        import motor
+
+        def _enviar(lista):
+            self._js("agyModelos", {"actual": motor.modelo_agy(), "lista": [list(m) for m in lista]})
+
+        cache = motor.modelos_agy_cache()
+        if cache:
+            return _enviar(cache)
+        proc = QProcess(self)
+        self._agy_proc = proc
+        listo = {"v": False}
+
+        def _fin(*_a):
+            if listo["v"]:
+                return
+            listo["v"] = True
+            lista = []
+            try:
+                texto = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
+                if proc.exitStatus() == QProcess.ExitStatus.NormalExit and proc.exitCode() == 0:
+                    lista = motor.parsear_modelos_agy(texto)
+            except Exception:
+                lista = []
+            if lista:
+                motor.guardar_cache_modelos_agy(lista)
+            _enviar(lista or motor.MODELOS_AGY_RESPALDO)
+            proc.deleteLater()
+
+        proc.finished.connect(_fin)
+        proc.errorOccurred.connect(_fin)
+        QTimer.singleShot(8000, lambda: proc.state() != QProcess.ProcessState.NotRunning and proc.kill())
+        env = QProcessEnvironment.systemEnvironment()
+        proc.setProcessEnvironment(env)
+        proc.start(motor._agy_bin(), ["models"])
+
+    def _caso_accion(self, accion, d):
+        import casos as c
+
+        rad = re.sub(r"\D", "", str(d.get("rad", "")))
+
+        def _enviar_caso():
+            self._js("casoDatos", {
+                "rad": rad,
+                "meta": c.get_meta(rad),
+                "archivos": c.listar_archivos(rad, str(d.get("q", ""))),
+                "tareas": c.tareas(rad),
+                "eventos": c.eventos(rad),
+                "agenda": c.agenda(rad=rad),
+            })
+
+        if accion == "caso_get":
+            _enviar_caso()
+        elif accion == "caso_set":
+            c.set_meta(rad, **(d.get("campos") or {}))
+            _enviar_caso()
+        elif accion == "tarea_add":
+            if str(d.get("texto", "")).strip():
+                c.tarea_add(rad, d.get("texto", ""), d.get("fecha", ""))
+            _enviar_caso()
+        elif accion == "tarea_toggle":
+            c.tarea_toggle(str(d.get("id", "")))
+            _enviar_caso()
+        elif accion == "tarea_del":
+            c.tarea_del(str(d.get("id", "")))
+            _enviar_caso()
+        elif accion == "evento_add":
+            if str(d.get("titulo", "")).strip() and str(d.get("inicio", "")).strip():
+                c.evento_add(rad, d.get("titulo", ""), d.get("inicio", ""), d.get("fin", ""),
+                             d.get("lugar", ""), d.get("tipo", "audiencia"))
+            _enviar_caso()
+        elif accion == "evento_del":
+            c.evento_del(str(d.get("id", "")))
+            _enviar_caso()
+        elif accion == "archivo_abrir":
+            ruta = os.path.realpath(str(d.get("ruta", "")))
+            raiz = os.path.realpath(c.CARPETA_CASOS)
+            if ruta.startswith(raiz + os.sep) and os.path.isfile(ruta):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(ruta))
+        elif accion == "carpeta_abrir":
+            QDesktopServices.openUrl(QUrl.fromLocalFile(c.carpeta_caso(rad)))
+        elif accion == "archivo_clasificar":
+            rutas, _f = QFileDialog.getOpenFileNames(self, "Agregar archivos al caso")
+            for r in rutas:
+                c.clasificar_archivo(rad, r, str(d.get("sub", "Otros")))
+            _enviar_caso()
+        elif accion == "termino_del":
+            c.termino_del(str(d.get("id", "")))
+            self._js("agenda", c.agenda(dias=90))
+            if rad:
+                _enviar_caso()
+            self._js("toast", "Término eliminado", "accent")
+        elif accion == "archivo_eliminar":
+            n = c.archivos_del(rad, d.get("rutas") or [])
+            _enviar_caso()
+            self._js("toast", "Archivos eliminados: %d" % n, "accent")
+        elif accion == "archivo_mover":
+            n = c.archivos_mover(rad, d.get("rutas") or [], str(d.get("sub", "")))
+            _enviar_caso()
+            self._js("toast", "Archivos movidos: %d" % n, "accent")
+        elif accion == "agenda_get":
+            self._js("agenda", c.agenda(dias=int(d.get("dias", 90) or 90)))
+        elif accion == "ics_exportar":
+            ruta = c.exportar_ics()
+            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(ruta)))
+            self._js("toast", "Agenda exportada: " + os.path.basename(ruta), "accent")
+
     def _info_actualizacion(self):
         local = self._version_local()
         self._js("updateInfo", {

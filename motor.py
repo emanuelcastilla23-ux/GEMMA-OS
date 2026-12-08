@@ -585,6 +585,87 @@ def _con_copilot(texto, rutas, previo, solo_lectura=False):
     )
 
 
+RUTA_MODELO_AGY = os.path.join(HOME, "Documentos", "Asistente", "modelo_agy.txt")
+_RE_MODELO_AGY = r"[a-z0-9.\-]+"
+# Respaldo: solo se usa si `agy models` no responde o agy no está instalado.
+MODELOS_AGY_RESPALDO = [
+    ("gemini-4-neon-low", "Gemini 4 Neon (Low)"), ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+    ("gemini-4-neon-high", "Gemini 4 Neon (High)"), ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+    ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)"), ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+    ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
+    ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"), ("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"),
+    ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"), ("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"),
+    ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"), ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+    ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)"),
+    ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"), ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
+    ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+    ("claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"), ("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"),
+    ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
+]
+_CACHE_MODELOS_AGY = {"t": 0.0, "lista": None}
+_TTL_MODELOS_AGY = 600
+
+
+def modelo_agy():
+    try:
+        m = open(RUTA_MODELO_AGY, encoding="utf-8").read().strip()
+    except Exception:
+        return ""
+    return m if re.fullmatch(_RE_MODELO_AGY, m) else ""
+
+
+def guardar_modelo_agy(m):
+    m = str(m or "").strip()
+    if m and not re.fullmatch(_RE_MODELO_AGY, m):
+        return False
+    os.makedirs(os.path.dirname(RUTA_MODELO_AGY), exist_ok=True)
+    with open(RUTA_MODELO_AGY, "w", encoding="utf-8") as f:
+        f.write(m)
+    return True
+
+
+def parsear_modelos_agy(texto):
+    """Convierte la salida de `agy models` (id<TAB>nombre, uno por línea) en [(id, nombre)]."""
+    lista = []
+    for linea in str(texto or "").splitlines():
+        if "\t" not in linea:
+            continue
+        mid, _, nombre = linea.partition("\t")
+        mid, nombre = mid.strip(), nombre.strip()
+        if re.fullmatch(_RE_MODELO_AGY, mid) and nombre:
+            lista.append((mid, nombre))
+    return lista
+
+
+def modelos_agy_cache():
+    """Lista cacheada (vigente) o None si hay que volver a consultar a agy."""
+    import time as _t
+    if _CACHE_MODELOS_AGY["lista"] and _t.time() - _CACHE_MODELOS_AGY["t"] < _TTL_MODELOS_AGY:
+        return _CACHE_MODELOS_AGY["lista"]
+    return None
+
+
+def guardar_cache_modelos_agy(lista):
+    import time as _t
+    _CACHE_MODELOS_AGY.update({"t": _t.time(), "lista": list(lista)})
+
+
+def modelos_agy(timeout=8):
+    """Lista de modelos de agy (con caché); respaldo fijo si agy no está o falla."""
+    c = modelos_agy_cache()
+    if c:
+        return c
+    try:
+        r = subprocess.run([_agy_bin(), "models"], capture_output=True, text=True, timeout=timeout)
+        lista = parsear_modelos_agy(r.stdout) if r.returncode == 0 else []
+    except Exception:
+        lista = []
+    if lista:
+        guardar_cache_modelos_agy(lista)
+        return lista
+    return list(MODELOS_AGY_RESPALDO)
+
+
 def _con_antigravity(texto, rutas, previo, solo_lectura=False):
     texto = temperatura.con_rigor(texto)
     estado_browser = "" if solo_lectura else _preparar_browser_skill(texto)
@@ -614,10 +695,14 @@ def _con_antigravity(texto, rutas, previo, solo_lectura=False):
         + (INSTRUCCION_SOLO_LECTURA if solo_lectura else "") + texto_final
     )
     cmd = [_agy_bin(), "-p", prompt]
-    try:
-        cmd.extend(["--effort", obtener_razonamiento("antigravity")])
-    except Exception:
-        pass
+    _mod = modelo_agy()
+    if _mod:
+        cmd.extend(["--model", _mod])
+    else:
+        try:
+            cmd.extend(["--effort", obtener_razonamiento("antigravity")])
+        except Exception:
+            pass
     if solo_lectura:
         cmd.extend(["--mode", "plan", "--sandbox"])
     else:

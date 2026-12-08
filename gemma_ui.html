@@ -115,6 +115,75 @@
       --shadow-window: 0 24px 60px rgba(24, 24, 27, 0.11), 0 2px 10px rgba(24, 24, 27, 0.05);
     }
 
+    [data-theme="espresso"] {
+      --bg-backdrop: #0D0A0A;
+      --bg-base: #120F0E;
+      --bg-card: #1A1513;
+      --bg-elevated: #231C19;
+      --border-hairline: #2C2420;
+      --border-subtle: rgba(255, 255, 255, 0.06);
+      --text-primary: #F5EFEA;
+      --text-secondary: #B5A89E;
+      --text-muted: #7D7067;
+      --accent: #E0916C;
+      --accent-hover: #E49E7E;
+      --accent-contrast: #160E0A;
+      --accent-soft: rgba(224, 145, 108, 0.14);
+      --accent-border: rgba(224, 145, 108, 0.34);
+      --active-state: #8BB89F;
+      --active-soft: rgba(139, 184, 159, 0.13);
+      --active-border: rgba(139, 184, 159, 0.28);
+      --danger: #F87171;
+      --watermark-opacity: 0.045;
+      --shadow-window: 0 28px 70px rgba(10, 6, 4, 0.68), 0 0 0 1px rgba(224, 145, 108, 0.05);
+    }
+
+    [data-theme="plum"] {
+      --bg-backdrop: #0C0A0F;
+      --bg-base: #110E15;
+      --bg-card: #18141E;
+      --bg-elevated: #211B29;
+      --border-hairline: #2A2234;
+      --border-subtle: rgba(255, 255, 255, 0.06);
+      --text-primary: #F5F0F8;
+      --text-secondary: #B0A3BC;
+      --text-muted: #786B85;
+      --accent: #D99AC5;
+      --accent-hover: #DEA6CC;
+      --accent-contrast: #160D14;
+      --accent-soft: rgba(217, 154, 197, 0.14);
+      --accent-border: rgba(217, 154, 197, 0.34);
+      --active-state: #93C5FD;
+      --active-soft: rgba(147, 197, 253, 0.13);
+      --active-border: rgba(147, 197, 253, 0.28);
+      --danger: #FB7185;
+      --watermark-opacity: 0.045;
+      --shadow-window: 0 28px 70px rgba(8, 5, 12, 0.68), 0 0 0 1px rgba(217, 154, 197, 0.05);
+    }
+
+    [data-theme="sandstone"] {
+      --bg-backdrop: #E7E3DE;
+      --bg-base: #F3EFEA;
+      --bg-card: #FAF8F5;
+      --bg-elevated: #EAE4DC;
+      --border-hairline: #D8D0C5;
+      --border-subtle: rgba(31, 36, 33, 0.06);
+      --text-primary: #1F2421;
+      --text-secondary: #4F5652;
+      --text-muted: #787E7A;
+      --accent: #3A6B5C;
+      --accent-hover: #335E51;
+      --accent-contrast: #FAF8F5;
+      --accent-soft: rgba(58, 107, 92, 0.11);
+      --accent-border: rgba(58, 107, 92, 0.30);
+      --active-state: #2F6F4E;
+      --active-soft: rgba(47, 111, 78, 0.11);
+      --active-border: rgba(47, 111, 78, 0.24);
+      --danger: #DC2626;
+      --watermark-opacity: 0.04;
+      --shadow-window: 0 24px 60px rgba(45, 38, 28, 0.12), 0 2px 10px rgba(45, 38, 28, 0.05);
+    }
+
     /* Transiciones suaves de paleta */
     body,
     .theme-surface,
@@ -254,6 +323,9 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         <button type="button" data-tab="nuevo" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap">
           Nuevo Radicado
         </button>
+        <button type="button" data-tab="agenda" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap">
+          Agenda
+        </button>
         <button type="button" data-tab="actualizacion" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap flex items-center gap-1.5">
           <span>Actualización</span>
           <span id="updateUnreadDot" class="w-1.5 h-1.5 rounded-full" style="background-color: var(--accent);"></span>
@@ -276,6 +348,15 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
             </button>
             <button type="button" data-theme-btn="alabaster" title="Alabaster & Graphite (Modo claro ejecutivo + Cobalto)" class="theme-dot-btn w-4 h-4 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-110 focus:outline-none">
               <span class="w-2.5 h-2.5 rounded-full block" style="background-color: #F7F7F5; border: 1.5px solid #2563EB;"></span>
+            </button>
+            <button type="button" data-theme-btn="espresso" title="Espresso & Copper" class="theme-dot-btn w-4 h-4 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-110 focus:outline-none">
+              <span class="w-2.5 h-2.5 rounded-full block" style="background-color: #E0916C;"></span>
+            </button>
+            <button type="button" data-theme-btn="plum" title="Midnight Plum & Silk" class="theme-dot-btn w-4 h-4 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-110 focus:outline-none">
+              <span class="w-2.5 h-2.5 rounded-full block" style="background-color: #D99AC5;"></span>
+            </button>
+            <button type="button" data-theme-btn="sandstone" title="Sandstone & Olive" class="theme-dot-btn w-4 h-4 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-110 focus:outline-none">
+              <span class="w-2.5 h-2.5 rounded-full block" style="background-color: #FAF8F5; border: 1.5px solid #3A6B5C;"></span>
             </button>
           </div>
           <span class="h-3 w-[1px]" style="background-color: var(--border-hairline);"></span>
@@ -340,6 +421,15 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           <button type="button" data-theme-btn="alabaster" title="Alabaster & Graphite" class="theme-dot-btn w-3.5 h-3.5 rounded-full flex items-center justify-center">
             <span class="w-2 h-2 rounded-full block" style="background-color: #F7F7F5; border: 1.5px solid #2563EB;"></span>
           </button>
+            <button type="button" data-theme-btn="espresso" title="Espresso & Copper" class="theme-dot-btn w-3.5 h-3.5 rounded-full flex items-center justify-center">
+              <span class="w-2 h-2 rounded-full block" style="background-color: #E0916C;"></span>
+            </button>
+            <button type="button" data-theme-btn="plum" title="Midnight Plum & Silk" class="theme-dot-btn w-3.5 h-3.5 rounded-full flex items-center justify-center">
+              <span class="w-2 h-2 rounded-full block" style="background-color: #D99AC5;"></span>
+            </button>
+            <button type="button" data-theme-btn="sandstone" title="Sandstone & Olive" class="theme-dot-btn w-3.5 h-3.5 rounded-full flex items-center justify-center">
+              <span class="w-2 h-2 rounded-full block" style="background-color: #FAF8F5; border: 1.5px solid #3A6B5C;"></span>
+            </button>
         </div>
 
         <button type="submit" class="px-3 py-1 rounded-lg text-[12px] font-medium shrink-0 transition-opacity duration-150 hover:opacity-90" style="background-color: var(--accent); color: var(--accent-contrast);">
@@ -459,10 +549,31 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           </div>
         </div>
 
+        <div class="flex items-center gap-2 text-[11.5px]" style="color: var(--text-muted);">
+          <span>Orden</span>
+          <select id="sortSel" class="theme-input text-[11.5px] px-2 py-1 rounded-lg">
+            <option value="reciente">Más reciente</option>
+            <option value="prioridad">Prioridad</option>
+            <option value="termino">Próximo término</option>
+          </select>
+        </div>
+
         <!-- Lista de expedientes -->
         <div id="processList" class="space-y-2.5">
           <!-- Renderizado por JS -->
         </div>
+      </div>
+
+      <div id="view-agenda" class="tab-view hidden p-5 space-y-4 fade-in">
+        <div class="flex items-center justify-between gap-3">
+          <h2 class="text-[14.5px] font-semibold" style="color: var(--text-primary);">Agenda de casos</h2>
+          <button type="button" id="icsBtn" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Exportar .ics</button>
+        </div>
+        <div id="agendaList" class="space-y-2"></div>
+      </div>
+
+      <div id="view-caso" class="tab-view hidden p-5 space-y-4 fade-in">
+        <div id="casoBox" class="space-y-3"></div>
       </div>
 
       <!-- VISTA 3: NUEVO RADICADO (Validación estricta de 23 dígitos + desglose en vivo) -->
@@ -684,9 +795,21 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       alabaster: {
         shortLabel: 'Alabaster',
         fullName: 'Alabaster & Graphite'
+      },
+      espresso: {
+        shortLabel: 'Espresso',
+        fullName: 'Espresso & Copper'
+      },
+      plum: {
+        shortLabel: 'Plum',
+        fullName: 'Midnight Plum & Silk'
+      },
+      sandstone: {
+        shortLabel: 'Sandstone',
+        fullName: 'Sandstone & Olive'
       }
     };
-    const themeOrder = ['obsidian', 'nordic', 'forest', 'alabaster'];
+    const themeOrder = ['obsidian', 'nordic', 'forest', 'alabaster', 'espresso', 'plum', 'sandstone'];
     let currentTheme = 'nordic';
 
     // 7 motores oficiales de GEMMA OS
@@ -997,6 +1120,10 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         return matchFilter && matchQuery;
       });
 
+      const _ord = { alta: 0, media: 1, baja: 2 };
+      if (window.sortModo === 'prioridad') filtrados.sort((a, b) => (_ord[a.prioridad] ?? 1) - (_ord[b.prioridad] ?? 1));
+      else if (window.sortModo === 'termino') filtrados.sort((a, b) => (a.proximo || '9999').localeCompare(b.proximo || '9999'));
+
       if (filtrados.length === 0) {
         processList.innerHTML = `
           <div class="p-10 text-center rounded-xl text-[12.5px]" style="background-color: var(--bg-card); border: 1px solid var(--border-hairline); color: var(--text-muted);">
@@ -1032,6 +1159,10 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="abrirFicha('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border-hairline);">
+                Ficha
+              </button>
+
               <button type="button" onclick="consultarExpedienteEnAsistente('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-opacity duration-150 hover:opacity-90" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">
                 Consultar
               </button>
@@ -1640,6 +1771,175 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     showToast('Registrando radicado…', 'active');
   });
   installUpdateBtn.addEventListener('click', function () { send({ a: 'update_check' }); });
+
+  /* ---------- Casos: ficha y agenda ---------- */
+  var casoRad = '', casoSub = 'resumen', casoData = null, casoQ = ''; var casoSubSel = 'Todos', casoSel = {}, casoConfirmDel = false;
+  var CBTN = 'text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg';
+  var CSTY = 'background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);';
+  var CCARD = 'background-color: var(--bg-card); border: 1px solid var(--border-hairline);';
+  function fTxt(f) { return String(f || '').replace('T', ' '); }
+  function nomProc(rad) { var p = procesos.find(function (x) { return x.radicado === rad; }); return p ? p.partes : ''; }
+  function badge(t) {
+    return '<span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">' + esc(t) + '</span>';
+  }
+  function estadoTermino(i) {
+    if (i.tipo !== 'termino' || typeof i.restantes !== 'number') return '';
+    var r = i.restantes, txt, col;
+    if (r < 0) { txt = 'Vencido hace ' + Math.abs(r) + ' día(s) háb.'; col = 'var(--danger)'; }
+    else if (r === 0) { txt = 'Vence HOY'; col = 'var(--danger)'; }
+    else if (r <= 2) { txt = 'Quedan ' + r + ' día(s) háb.'; col = 'var(--accent)'; }
+    else { txt = 'Quedan ' + r + ' días háb.'; col = 'var(--text-secondary)'; }
+    return '<p class="text-[11px] font-medium" style="color: ' + col + ';">' + txt + '</p>';
+  }
+  function filaAgenda(i, conCaso) {
+    return '<div ' + (i.radicado ? 'data-cx="ficha" data-rad="' + esc(i.radicado) + '" ' : '') + 'class="flex items-start justify-between gap-3 px-4 py-2.5 rounded-xl cursor-pointer" style="' + CCARD + '">' +
+      '<div class="min-w-0"><p class="text-[12.5px]" style="color: var(--text-primary);">' + esc(i.titulo) + '</p>' +
+      '<p class="text-[11.5px] truncate" style="color: var(--text-muted);">' + (conCaso ? esc(nomProc(i.radicado)) + ' · ' + esc(formatRadicado(i.radicado)) : '') + (i.lugar ? (conCaso ? ' · ' : '') + esc(i.lugar) : '') + '</p></div>' +
+      '<div class="text-right shrink-0 space-y-1">' + badge(i.tipo) + estadoTermino(i) + '<p class="font-mono text-[11px]" style="color: var(--text-secondary);">' + esc(fTxt(i.fecha)) + '</p>' + (i.tipo === 'termino' && i.id ? '<button type="button" data-cx="tdelterm" data-id="' + esc(i.id) + '" class="text-[11px]" style="color: var(--danger);">Quitar término</button>' : '') + '</div></div>';
+  }
+  function renderAgenda(lista) {
+    var el = document.getElementById('agendaList');
+    el.innerHTML = lista.length ? lista.map(function (i) { return filaAgenda(i, true); }).join('') :
+      '<div class="p-10 text-center rounded-xl text-[12.5px]" style="' + CCARD + ' color: var(--text-muted);">Sin eventos, términos ni tareas próximas.</div>';
+  }
+  function inp(id, ph, val, type) {
+    return '<input id="' + id + '" type="' + (type || 'text') + '" placeholder="' + esc(ph) + '" value="' + esc(val || '') + '" class="theme-input w-full text-[12.5px] px-3 py-1.5 rounded-lg" />';
+  }
+  function casoVis() { return (casoData ? casoData.archivos : []).filter(function (f) { return casoSubSel === 'Todos' || f.subcarpeta === casoSubSel; }); }
+  function renderCaso() {
+    var d = casoData, box = document.getElementById('casoBox');
+    if (!d || !box) return;
+    var p = procesos.find(function (x) { return x.radicado === d.rad; }) || {};
+    var subs = [['resumen', 'Resumen'], ['archivos', 'Archivos'], ['tareas', 'Tareas'], ['agenda', 'Agenda']];
+    var m = d.meta || {};
+    var cuerpo = '';
+    var vis = casoVis();
+    var nSel = vis.filter(function (f) { return casoSel[f.ruta]; }).length;
+    var todosSel = vis.length > 0 && nSel === vis.length;
+    if (casoSub === 'resumen') {
+      cuerpo = '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' +
+        inp('cmEtapa', 'Etapa procesal', m.etapa) +
+        '<select id="cmPrio" class="theme-input w-full text-[12.5px] px-3 py-1.5 rounded-lg">' +
+        ['alta', 'media', 'baja'].map(function (x) { return '<option value="' + x + '"' + (m.prioridad === x ? ' selected' : '') + '>Prioridad ' + x + '</option>'; }).join('') + '</select>' +
+        inp('cmCliente', 'Cliente', m.cliente || p.partes) +
+        inp('cmHito', 'Próximo hito', m.proximo_hito) + '</div>' +
+        '<textarea id="cmNotas" rows="5" placeholder="Notas del caso" class="theme-input w-full text-[12.5px] px-3 py-2 rounded-lg">' + esc(m.notas || '') + '</textarea>' +
+        '<div class="flex justify-end"><button type="button" data-cx="guardar" class="' + CBTN + '" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Guardar</button></div>';
+    } else if (casoSub === 'archivos') {
+      cuerpo = '<div class="flex flex-wrap items-center gap-2">' +
+        ['Todos', 'Providencias', 'Memoriales', 'Correos', 'Otros'].map(function (x) { return '<button type="button" data-cx="subsel" data-v="' + x + '" class="' + CBTN + '" style="' + (casoSubSel === x ? 'background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);' : CSTY) + '">' + x + '</button>'; }).join('') +
+        '<button type="button" data-cx="agregar" class="' + CBTN + '" style="' + CSTY + '">Agregar archivos</button>' +
+        '<button type="button" data-cx="carpeta" class="' + CBTN + '" style="' + CSTY + '">Abrir carpeta</button>' +
+        '<input id="cfQ" type="text" placeholder="Buscar por nombre" value="' + esc(casoQ) + '" class="theme-input flex-1 min-w-[120px] text-[12.5px] px-3 py-1.5 rounded-lg" />' +
+        '<button type="button" data-cx="buscar" class="' + CBTN + '" style="' + CSTY + '">Buscar</button></div>' +
+        '<div class="flex flex-wrap items-center gap-2">' +
+        '<button type="button" data-cx="selall" class="' + CBTN + '" style="' + CSTY + '">' + (todosSel ? 'Deseleccionar todo' : 'Seleccionar todo') + '</button>' +
+        (nSel > 0 ? '<span class="text-[11.5px]" style="color: var(--text-muted);">Mover a:</span>' + ['Providencias', 'Memoriales', 'Correos', 'Otros'].map(function (x) { return '<button type="button" data-cx="mover" data-v="' + x + '" class="' + CBTN + '" style="' + CSTY + '">' + x + '</button>'; }).join('') : '') +
+        (casoConfirmDel && nSel > 0 ?
+          '<button type="button" data-cx="delyes" class="' + CBTN + '" style="background-color: var(--danger); color: #111113;">Confirmar eliminar ' + nSel + '</button>' +
+          '<button type="button" data-cx="delno" class="' + CBTN + '" style="' + CSTY + '">Cancelar</button>' :
+          '<button type="button" data-cx="delsel" class="' + CBTN + '" style="' + CSTY + ' color: var(--danger);">Eliminar' + (nSel ? ' (' + nSel + ')' : '') + '</button>') + '</div>' +
+        (vis.length ? vis.map(function (f) { var i = casoData.archivos.indexOf(f);
+          var chk = !!casoSel[f.ruta]; return '<div class="flex items-center justify-between gap-3 px-3 py-2 rounded-xl" style="' + CCARD + '"><button type="button" data-cx="sel" data-i="' + i + '" class="w-4 h-4 rounded shrink-0" style="border: 1px solid var(--accent-border); background-color: ' + (chk ? 'var(--accent)' : 'transparent') + ';"></button>' +
+            '<div class="min-w-0 flex-1 text-left"><p class="text-[12.5px] truncate" style="color: var(--text-primary);">' + esc(f.nombre) + '</p>' +
+            '<p class="text-[11px]" style="color: var(--text-muted);">' + esc(f.subcarpeta) + ' · ' + esc(f.fecha) + ' · ' + Math.max(1, Math.round(f.tam / 1024)) + ' KB</p></div>' +
+            '<span data-cx="abrir" data-i="' + i + '" class="text-[11px] cursor-pointer" style="color: var(--accent);">Abrir</span></div>';
+        }).join('') : '<p class="text-[12.5px]" style="color: var(--text-muted);">Sin archivos.</p>');
+    } else if (casoSub === 'tareas') {
+      cuerpo = '<div class="flex flex-wrap gap-2">' + '<div class="flex-1 min-w-[160px]">' + inp('ctTxt', 'Nueva tarea') + '</div>' +
+        '<div>' + inp('ctFecha', 'Fecha', '', 'date') + '</div>' +
+        '<button type="button" data-cx="tadd" class="' + CBTN + '" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Agregar</button></div>' +
+        (d.tareas.length ? d.tareas.map(function (t) {
+          return '<div class="flex items-center justify-between gap-3 px-3 py-2 rounded-xl" style="' + CCARD + '">' +
+            '<div class="flex items-center gap-2 min-w-0"><button type="button" data-cx="ttog" data-id="' + esc(t.id) + '" class="w-4 h-4 rounded shrink-0" style="border: 1px solid var(--accent-border); background-color: ' + (t.hecha ? 'var(--active-state)' : 'transparent') + ';"></button>' +
+            '<span class="text-[12.5px] truncate" style="color: ' + (t.hecha ? 'var(--text-muted)' : 'var(--text-primary)') + '; text-decoration: ' + (t.hecha ? 'line-through' : 'none') + ';">' + esc(t.texto) + '</span></div>' +
+            '<div class="flex items-center gap-2 shrink-0"><span class="font-mono text-[11px]" style="color: var(--text-muted);">' + esc(t.fecha) + '</span>' +
+            '<button type="button" data-cx="tdel" data-id="' + esc(t.id) + '" class="text-[11px]" style="color: var(--text-muted);">Quitar</button></div></div>';
+        }).join('') : '<p class="text-[12.5px]" style="color: var(--text-muted);">Sin tareas.</p>');
+    } else {
+      cuerpo = '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + inp('ceTit', 'Título (ej. Audiencia inicial)') + inp('ceIni', 'Inicio', '', 'datetime-local') +
+        inp('ceLug', 'Lugar') +
+        '<select id="ceTipo" class="theme-input w-full text-[12.5px] px-3 py-1.5 rounded-lg"><option value="audiencia">Audiencia</option><option value="reunion">Reunión</option><option value="termino">Término</option></select></div>' +
+        '<div class="flex justify-end"><button type="button" data-cx="eadd" class="' + CBTN + '" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Agregar evento</button></div>' +
+        (d.eventos.length ? '<p class="text-[11.5px]" style="color: var(--text-muted);">Eventos</p>' + d.eventos.map(function (ev) {
+          return '<div class="flex items-center justify-between gap-3 px-3 py-2 rounded-xl" style="' + CCARD + '"><span class="text-[12.5px]" style="color: var(--text-primary);">' + esc(ev.titulo) + ' · <span class="font-mono text-[11px]" style="color: var(--text-muted);">' + esc(fTxt(ev.inicio)) + '</span></span>' +
+            '<button type="button" data-cx="edel" data-id="' + esc(ev.id) + '" class="text-[11px]" style="color: var(--text-muted);">Quitar</button></div>';
+        }).join('') : '') +
+        '<p class="text-[11.5px]" style="color: var(--text-muted);">Próximos del caso</p>' +
+        (d.agenda.length ? d.agenda.map(function (i) { return filaAgenda(i, false); }).join('') : '<p class="text-[12.5px]" style="color: var(--text-muted);">Nada próximo.</p>');
+    }
+    box.innerHTML = '<div class="flex items-center justify-between gap-2 flex-wrap"><button type="button" data-cx="volver" class="' + CBTN + '" style="' + CSTY + '">← Procesos</button>' +
+      '<span class="font-mono text-[12.5px] font-semibold" style="color: var(--text-primary);">' + esc(formatRadicado(d.rad)) + '</span></div>' +
+      '<p class="text-[12.5px]" style="color: var(--text-secondary);"><strong style="color: var(--text-primary);">' + esc(p.despacho || '') + '</strong> · ' + esc(p.partes || '') + '</p>' +
+      '<div class="flex gap-1 p-1 rounded-xl w-fit" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
+      subs.map(function (s) {
+        var on = casoSub === s[0];
+        return '<button type="button" data-cx="sub" data-v="' + s[0] + '" class="px-2.5 py-1 rounded-lg text-[11.5px] font-medium" style="' + (on ? 'background-color: var(--bg-card); color: var(--text-primary);' : 'background-color: transparent; color: var(--text-secondary);') + '">' + s[1] + '</button>';
+      }).join('') + '</div><div class="space-y-3">' + cuerpo + '</div>';
+  }
+  window.abrirFicha = function (rad) {
+    casoRad = rad; casoSub = 'resumen'; casoQ = ''; casoData = null;
+    document.getElementById('casoBox').innerHTML = '';
+    switchTab('caso');
+    send({ a: 'caso_get', rad: rad });
+  };
+  window.gemmaPy.casoDatos = function (d) { if (d.rad === casoRad) { casoData = d; casoSel = {}; casoConfirmDel = false; renderCaso(); } };
+  window.gemmaPy.agenda = function (l) { renderAgenda(l); };
+  var sw2 = window.switchTab;
+  window.switchTab = function (n) { sw2(n); if (n === 'agenda') send({ a: 'agenda_get', dias: 90 }); };
+  document.getElementById('sortSel').addEventListener('change', function (e) { window.sortModo = e.target.value; renderProcesos(); });
+  document.getElementById('icsBtn').addEventListener('click', function () { send({ a: 'ics_exportar' }); });
+  document.getElementById('agendaList').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-cx="tdelterm"]'); if (b) { send({ a: 'termino_del', id: b.dataset.id, rad: '' }); return; }
+    var el = e.target.closest('[data-cx="ficha"]'); if (el) window.abrirFicha(el.dataset.rad);
+  });
+  document.getElementById('casoBox').addEventListener('click', function (e) {
+    var el = e.target.closest('[data-cx]'); if (!el) return;
+    var k = el.dataset.cx, r = casoRad;
+    var v = function (id) { var x = document.getElementById(id); return x ? x.value.trim() : ''; };
+    if (k === 'tdelterm') send({ a: 'termino_del', id: el.dataset.id, rad: r });
+    else if (k === 'volver') switchTab('procesos');
+    else if (k === 'ficha') window.abrirFicha(el.dataset.rad);
+    else if (k === 'sub') { casoSub = el.dataset.v; renderCaso(); }
+    else if (k === 'guardar') { send({ a: 'caso_set', rad: r, campos: { etapa: v('cmEtapa'), prioridad: v('cmPrio'), cliente: v('cmCliente'), proximo_hito: v('cmHito'), notas: v('cmNotas') } }); showToast('Ficha guardada', 'active'); }
+    else if (k === 'subsel') { casoSubSel = el.dataset.v; casoSel = {}; casoConfirmDel = false; renderCaso(); }
+    else if (k === 'mover') { var rs = casoVis().filter(function (f) { return casoSel[f.ruta]; }).map(function (f) { return f.ruta; }); if (rs.length) send({ a: 'archivo_mover', rad: r, q: casoQ, sub: el.dataset.v, rutas: rs }); }
+    else if (k === 'sel') { var fa = casoData.archivos[parseInt(el.dataset.i, 10)]; if (fa) { casoSel[fa.ruta] = !casoSel[fa.ruta]; casoConfirmDel = false; renderCaso(); } }
+    else if (k === 'selall') { var vv = casoVis(); var todos = vv.length > 0 && vv.every(function (f) { return casoSel[f.ruta]; }); casoSel = {}; if (!todos) vv.forEach(function (f) { casoSel[f.ruta] = true; }); casoConfirmDel = false; renderCaso(); }
+    else if (k === 'delsel') { if (Object.keys(casoSel).some(function (x) { return casoSel[x]; })) { casoConfirmDel = true; renderCaso(); } }
+    else if (k === 'delno') { casoConfirmDel = false; renderCaso(); }
+    else if (k === 'delyes') { send({ a: 'archivo_eliminar', rad: r, q: casoQ, rutas: Object.keys(casoSel).filter(function (x) { return casoSel[x]; }) }); casoConfirmDel = false; }
+    else if (k === 'agregar') send({ a: 'archivo_clasificar', rad: r, sub: casoSubSel === 'Todos' ? 'Otros' : casoSubSel });
+    else if (k === 'carpeta') send({ a: 'carpeta_abrir', rad: r });
+    else if (k === 'buscar') { casoQ = v('cfQ'); send({ a: 'caso_get', rad: r, q: casoQ }); }
+    else if (k === 'abrir') { var f = casoData && casoData.archivos[parseInt(el.dataset.i, 10)]; if (f) send({ a: 'archivo_abrir', rad: r, ruta: f.ruta }); }
+    else if (k === 'tadd') send({ a: 'tarea_add', rad: r, texto: v('ctTxt'), fecha: v('ctFecha') });
+    else if (k === 'ttog') send({ a: 'tarea_toggle', rad: r, id: el.dataset.id });
+    else if (k === 'tdel') send({ a: 'tarea_del', rad: r, id: el.dataset.id });
+    else if (k === 'eadd') send({ a: 'evento_add', rad: r, titulo: v('ceTit'), inicio: v('ceIni').replace('T', ' '), lugar: v('ceLug'), tipo: v('ceTipo') });
+    else if (k === 'edel') send({ a: 'evento_del', rad: r, id: el.dataset.id });
+  });
+
+  /* ---------- Antigravity: selector de modelo ---------- */
+  window.gemmaPy.agyModelos = function (d) {
+    var b = modal('Modelo de Antigravity');
+    var items = [['', 'Por defecto (esfuerzo del avatar)']].concat(d.lista);
+    b.innerHTML = '<p class="text-[12px]" style="color: var(--text-secondary);">Modelo que usa el motor Antigravity.</p>' +
+      items.map(function (m) {
+        return '<button type="button" data-m="' + esc(m[0]) + '" class="ctl-btn' + (m[0] === d.actual ? ' on' : '') + '" style="display:block; width:100%; text-align:left;">' + esc(m[1]) + '</button>';
+      }).join('');
+    b.querySelectorAll('[data-m]').forEach(function (x) {
+      x.onclick = function () { send({ a: 'agy_modelo', id: x.dataset.m }); var o = document.getElementById('gModal'); if (o) o.remove(); };
+    });
+  };
+  (function () {
+    var ref = document.getElementById('btnApi');
+    if (!ref) return;
+    var nb = document.createElement('button');
+    nb.type = 'button'; nb.id = 'btnModeloAgy'; nb.className = ref.className; nb.textContent = 'Modelo';
+    nb.addEventListener('click', function () { send({ a: 'agy_modelos' }); });
+    ref.parentNode.insertBefore(nb, ref);
+  })();
 
   send({ a: 'listo' });
 })();

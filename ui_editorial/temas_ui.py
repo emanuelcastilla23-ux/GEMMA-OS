@@ -66,7 +66,27 @@ MODOS_BASE.update({
         "acento_def": "#2563EB",
     },
 })
-TEMAS_GEMMA = ("obsidian", "nordic", "forest", "alabaster")
+MODOS_BASE.update({
+    "espresso": {
+        "nombre": "Espresso & Copper", "es_claro": False,
+        "bg_app": "#120F0E", "bg_card": "#1A1513", "bg_sub": "#231C19",
+        "borde": "#2C2420", "texto": "#F5EFEA", "texto_sec": "#B5A89E",
+        "acento_def": "#E0916C",
+    },
+    "plum": {
+        "nombre": "Midnight Plum & Silk", "es_claro": False,
+        "bg_app": "#110E15", "bg_card": "#18141E", "bg_sub": "#211B29",
+        "borde": "#2A2234", "texto": "#F5F0F8", "texto_sec": "#B0A3BC",
+        "acento_def": "#D99AC5",
+    },
+    "sandstone": {
+        "nombre": "Sandstone & Olive", "es_claro": True,
+        "bg_app": "#F3EFEA", "bg_card": "#FAF8F5", "bg_sub": "#EAE4DC",
+        "borde": "#D8D0C5", "texto": "#1F2421", "texto_sec": "#4F5652",
+        "acento_def": "#3A6B5C",
+    },
+})
+TEMAS_GEMMA = ("obsidian", "nordic", "forest", "alabaster", "espresso", "plum", "sandstone")
 
 ACENTOS_PRESET = [
     ("Cian", "#38BDF8"),
