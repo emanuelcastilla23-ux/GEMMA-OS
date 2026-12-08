@@ -21,3 +21,25 @@ def resolver_ruta_asset(ruta_relativa: str) -> str:
         return str(ruta)
     ruta_proyecto = Path(__file__).resolve().parent / limpia
     return str(ruta_proyecto if ruta_proyecto.is_file() else ruta)
+
+
+def ruta_icono() -> str:
+    """Icono de la app según el sistema (.ico en Windows, .icns en macOS, .png en Linux)."""
+    if sys.platform.startswith("win"):
+        nombre = "gemma_os.ico"
+    elif sys.platform == "darwin":
+        nombre = "gemma_os.icns"
+    else:
+        nombre = "gemma_os.png"
+    return resolver_ruta_asset("assets/" + nombre)
+
+
+def fijar_id_windows(app_id: str = "GemmaOS.Avatar") -> None:
+    """En Windows, evita que la barra de tareas agrupe la app bajo Python. Llamar antes de crear ventanas."""
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:
+        pass
