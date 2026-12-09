@@ -88,8 +88,6 @@ def _huella_procesos(procesos):
         if not rad:
             continue
         items = (p.get("novedades") or []) + (p.get("historial_portal") or [])
-        items += [dict(it, titulo="[POSIBLE] " + str(it.get("titulo", "")))
-                  for it in (p.get("posibles_coincidencias") or []) if isinstance(it, dict)]
         claves = sorted({
             f"{it.get('fecha_iso', '')}|{it.get('titulo', '')}"
             for it in items if isinstance(it, dict)

@@ -30,7 +30,7 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo) => {
   const coincide = (txt) => {
     if (!radicadoBuscado) return true;
     if (txt.replace(/\D/g, '').includes(radicadoBuscado)) return true;
-    if (radicadoBuscado.length !== 23 || modo === 'largo') return false;
+    if (radicadoBuscado.length !== 23 || modo === 'largo' || modo === 'completo') return false;
     const anio = radicadoBuscado.slice(12, 16);
     const cons = String(parseInt(radicadoBuscado.slice(16, 21), 10));
     const sep0 = '[\\s\\-./]*', sepN = '[\\s\\-./]+';
@@ -42,27 +42,17 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo) => {
   document.querySelectorAll('.list-group-item, li').forEach(el => {
     const txt = (el.innerText || '').trim();
     if (!/el\s+d[ií]a\s+\d{1,2}-[a-zA-Z]{3}-\d{4}/i.test(txt) || txt.length > 1200) return;
-    let exacto = coincide(txt);
-    let posible = false;
-    if ((modo === 'corto' || modo === 'corto_declarado') && exacto && !txt.replace(/\D/g, '').includes(radicadoBuscado)) {
-      const nn = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-      const tk = Array.isArray(tokens) ? tokens : [];
-      const hits = tk.filter(t => nn.includes(t)).length;
-      if (modo === 'corto' && hits < 2) return;
-      if (modo === 'corto' || hits < 1) { exacto = false; posible = true; }
-    }
-    if (!exacto && !posible) {
-      const n = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-      const toks = Array.isArray(tokens) ? tokens : [];
-      posible = toks.length >= 2 && toks.filter(t => n.includes(t)).length >= Math.min(3, toks.length);
-      if (!posible) return;
-    }
+    if (!coincide(txt)) return;
+    const nn = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const tk = Array.isArray(tokens) ? tokens : [];
+    const hits = tk.filter(t => nn.includes(t)).length;
+    const largo = txt.replace(/\D/g, '').includes(radicadoBuscado);
     const a = el.querySelector('a[href]');
     const titulo = a ? a.innerText.trim() : txt.split('\n')[0].trim();
     const key = titulo + '|' + txt.slice(0, 80);
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ titulo, enlace: a ? a.href : '', posible: !exacto, texto: txt.replace(/\s+/g, ' ').trim() });
+    out.push({ titulo, enlace: a ? a.href : '', posible: false, largo, hits, texto: txt.replace(/\s+/g, ' ').trim() });
   });
 
   const esError = /\b(500|502|503|504)\b|bad\s+gateway|service\s+unavailable|gateway\s+time-?out|error\s+del\s+servidor|no\s+se\s+puede\s+acceder/i.test(tituloPag + ' ' + body.slice(0, 1500));
@@ -103,6 +93,15 @@ def tokens_nombre(nombre):
         if w not in stop and w not in out:
             out.append(w)
     return out[:4]
+
+def elegir_por_corto(items, ntok, formato):
+    """Etapa 2: un solo candidato se acepta; varios se filtran por nombre en la misma fila."""
+    if len(items) == 1:
+        return items
+    if ntok == 0:
+        return []
+    minimo = 1 if formato == "corto" else max(1, min(2, ntok))
+    return [i for i in items if i.get("hits", 0) >= minimo]
 
 def notificar_avatar(mensaje):
     sock = QLocalSocket()
@@ -184,18 +183,14 @@ def consultar_todos(procesos):
 
     def siguiente_fase():
         p_ = procesos[st["idx"]]
-        for f in (1, 2):
-            if f <= st["fase"]:
-                continue
-            if f == 1 and (not rad_corto(p_["radicado"]) or str(p_.get("formato", "auto")).lower() == "largo"):
-                continue
-            if f == 2 and len(tokens_nombre(p_.get("nombre", ""))) < 2:
-                continue
-            st["fase"] = f
-            st["intento"] = 0
-            lanzar_intento()
-            return True
-        return False
+        if st["fase"] >= 1:
+            return False
+        if not rad_corto(p_["radicado"]) or str(p_.get("formato", "auto")).lower() == "largo":
+            return False
+        st["fase"] = 1
+        st["intento"] = 0
+        lanzar_intento()
+        return True
 
     def manejar_fallo_intento(motivo):
         if st["listo"] or st["idx"] >= len(procesos):
@@ -233,28 +228,29 @@ def consultar_todos(procesos):
 
         items = info.get("items") or []
         print("[rama] fase", st["fase"], "total", info.get("resultados_total"), "items", len(items), file=sys.stderr)
-        if items:
-            exactos = [it for it in items if not it.get("posible")]
-            if exactos:
-                _pp = procesos[st["idx"]]
-                _fm = str(_pp.get("formato", "auto")).lower()
-                _sig = None
-                if _fm == "todo" and st["fase"] == 0 and rad_corto(_pp["radicado"]):
-                    _sig = 1
-                elif st["fase"] < 2 and len(tokens_nombre(_pp.get("nombre", ""))) >= 2:
-                    _sig = 2
-                if _sig:
-                    _prev = (st.get("pend") or {}).get("items", [])
-                    _vs = {(x.get("titulo"), (x.get("texto") or "")[:80]) for x in _prev}
-                    _todos = _prev + [x for x in exactos if (x.get("titulo"), (x.get("texto") or "")[:80]) not in _vs]
-                    st["pend"] = {"items": _todos, "detalle": f"Portal verificado ({len(_todos)} publicaciones halladas)."}
-                    st["fase"] = _sig
-                    st["intento"] = 0
-                    lanzar_intento()
-                    return
-                guardar_y_seguir(rad, "ok_con_resultados", f"Portal verificado ({len(exactos)} publicaciones halladas).", exactos)
+        _pp = procesos[st["idx"]]
+        _fm = str(_pp.get("formato", "auto")).lower()
+        if items and st["fase"] == 0:
+            # Etapa 1: radicado largo, coincidencia exacta de los 23 digitos.
+            if _fm == "todo" and rad_corto(_pp["radicado"]):
+                _prev = (st.get("pend") or {}).get("items", [])
+                st["pend"] = {"items": _prev + items, "detalle": f"Portal verificado ({len(_prev) + len(items)} publicaciones halladas)."}
+                st["fase"] = 1
+                st["intento"] = 0
+                lanzar_intento()
+                return
+            guardar_y_seguir(rad, "ok_con_resultados", f"Portal verificado ({len(items)} publicaciones halladas).", items)
+            return
+
+        if items and st["fase"] >= 1:
+            # Etapa 2: radicado corto. Uno solo se acepta; varios se filtran por nombre.
+            ntok = len(tokens_nombre(_pp.get("nombre", "")))
+            elegidos = elegir_por_corto(items, ntok, _fm)
+            print("[rama] corto:", len(items), "candidatos,", len(elegidos), "con nombre", file=sys.stderr)
+            if elegidos:
+                guardar_y_seguir(rad, "ok_con_resultados", f"Portal verificado ({len(elegidos)} publicaciones halladas por radicado corto).", elegidos)
             else:
-                guardar_y_seguir(rad, "posible_coincidencia", f"Posible coincidencia ({len(items)}) por radicado corto o nombre: verificar radicado.", items)
+                guardar_y_seguir(rad, "ok_sin_resultados", f"El radicado corto aparece en {len(items)} publicaciones, pero ninguna con el nombre del proceso; se descartaron.", [])
             return
 
         if info.get("es_error"):
@@ -272,10 +268,10 @@ def consultar_todos(procesos):
             programar_chequeo(tok, 1400)
         else:
             total = info.get("resultados_total")
-            if st["fase"] >= 1 and info.get("tiene_ui") and isinstance(total, int) and total > 0:
+            if info.get("tiene_ui") and isinstance(total, int) and total > 0:
                 if siguiente_fase():
                     return
-                guardar_y_seguir(rad, "ok_sin_resultados", "Sin publicaciones con el radicado; la búsqueda por nombre no encontró coincidencias en la primera página.", [])
+                guardar_y_seguir(rad, "ok_sin_resultados", "Sin publicaciones que coincidan con el radicado largo ni con el corto más el nombre.", [])
                 return
             if isinstance(total, int) and total > 0:
                 manejar_fallo_intento(f"El portal informó {total} resultados, pero no se pudieron leer publicaciones que coincidan con el radicado")
