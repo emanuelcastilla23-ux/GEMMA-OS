@@ -224,7 +224,7 @@ def consultar_todos(procesos):
         programar_chequeo(tok, 1600)
 
     page.loadFinished.connect(al_cargar)
-    QTimer.singleShot(300000, terminar)
+    QTimer.singleShot(max(300000, 90000 * len(procesos)), terminar)
     iniciar_radicado()
     app.exec()
     res = st["res"]
