@@ -15,28 +15,47 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
 URL_BUSQUEDA = os.environ.get("RAMA_URL_TEST") or "https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/search?q="
 
+from urllib.parse import quote
+
 MESES = {
     "ene": 1, "jan": 1, "feb": 2, "mar": 3, "abr": 4, "apr": 4,
     "may": 5, "jun": 6, "jul": 7, "ago": 8, "aug": 8,
     "sep": 9, "oct": 10, "nov": 11, "dic": 12, "dec": 12,
 }
 
-JS_INSPECCIONAR = r"""((radicado) => {
+JS_INSPECCIONAR = r"""((radicado, tokens) => {
   const body = (document.body && document.body.innerText) ? document.body.innerText : '';
   const tituloPag = document.title || '';
   const radicadoBuscado = String(radicado || '').replace(/\D/g, '');
+  const coincide = (txt) => {
+    if (!radicadoBuscado) return true;
+    if (txt.replace(/\D/g, '').includes(radicadoBuscado)) return true;
+    if (radicadoBuscado.length !== 23) return false;
+    const anio = radicadoBuscado.slice(12, 16);
+    const cons = String(parseInt(radicadoBuscado.slice(16, 21), 10));
+    const sep0 = '[\\s\\-./]*', sepN = '[\\s\\-./]+';
+    const corto = new RegExp('(?:^|\\D)(?:' + anio + '(?:\\s*de\\s*|' + sep0 + ')0*' + cons + '(?:' + sepN + '0\\d)?|0*' + cons + '(?:\\s*de\\s*|' + sepN + ')' + anio + ')(?=\\D|$)', 'i');
+    return corto.test(txt);
+  };
   const out = [], seen = new Set();
 
   document.querySelectorAll('.list-group-item, li').forEach(el => {
     const txt = (el.innerText || '').trim();
     if (!/el\s+d[ií]a\s+\d{1,2}-[a-zA-Z]{3}-\d{4}/i.test(txt) || txt.length > 1200) return;
-    if (radicadoBuscado && !txt.replace(/\D/g, '').includes(radicadoBuscado)) return;
+    const exacto = coincide(txt);
+    let posible = false;
+    if (!exacto) {
+      const n = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const toks = Array.isArray(tokens) ? tokens : [];
+      posible = toks.length >= 3 && toks.filter(t => n.includes(t)).length >= Math.min(3, toks.length);
+      if (!posible) return;
+    }
     const a = el.querySelector('a[href]');
     const titulo = a ? a.innerText.trim() : txt.split('\n')[0].trim();
     const key = titulo + '|' + txt.slice(0, 80);
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ titulo, enlace: a ? a.href : '', texto: txt.replace(/\s+/g, ' ').trim() });
+    out.push({ titulo, enlace: a ? a.href : '', posible: !exacto, texto: txt.replace(/\s+/g, ' ').trim() });
   });
 
   const esError = /\b(500|502|503|504)\b|bad\s+gateway|service\s+unavailable|gateway\s+time-?out|error\s+del\s+servidor|no\s+se\s+puede\s+acceder/i.test(tituloPag + ' ' + body.slice(0, 1500));
@@ -63,6 +82,17 @@ def parsear_fecha_es(texto):
     mes = MESES.get(mes_txt)
     return f"{anio:04d}-{mes:02d}-{dia:02d}" if mes else ""
 
+def tokens_nombre(nombre):
+    import unicodedata
+    t = unicodedata.normalize("NFD", str(nombre or "").lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    stop = {"contra", "demandado", "demandante", "proceso", "ejecutivo", "verbal", "sociedad", "ltda", "los", "las"}
+    out = []
+    for w in re.findall(r"[a-z]{4,}", t):
+        if w not in stop and w not in out:
+            out.append(w)
+    return out[:4]
+
 def notificar_avatar(mensaje):
     sock = QLocalSocket()
     sock.connectToServer("avatar-opencode")
@@ -77,7 +107,7 @@ def consultar_todos(procesos):
     profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
     profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
     page = QWebEnginePage(profile)
-    st = {"profile": profile, "page": page, "idx": 0, "intento": 0, "chequeos": 0, "token": 0, "res": {}, "listo": False}
+    st = {"profile": profile, "page": page, "idx": 0, "intento": 0, "chequeos": 0, "token": 0, "res": {}, "listo": False, "fase": 0}
 
     def terminar():
         if not st["listo"]:
@@ -107,7 +137,10 @@ def consultar_todos(procesos):
         st["token"] += 1
         tok = st["token"]
         rad = str(procesos[st["idx"]]["radicado"]).strip()
-        page.load(QUrl(URL_BUSQUEDA + rad))
+        q = rad
+        if st["fase"] == 1:
+            q = " ".join(tokens_nombre(procesos[st["idx"]].get("nombre", ""))[:3])
+        page.load(QUrl(URL_BUSQUEDA + quote(q)))
         QTimer.singleShot(45000, lambda: manejar_fallo_intento("Tiempo de carga excedido (45s)") if st["token"] == tok else None)
 
     def iniciar_radicado():
@@ -115,6 +148,7 @@ def consultar_todos(procesos):
             terminar()
             return
         st["intento"] = 0
+        st["fase"] = 0
         lanzar_intento()
 
     def manejar_fallo_intento(motivo):
@@ -132,7 +166,8 @@ def consultar_todos(procesos):
         if st["idx"] >= len(procesos):
             return
         rad = str(procesos[st["idx"]]["radicado"]).strip()
-        script = f"({JS_INSPECCIONAR})({json.dumps(rad)})"
+        toks = tokens_nombre(procesos[st["idx"]].get("nombre", "")) if st["fase"] == 1 else []
+        script = f"({JS_INSPECCIONAR})({json.dumps(rad)}, {json.dumps(toks)})"
         QTimer.singleShot(espera_ms, lambda: page.runJavaScript(script, lambda raw: al_inspeccionar(tok, raw)) if st["token"] == tok else None)
 
     def al_inspeccionar(tok, raw):
@@ -146,7 +181,11 @@ def consultar_todos(procesos):
 
         items = info.get("items") or []
         if items:
-            guardar_y_seguir(rad, "ok_con_resultados", f"Portal verificado ({len(items)} publicaciones halladas).", items)
+            exactos = [it for it in items if not it.get("posible")]
+            if exactos:
+                guardar_y_seguir(rad, "ok_con_resultados", f"Portal verificado ({len(exactos)} publicaciones halladas).", exactos)
+            else:
+                guardar_y_seguir(rad, "posible_coincidencia", f"Posible coincidencia por nombre ({len(items)}): verificar radicado.", items)
             return
 
         if info.get("es_error"):
@@ -154,6 +193,11 @@ def consultar_todos(procesos):
             return
 
         if info.get("tiene_ui") and (info.get("cero_resultados") or info.get("resultados_total") == 0):
+            if st["fase"] == 0 and len(tokens_nombre(procesos[st["idx"]].get("nombre", ""))) >= 3:
+                st["fase"] = 1
+                st["intento"] = 0
+                lanzar_intento()
+                return
             guardar_y_seguir(rad, "ok_sin_resultados", "Portal verificado correctamente; 0 publicaciones indexadas.", [])
             return
 
@@ -162,6 +206,9 @@ def consultar_todos(procesos):
             programar_chequeo(tok, 1400)
         else:
             total = info.get("resultados_total")
+            if st["fase"] == 1 and info.get("tiene_ui") and isinstance(total, int) and total > 0:
+                guardar_y_seguir(rad, "ok_sin_resultados", "Sin publicaciones con el radicado; la búsqueda por nombre no encontró coincidencias en la primera página.", [])
+                return
             if isinstance(total, int) and total > 0:
                 manejar_fallo_intento(f"El portal informó {total} resultados, pero no se pudieron leer publicaciones que coincidan con el radicado")
             else:
@@ -203,6 +250,7 @@ def main():
     resultados = consultar_todos(procesos)
     nuevos_totales = 0
     errores_portal = []
+    posibles = []
     verificados = 0
 
     for p in procesos:
@@ -218,6 +266,12 @@ def main():
         if estado == "error_portal":
             errores_portal.append(p["nombre"])
             continue
+
+        if estado == "posible_coincidencia":
+            posibles.append(p["nombre"])
+            p["posibles_coincidencias"] = hallados[:5]
+            continue
+        p.pop("posibles_coincidencias", None)
 
         verificados += 1
         p["historial_portal"] = hallados[:5]
@@ -256,6 +310,9 @@ def main():
         resumen = f"Revisión parcial Rama Judicial ({hora}): {verificados} verificados ({nuevos_totales} novedades), pero no se pudo confirmar la consulta de {len(errores_portal)} proceso(s): {', '.join(errores_portal)}."
     else:
         resumen = f"Revisión Rama Judicial ({hora}): {verificados} procesos verificados correctamente sin fallos del portal, {nuevos_totales} publicaciones nuevas desde la fecha de inicio."
+
+    if posibles:
+        resumen += f" ATENCIÓN: posible coincidencia por nombre (verificar radicado) en: {', '.join(posibles)}."
 
     try:
         memoria_agente.guardar_memoria(resumen, ["rama_judicial", "publicaciones_procesales"])
