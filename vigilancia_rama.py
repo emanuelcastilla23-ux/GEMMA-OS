@@ -100,7 +100,7 @@ def _huella_procesos(procesos):
     return huellas
 
 
-def _ejecutar_script(nombre_script):
+def _ejecutar_script(nombre_script, timeout=240):
     ruta = os.path.join(BASE, nombre_script)
     if not os.path.exists(ruta):
         return False, f"No existe {nombre_script}"
@@ -112,7 +112,7 @@ def _ejecutar_script(nombre_script):
             env=env,
             capture_output=True,
             text=True,
-            timeout=240,
+            timeout=timeout,
         )
         salida = (r.stdout or "").strip() or (r.stderr or "").strip()
         return r.returncode == 0, salida
@@ -156,7 +156,7 @@ def ciclo_vigilancia(notificar=True, forzar_completo=False):
     antes = _huella_procesos(cargar_procesos())
 
     # 1. Revisar publicaciones en el portal
-    ok_rev, _ = _ejecutar_script("revisar_rama.py")
+    ok_rev, _ = _ejecutar_script("revisar_rama.py", timeout=720)
 
     procesos_post_rev = cargar_procesos()
     despues = _huella_procesos(procesos_post_rev)
