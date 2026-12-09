@@ -23,7 +23,7 @@ MESES = {
     "sep": 9, "oct": 10, "nov": 11, "dic": 12, "dec": 12,
 }
 
-JS_INSPECCIONAR = r"""((radicado, tokens) => {
+JS_INSPECCIONAR = r"""((radicado, tokens, modo) => {
   const body = (document.body && document.body.innerText) ? document.body.innerText : '';
   const tituloPag = document.title || '';
   const radicadoBuscado = String(radicado || '').replace(/\D/g, '');
@@ -42,9 +42,15 @@ JS_INSPECCIONAR = r"""((radicado, tokens) => {
   document.querySelectorAll('.list-group-item, li').forEach(el => {
     const txt = (el.innerText || '').trim();
     if (!/el\s+d[ií]a\s+\d{1,2}-[a-zA-Z]{3}-\d{4}/i.test(txt) || txt.length > 1200) return;
-    const exacto = coincide(txt);
+    let exacto = coincide(txt);
     let posible = false;
-    if (!exacto) {
+    if (modo === 'corto' && exacto && !txt.replace(/\D/g, '').includes(radicadoBuscado)) {
+      const nn = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const tk = Array.isArray(tokens) ? tokens : [];
+      if (tk.filter(t => nn.includes(t)).length < 2) return;
+      exacto = false; posible = true;
+    }
+    if (!exacto && !posible) {
       const n = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       const toks = Array.isArray(tokens) ? tokens : [];
       posible = toks.length >= 3 && toks.filter(t => n.includes(t)).length >= Math.min(3, toks.length);
@@ -81,6 +87,10 @@ def parsear_fecha_es(texto):
     dia, mes_txt, anio = int(m.group(1)), m.group(2).lower(), int(m.group(3))
     mes = MESES.get(mes_txt)
     return f"{anio:04d}-{mes:02d}-{dia:02d}" if mes else ""
+
+def rad_corto(rad):
+    d = re.sub(r"\D", "", str(rad or ""))
+    return d[12:16] + "-" + d[16:21] if len(d) == 23 else ""
 
 def tokens_nombre(nombre):
     import unicodedata
@@ -139,7 +149,10 @@ def consultar_todos(procesos):
         rad = str(procesos[st["idx"]]["radicado"]).strip()
         q = rad
         if st["fase"] == 1:
-            q = " ".join(tokens_nombre(procesos[st["idx"]].get("nombre", ""))[:3])
+            q = '"' + rad_corto(rad) + '"'
+        elif st["fase"] == 2:
+            q = '"' + " ".join(tokens_nombre(procesos[st["idx"]].get("nombre", ""))[:3]) + '"'
+        print("[rama] fase", st["fase"], "->", q, file=sys.stderr)
         page.load(QUrl(URL_BUSQUEDA + quote(q)))
         QTimer.singleShot(45000, lambda: manejar_fallo_intento("Tiempo de carga excedido (45s)") if st["token"] == tok else None)
 
@@ -150,6 +163,21 @@ def consultar_todos(procesos):
         st["intento"] = 0
         st["fase"] = 0
         lanzar_intento()
+
+    def siguiente_fase():
+        p_ = procesos[st["idx"]]
+        for f in (1, 2):
+            if f <= st["fase"]:
+                continue
+            if f == 1 and not rad_corto(p_["radicado"]):
+                continue
+            if f == 2 and len(tokens_nombre(p_.get("nombre", ""))) < 3:
+                continue
+            st["fase"] = f
+            st["intento"] = 0
+            lanzar_intento()
+            return True
+        return False
 
     def manejar_fallo_intento(motivo):
         if st["listo"] or st["idx"] >= len(procesos):
@@ -166,8 +194,9 @@ def consultar_todos(procesos):
         if st["idx"] >= len(procesos):
             return
         rad = str(procesos[st["idx"]]["radicado"]).strip()
-        toks = tokens_nombre(procesos[st["idx"]].get("nombre", "")) if st["fase"] == 1 else []
-        script = f"({JS_INSPECCIONAR})({json.dumps(rad)}, {json.dumps(toks)})"
+        toks = tokens_nombre(procesos[st["idx"]].get("nombre", "")) if st["fase"] >= 1 else []
+        modo = ["completo", "corto", "nombre"][st["fase"]]
+        script = f"({JS_INSPECCIONAR})({json.dumps(rad)}, {json.dumps(toks)}, {json.dumps(modo)})"
         QTimer.singleShot(espera_ms, lambda: page.runJavaScript(script, lambda raw: al_inspeccionar(tok, raw)) if st["token"] == tok else None)
 
     def al_inspeccionar(tok, raw):
@@ -180,12 +209,13 @@ def consultar_todos(procesos):
             info = {}
 
         items = info.get("items") or []
+        print("[rama] fase", st["fase"], "total", info.get("resultados_total"), "items", len(items), file=sys.stderr)
         if items:
             exactos = [it for it in items if not it.get("posible")]
             if exactos:
                 guardar_y_seguir(rad, "ok_con_resultados", f"Portal verificado ({len(exactos)} publicaciones halladas).", exactos)
             else:
-                guardar_y_seguir(rad, "posible_coincidencia", f"Posible coincidencia por nombre ({len(items)}): verificar radicado.", items)
+                guardar_y_seguir(rad, "posible_coincidencia", f"Posible coincidencia ({len(items)}) por radicado corto o nombre: verificar radicado.", items)
             return
 
         if info.get("es_error"):
@@ -193,10 +223,7 @@ def consultar_todos(procesos):
             return
 
         if info.get("tiene_ui") and (info.get("cero_resultados") or info.get("resultados_total") == 0):
-            if st["fase"] == 0 and len(tokens_nombre(procesos[st["idx"]].get("nombre", ""))) >= 3:
-                st["fase"] = 1
-                st["intento"] = 0
-                lanzar_intento()
+            if siguiente_fase():
                 return
             guardar_y_seguir(rad, "ok_sin_resultados", "Portal verificado correctamente; 0 publicaciones indexadas.", [])
             return
@@ -206,7 +233,9 @@ def consultar_todos(procesos):
             programar_chequeo(tok, 1400)
         else:
             total = info.get("resultados_total")
-            if st["fase"] == 1 and info.get("tiene_ui") and isinstance(total, int) and total > 0:
+            if st["fase"] >= 1 and info.get("tiene_ui") and isinstance(total, int) and total > 0:
+                if siguiente_fase():
+                    return
                 guardar_y_seguir(rad, "ok_sin_resultados", "Sin publicaciones con el radicado; la búsqueda por nombre no encontró coincidencias en la primera página.", [])
                 return
             if isinstance(total, int) and total > 0:
