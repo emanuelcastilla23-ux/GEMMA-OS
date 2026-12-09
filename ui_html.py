@@ -100,6 +100,12 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         except Exception as error:  # se queda la ventana clásica
             self._web_ok = False
             print("[ui_html] no pude montar la interfaz HTML:", error, flush=True)
+        # Vigilancia de Rama Judicial: primera revisión a los 2 min, luego cada 15 min
+        try:
+            if not hasattr(self, "_vig_timer"):
+                self._iniciar_vigilancia()
+        except Exception as error:
+            print("[ui_html] vigilancia no iniciada:", error, flush=True)
 
     # ------------------------------------------------------------------ montaje
     def _montar_web(self):
