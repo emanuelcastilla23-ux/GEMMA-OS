@@ -1886,6 +1886,126 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   var sw2 = window.switchTab;
   window.switchTab = function (n) { sw2(n); if (n === 'agenda') send({ a: 'agenda_get', dias: 90 }); };
   document.getElementById('sortSel').addEventListener('change', function (e) { window.sortModo = e.target.value; renderProcesos(); });
+
+  // ---- ¿Cómo revisar proceso?: formato de búsqueda por expediente ----
+  (function () {
+    var MODOS = [['largo', 'Largo'], ['corto', 'Corto'], ['auto', 'Auto'], ['todo', 'Todo junto']];
+    var lista = [];
+    var elegidos = {};
+    var ocupado = false;
+    var lp = document.getElementById('processList');
+    var sel = document.getElementById('sortSel');
+    if (!lp || !sel || !sel.parentElement) return;
+
+    function mk(tag, cls, css, txt) {
+      var e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (css) e.style.cssText = css;
+      if (txt != null) e.textContent = txt;
+      return e;
+    }
+
+    function pinta(b, texto, activo) {
+      b.setAttribute('aria-checked', activo ? 'true' : 'false');
+      b.textContent = (activo ? '● ' : '○ ') + texto;
+      b.style.backgroundColor = activo ? 'var(--accent-soft)' : 'var(--bg-elevated)';
+      b.style.color = activo ? 'var(--accent)' : 'var(--text-secondary)';
+      b.style.border = '1px solid ' + (activo ? 'var(--accent-border)' : 'var(--border-hairline)');
+      b.style.fontWeight = activo ? '600' : '500';
+    }
+
+    var btn = mk('button', 'ctl-btn', 'margin-left: auto;', '¿Cómo revisar proceso?');
+    btn.type = 'button';
+    btn.id = 'revToggle';
+    sel.parentElement.appendChild(btn);
+
+    var panel = mk('div', '', '', null);
+    panel.id = 'revPanel';
+    panel.style.display = 'none';
+    lp.parentNode.insertBefore(panel, lp);
+    var abierto = false;
+
+    function render() {
+      panel.innerHTML = '';
+      var caja = mk('div', 'theme-card rounded-2xl p-4 space-y-3', 'border: 1px solid var(--border-hairline);');
+      caja.appendChild(mk('div', 'text-[13px] font-semibold', 'color: var(--text-primary);', '¿Cómo revisar proceso?'));
+      caja.appendChild(mk('p', 'text-[11.5px]', 'color: var(--text-secondary);', 'Elige cómo busca el asistente cada expediente. La elección se guarda sola. Los nombres de las partes se revisan siempre como red de seguridad.'));
+      caja.appendChild(mk('p', 'text-[10.5px]', 'color: var(--text-muted);', 'Largo: número de 23 dígitos · Corto: año y consecutivo · Auto: prueba según el caso · Todo junto: largo, corto y nombres a la vez.'));
+      if (!lista.length) {
+        caja.appendChild(mk('p', 'text-[12px]', 'color: var(--text-muted);', 'No hay expedientes registrados.'));
+      }
+      lista.forEach(function (p) {
+        var f = mk('div', 'rounded-xl px-3 py-2 flex flex-col md:flex-row md:items-center justify-between gap-2',
+          'background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);');
+        var info = mk('div', 'min-w-0 flex-1', '', null);
+        info.appendChild(mk('div', 'font-mono text-[11px] font-semibold', 'color: var(--accent);', p.radicado + (p.clase ? '  ·  ' + p.clase : '')));
+        info.appendChild(mk('div', 'text-[11px] truncate', 'color: var(--text-primary);', (p.despacho || '') + (p.partes ? ' — ' + p.partes : '')));
+        var grupo = mk('div', 'flex flex-wrap items-center gap-1 shrink-0', '', null);
+        grupo.setAttribute('role', 'radiogroup');
+        MODOS.forEach(function (m) {
+          var b = mk('button', 'px-2.5 py-1 rounded-lg text-[10.5px] transition-all', '', null);
+          b.type = 'button';
+          b.setAttribute('role', 'radio');
+          pinta(b, m[1], (elegidos[p.radicado] || 'auto') === m[0]);
+          b.addEventListener('click', function () {
+            elegidos[p.radicado] = m[0];
+            send({ a: 'formato', r: p.radicado, f: m[0] });
+            Array.prototype.forEach.call(grupo.children, function (h, i) { pinta(h, MODOS[i][1], MODOS[i][0] === m[0]); });
+          });
+          grupo.appendChild(b);
+        });
+        f.appendChild(info);
+        f.appendChild(grupo);
+        caja.appendChild(f);
+      });
+      var pie = mk('div', 'flex flex-wrap items-center justify-between gap-2 pt-2', 'border-top: 1px solid var(--border-hairline);');
+      var limpiar = mk('button', 'ctl-btn', '', 'Limpiar selección');
+      limpiar.type = 'button';
+      limpiar.addEventListener('click', function () {
+        lista.forEach(function (p) { elegidos[p.radicado] = 'auto'; send({ a: 'formato', r: p.radicado, f: 'auto' }); });
+        render();
+      });
+      var ini = mk('button', 'ctl-btn', 'background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);', ocupado ? 'Revisando…' : 'Iniciar revisión');
+      ini.type = 'button';
+      ini.disabled = ocupado;
+      ini.addEventListener('click', function () {
+        if (ocupado) return;
+        ocupado = true;
+        ini.textContent = 'Revisando…';
+        ini.disabled = true;
+        send({ a: 'revisar_formatos', m: elegidos });
+        setTimeout(function () { if (ocupado) { ocupado = false; render(); } }, 900000);
+      });
+      pie.appendChild(limpiar);
+      pie.appendChild(ini);
+      caja.appendChild(pie);
+      panel.appendChild(caja);
+    }
+
+    btn.addEventListener('click', function () {
+      abierto = !abierto;
+      panel.style.display = abierto ? 'block' : 'none';
+      lp.style.display = abierto ? 'none' : '';
+      btn.textContent = abierto ? '← Volver a expedientes' : '¿Cómo revisar proceso?';
+      if (abierto) send({ a: 'procesos' });
+    });
+
+    var g = window.gemmaPy;
+    if (g && typeof g.procesos === 'function') {
+      var original = g.procesos;
+      g.procesos = function (l) {
+        if (Array.isArray(l)) {
+          lista = l;
+          l.forEach(function (p) { elegidos[p.radicado] = p.formato || 'auto'; });
+        }
+        var r = original.apply(this, arguments);
+        ocupado = false;
+        render();
+        return r;
+      };
+    }
+    render();
+  })();
   document.getElementById('icsBtn').addEventListener('click', function () { send({ a: 'ics_exportar' }); });
   document.getElementById('agendaList').addEventListener('click', function (e) {
     var b = e.target.closest('[data-cx="tdelterm"]'); if (b) { send({ a: 'termino_del', id: b.dataset.id, rad: '' }); return; }

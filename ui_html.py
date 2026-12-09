@@ -300,6 +300,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     self.temas.set_modo(modo)
             elif accion == "procesos":
                 self._js("procesos", self._lista_procesos())
+            elif accion == "formato":
+                self._guardar_formatos({str(d.get("r", "")): d.get("f", "auto")})
+            elif accion == "revisar_formatos":
+                self._revisar_formatos(d.get("m") or {})
             elif accion == "eliminar":
                 self._eliminar_proceso(str(d.get("rad", "")))
             elif accion == "providencia":
@@ -393,6 +397,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 "prioridad": _c.get_meta(digitos)["prioridad"],
                 "proximo": _prox.get(digitos, ""),
                 "_orden": nov.get(digitos) or ((fecha[:10] + " 00:00:00") if fecha else ""),
+                "formato": str(p.get("formato") or "auto").lower(),
             })
         salida.sort(key=lambda x: x["_orden"], reverse=True)
         for x in salida:
@@ -445,6 +450,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 except Exception:
                     pass
         if not hallazgos:
+            if getattr(self, "_vig_manual", False):
+                self._vig_manual = False
+                self._js("procesos", self._lista_procesos())
+                self._js("toast", "Revisión terminada: sin novedades nuevas", "accent")
             return
         nov = self._cargar_novedades()
         ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -457,6 +466,43 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             pass
         self._js("procesos", self._lista_procesos())
         self._js("toast", "Novedad: %s" % hallazgos[0].get("nombre", "proceso"), "accent")
+        self._vig_manual = False
+
+    def _guardar_formatos(self, mapa):
+        import json
+        ruta = os.path.join(BASE, "radicados.json")
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                db = json.load(f)
+        except Exception:
+            return False
+        validos = ("largo", "corto", "auto", "todo")
+        cambio = False
+        for p in db.get("procesos", []):
+            dig = re.sub(r"\D", "", str(p.get("radicado", "")))
+            nuevo = str((mapa or {}).get(dig, "")).lower()
+            if nuevo in validos and str(p.get("formato", "auto")).lower() != nuevo:
+                p["formato"] = nuevo
+                cambio = True
+        if cambio:
+            tmp = ruta + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(db, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, ruta)
+        return True
+
+    def _revisar_formatos(self, mapa):
+        self._guardar_formatos(mapa if isinstance(mapa, dict) else {})
+        if not hasattr(self, "_vig_timer"):
+            self._iniciar_vigilancia()
+        if getattr(self, "_vig_proc", None) is not None and \
+                self._vig_proc.state() != QProcess.ProcessState.NotRunning:
+            self._js("procesos", self._lista_procesos())
+            self._js("toast", "Ya hay una revisión en curso; espera a que termine", "accent")
+            return
+        self._vig_manual = True
+        self._js("toast", "Revisión iniciada con los formatos elegidos", "accent")
+        self._vigilancia_tick()
 
     def _eliminar_proceso(self, digitos):
         import gestion_radicados as g

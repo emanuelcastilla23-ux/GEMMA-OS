@@ -30,7 +30,7 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo) => {
   const coincide = (txt) => {
     if (!radicadoBuscado) return true;
     if (txt.replace(/\D/g, '').includes(radicadoBuscado)) return true;
-    if (radicadoBuscado.length !== 23) return false;
+    if (radicadoBuscado.length !== 23 || modo === 'largo') return false;
     const anio = radicadoBuscado.slice(12, 16);
     const cons = String(parseInt(radicadoBuscado.slice(16, 21), 10));
     const sep0 = '[\\s\\-./]*', sepN = '[\\s\\-./]+';
@@ -44,16 +44,17 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo) => {
     if (!/el\s+d[ií]a\s+\d{1,2}-[a-zA-Z]{3}-\d{4}/i.test(txt) || txt.length > 1200) return;
     let exacto = coincide(txt);
     let posible = false;
-    if (modo === 'corto' && exacto && !txt.replace(/\D/g, '').includes(radicadoBuscado)) {
+    if ((modo === 'corto' || modo === 'corto_declarado') && exacto && !txt.replace(/\D/g, '').includes(radicadoBuscado)) {
       const nn = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       const tk = Array.isArray(tokens) ? tokens : [];
-      if (tk.filter(t => nn.includes(t)).length < 2) return;
-      exacto = false; posible = true;
+      const hits = tk.filter(t => nn.includes(t)).length;
+      if (modo === 'corto' && hits < 2) return;
+      if (modo === 'corto' || hits < 1) { exacto = false; posible = true; }
     }
     if (!exacto && !posible) {
       const n = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       const toks = Array.isArray(tokens) ? tokens : [];
-      posible = toks.length >= 3 && toks.filter(t => n.includes(t)).length >= Math.min(3, toks.length);
+      posible = toks.length >= 2 && toks.filter(t => n.includes(t)).length >= Math.min(3, toks.length);
       if (!posible) return;
     }
     const a = el.querySelector('a[href]');
@@ -131,10 +132,23 @@ def consultar_todos(procesos):
                 })
             app.quit()
 
-    def guardar_y_seguir(rad, estado, detalle, items):
-        for it in items:
+    def guardar_y_seguir(rad, estado, detalle, items, posibles=None):
+        pend = st.get("pend")
+        clave = lambda i: (i.get("titulo"), (i.get("texto") or "")[:80])
+        if pend:
+            st["pend"] = None
+            vistos = {clave(i) for i in pend["items"]}
+            if estado in ("error_portal", "ok_sin_resultados"):
+                estado, detalle, items = "ok_con_resultados", pend["detalle"], pend["items"]
+            elif estado == "posible_coincidencia":
+                posibles = [i for i in items if clave(i) not in vistos]
+                estado, detalle, items = "ok_con_resultados", pend["detalle"], pend["items"]
+            elif estado == "ok_con_resultados":
+                items = pend["items"] + [i for i in items if clave(i) not in vistos]
+                detalle = f"Portal verificado ({len(items)} publicaciones halladas)."
+        for it in list(items) + list(posibles or []):
             it["fecha_iso"] = parsear_fecha_es(it.get("texto", ""))
-        st["res"][rad] = {"estado": estado, "detalle": detalle, "items": items}
+        st["res"][rad] = {"estado": estado, "detalle": detalle, "items": items, "posibles": posibles or []}
         st["idx"] += 1
         iniciar_radicado()
 
@@ -162,6 +176,10 @@ def consultar_todos(procesos):
             return
         st["intento"] = 0
         st["fase"] = 0
+        st["pend"] = None
+        _p0 = procesos[st["idx"]]
+        if str(_p0.get("formato", "auto")).lower() == "corto" and rad_corto(_p0["radicado"]):
+            st["fase"] = 1
         lanzar_intento()
 
     def siguiente_fase():
@@ -169,9 +187,9 @@ def consultar_todos(procesos):
         for f in (1, 2):
             if f <= st["fase"]:
                 continue
-            if f == 1 and not rad_corto(p_["radicado"]):
+            if f == 1 and (not rad_corto(p_["radicado"]) or str(p_.get("formato", "auto")).lower() == "largo"):
                 continue
-            if f == 2 and len(tokens_nombre(p_.get("nombre", ""))) < 3:
+            if f == 2 and len(tokens_nombre(p_.get("nombre", ""))) < 2:
                 continue
             st["fase"] = f
             st["intento"] = 0
@@ -196,6 +214,11 @@ def consultar_todos(procesos):
         rad = str(procesos[st["idx"]]["radicado"]).strip()
         toks = tokens_nombre(procesos[st["idx"]].get("nombre", "")) if st["fase"] >= 1 else []
         modo = ["completo", "corto", "nombre"][st["fase"]]
+        _fmt = str(procesos[st["idx"]].get("formato", "auto")).lower()
+        if modo == "corto" and _fmt == "corto":
+            modo = "corto_declarado"
+        elif modo == "completo" and _fmt == "largo":
+            modo = "largo"
         script = f"({JS_INSPECCIONAR})({json.dumps(rad)}, {json.dumps(toks)}, {json.dumps(modo)})"
         QTimer.singleShot(espera_ms, lambda: page.runJavaScript(script, lambda raw: al_inspeccionar(tok, raw)) if st["token"] == tok else None)
 
@@ -213,6 +236,22 @@ def consultar_todos(procesos):
         if items:
             exactos = [it for it in items if not it.get("posible")]
             if exactos:
+                _pp = procesos[st["idx"]]
+                _fm = str(_pp.get("formato", "auto")).lower()
+                _sig = None
+                if _fm == "todo" and st["fase"] == 0 and rad_corto(_pp["radicado"]):
+                    _sig = 1
+                elif st["fase"] < 2 and len(tokens_nombre(_pp.get("nombre", ""))) >= 2:
+                    _sig = 2
+                if _sig:
+                    _prev = (st.get("pend") or {}).get("items", [])
+                    _vs = {(x.get("titulo"), (x.get("texto") or "")[:80]) for x in _prev}
+                    _todos = _prev + [x for x in exactos if (x.get("titulo"), (x.get("texto") or "")[:80]) not in _vs]
+                    st["pend"] = {"items": _todos, "detalle": f"Portal verificado ({len(_todos)} publicaciones halladas)."}
+                    st["fase"] = _sig
+                    st["intento"] = 0
+                    lanzar_intento()
+                    return
                 guardar_y_seguir(rad, "ok_con_resultados", f"Portal verificado ({len(exactos)} publicaciones halladas).", exactos)
             else:
                 guardar_y_seguir(rad, "posible_coincidencia", f"Posible coincidencia ({len(items)}) por radicado corto o nombre: verificar radicado.", items)
@@ -301,6 +340,8 @@ def main():
             p["posibles_coincidencias"] = hallados[:5]
             continue
         p.pop("posibles_coincidencias", None)
+        if res.get("posibles"):
+            p["posibles_coincidencias"] = res["posibles"][:5]
 
         verificados += 1
         p["historial_portal"] = hallados[:5]

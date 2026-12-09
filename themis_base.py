@@ -14,7 +14,7 @@ import io
 import os
 import re
 import shutil
-import subprocess_compat as subprocess
+import subprocess
 import sys
 import tempfile
 import time
