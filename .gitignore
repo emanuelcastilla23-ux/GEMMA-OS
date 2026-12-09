@@ -42,3 +42,5 @@ modelo_agy.txt
 Casos/
 Agenda_Casos.ics
 *.bak*
+runtime/
+.venv/

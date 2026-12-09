@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Prepara runtime/python312 y runtime/node22 (Windows x64) para distribuir GEMMA OS.
+
+Uso (desde Linux, macOS o Windows):  python3 preparar_paquete_windows.py [--zip]
+ - Python 3.12: paquete NuGet oficial (CPython completo con pip y venv, no el "embeddable").
+ - Node.js 22: zip oficial win-x64 de nodejs.org (incluye npm).
+ --zip  genera además GEMMA-OS-Windows.zip listo para compartir.
+"""
+import re
+import shutil
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent
+RUNTIME = RAIZ / "runtime"
+TMP = RUNTIME / "_tmp"
+PY_VER = "3.12.10"
+EXCLUIR = {".git", ".venv", "venv", "__pycache__", "_tmp", ".freebuff"}
+
+
+def bajar(url: str, destino: Path) -> None:
+    print(f"  descargando {url}")
+    with urllib.request.urlopen(url, timeout=120) as r, open(destino, "wb") as f:
+        shutil.copyfileobj(r, f)
+
+
+def preparar_python() -> None:
+    destino = RUNTIME / "python312"
+    if (destino / "python.exe").exists():
+        print("Python 3.12: ya está.")
+        return
+    print("Python 3.12...")
+    z = TMP / "python.zip"
+    bajar(f"https://www.nuget.org/api/v2/package/python/{PY_VER}", z)
+    x = TMP / "py"
+    with zipfile.ZipFile(z) as zf:
+        zf.extractall(x)
+    shutil.rmtree(destino, ignore_errors=True)
+    shutil.move(str(x / "tools"), destino)
+
+
+def preparar_node() -> None:
+    destino = RUNTIME / "node22"
+    if (destino / "node.exe").exists():
+        print("Node.js 22: ya está.")
+        return
+    print("Node.js 22...")
+    base = "https://nodejs.org/dist/latest-v22.x/"
+    with urllib.request.urlopen(base + "SHASUMS256.txt", timeout=60) as r:
+        m = re.search(r"(node-v22\.[0-9.]+-win-x64)\.zip", r.read().decode())
+    if not m:
+        sys.exit("No encontré el zip de Node.js 22 para win-x64.")
+    nombre = m.group(1)
+    z = TMP / "node.zip"
+    bajar(f"{base}{nombre}.zip", z)
+    x = TMP / "node"
+    with zipfile.ZipFile(z) as zf:
+        zf.extractall(x)
+    shutil.rmtree(destino, ignore_errors=True)
+    shutil.move(str(x / nombre), destino)
+
+
+def verificar() -> None:
+    requeridos = ["python312/python.exe", "python312/pythonw.exe", "python312/Lib/venv/__init__.py",
+                  "python312/Lib/ensurepip/__init__.py", "node22/node.exe", "node22/npm.cmd"]
+    faltan = [r for r in requeridos if not (RUNTIME / r).exists()]
+    if faltan:
+        sys.exit("Faltan en runtime/: " + ", ".join(faltan))
+    print("Verificación OK.")
+
+
+def empaquetar() -> None:
+    salida = RAIZ / "GEMMA-OS-Windows.zip"
+    print(f"Creando {salida.name}...")
+    with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(RAIZ.rglob("*")):
+            rel = p.relative_to(RAIZ)
+            if p == salida or not p.is_file() or set(rel.parts) & EXCLUIR:
+                continue
+            n = rel.name
+            if n.endswith(".log") or ".bak" in n or n in {".env", "GEMMA-OS-Windows.zip"}:
+                continue
+            zf.write(p, Path("GEMMA-OS") / rel)
+    print(f"Listo: {salida} ({salida.stat().st_size // 1_000_000} MB)")
+
+
+def main() -> None:
+    TMP.mkdir(parents=True, exist_ok=True)
+    try:
+        preparar_python()
+        preparar_node()
+    finally:
+        shutil.rmtree(TMP, ignore_errors=True)
+    verificar()
+    if "--zip" in sys.argv:
+        empaquetar()
+
+
+if __name__ == "__main__":
+    main()
