@@ -26,6 +26,13 @@ for _nombre, _vacio in (("radicados.json", '{"procesos": []}'),):
             pass
 sys.path.insert(0, str(RAIZ))
 
+# ChromeOS (Crostini): variables seguras para Qt/QtWebEngine antes de importar PySide6.
+try:
+    import plataforma as _plat
+    _plat.preparar_entorno_qt()
+except Exception:
+    pass
+
 # En Windows, reiniciar en modo UTF-8 (evita tildes rotas al leer archivos y procesos).
 if sys.platform.startswith("win") and not sys.flags.utf8_mode and not os.environ.get("GEMMA_UTF8"):
     import subprocess

@@ -10,6 +10,40 @@ ES_WIN = sys.platform.startswith("win")
 ES_MAC = sys.platform == "darwin"
 ES_LINUX = sys.platform.startswith("linux")
 
+
+def _detectar_chromeos():
+    """True dentro de Linux (Crostini) de un Chromebook."""
+    if not ES_LINUX:
+        return False
+    if os.environ.get("GEMMA_CHROMEOS") == "1":
+        return True
+    return (os.path.exists("/dev/.cros_milestone")
+            or os.path.exists("/opt/google/cros-containers")
+            or os.path.isdir("/mnt/chromeos")
+            or bool(shutil.which("garcon-url-handler")))
+
+
+ES_CHROMEOS = _detectar_chromeos()
+ES_ARCH = ES_LINUX and (os.path.exists("/etc/arch-release") or bool(shutil.which("pacman")))
+
+
+def preparar_entorno_qt():
+    """Variables seguras para Qt/QtWebEngine en Crostini. Llamar antes de crear QApplication."""
+    if not ES_CHROMEOS:
+        return
+    os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    for f in ("--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"):
+        if f not in flags:
+            flags += " " + f
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = flags.strip()
+    os.environ.setdefault("QT_QUICK_BACKEND", "software")
+    os.environ.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
+    os.environ.setdefault("QT_XCB_GL_INTEGRATION", "none")
+    if not os.environ.get("QT_QPA_PLATFORM"):
+        # Sommelier ofrece Wayland y X11; xcb es la opción más estable con QtWebEngine.
+        os.environ["QT_QPA_PLATFORM"] = "xcb" if os.environ.get("DISPLAY") else "wayland"
+
 _SILENCIO = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
 

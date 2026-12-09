@@ -1,0 +1,22 @@
+GEMMA OS en Chromebook (ChromeOS)
+=================================
+
+1. Activa Linux: Configuración > Avanzado > Desarrolladores >
+   "Entorno de desarrollo de Linux" > Activar (si ya lo tienes, sigue al paso 2).
+
+2. Descomprime el .zip y copia la carpeta de GEMMA OS dentro de "Archivos de Linux"
+   (en la app Archivos). No la ejecutes desde dentro del .zip: es de solo lectura.
+
+3. Abre la app "Terminal" y pega esta línea (ajusta el nombre si tu carpeta se llama distinto):
+
+   cd ~/GEMMA-OS-main && bash instalar_chromeos.sh
+
+   Pide tu contraseña de Linux una vez y tarda unos minutos. Solo verás 4 pasos.
+
+4. Abre "GEMMA OS" desde el menú de aplicaciones del Chromebook
+   (carpeta "Apps de Linux"). Click derecho > Fijar a la barra para tenerlo a mano.
+
+Micrófono: Configuración > Avanzado > Desarrolladores > Linux > Dispositivos >
+activar "Micrófono". Sin eso, GEMMA OS abre igual pero sin voz.
+
+Si algo falla, el detalle queda en instalacion_chromeos.log (envíalo para recibir ayuda).

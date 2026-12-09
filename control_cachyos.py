@@ -39,7 +39,7 @@ def estado_sistema():
 
     dnd = "Activado" if os.path.exists(RUTA_DND) else "Desactivado"
     return (
-        f"Estado rápido de CachyOS:\n"
+        f"Estado rápido del sistema:\n"
         f"- Disco raíz (/): {gb_libre:.1f} GB libres de {gb_total:.1f} GB ({pct_disco}% usado)\n"
         f"- Memoria RAM: {ram_usada} GB usados de {ram_tot} GB\n"
         f"- Tiempo encendido: {uptime_str}\n"
@@ -116,6 +116,8 @@ def interceptar_chat(texto):
         return limpiar_sistema()
 
     if any(k in t for k in ("actualiza cachyos", "actualiza el sistema", "actualizar sistema", "pacman syu")):
+        if not shutil.which("pacman"):
+            return "Esta función es solo para Arch/CachyOS. En Debian/ChromeOS usa: sudo apt update && sudo apt upgrade."
         return abrir_actualizacion()
 
     return None

@@ -29,7 +29,7 @@ def capturar_png(opcion):
     # Misma idea que Spectacle: "-m" = pantalla enfocada, "-f" = todas las pantallas.
     # Devuelve (ruta_png, error).
     if not shutil.which("grim"):
-        return None, "No encuentro grim (instálalo con: sudo pacman -S grim)."
+        return None, "No encuentro grim (Arch: sudo pacman -S grim). En ChromeOS usa la captura del Chromebook (Ctrl+Mayús+Ver ventanas)."
     os.makedirs(CARPETA, exist_ok=True)
     png = os.path.join(CARPETA, "captura_%d.png" % int(time.time() * 1000))
     cmd = ["grim"]
