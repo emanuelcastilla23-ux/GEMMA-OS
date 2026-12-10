@@ -1206,7 +1206,7 @@ def main():
     _mira_ventana = _VentanaMiraNativa()
     puente.respuesta.connect(lambda *_: sincronizar_botones_modos(True))
 
-    version_local = "1.2.7"
+    version_local = "1.2.8"
     try:
         with open(os.path.join(BASE, "VERSION"), encoding="utf-8") as fv:
             version_local = fv.read().strip() or version_local
