@@ -80,7 +80,7 @@ def empaquetar() -> None:
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(RAIZ.rglob("*")):
             rel = p.relative_to(RAIZ)
-            if p == salida or not p.is_file() or set(rel.parts) & EXCLUIR:
+            if p == salida or not p.is_file() or (rel.parts[0] != "runtime" and set(rel.parts) & EXCLUIR):
                 continue
             if rel.parts[0] != "runtime" and rel.as_posix() not in versionados:
                 continue
