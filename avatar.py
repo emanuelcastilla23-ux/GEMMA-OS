@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import urllib.request
+from datetime import datetime
 
 from PySide6.QtCore import QObject, QProcess, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
@@ -16,43 +17,45 @@ from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
 
+import acciones_ia
 import adjuntos
-import motor
-import memoria
-import olvidar
-import memoria_agente
-import reglas_permanentes
-import especialidad
-import documentos
-import debate_documento
-import captura
-import mira
-import escucha_viva
-import voz
 import ajedrez
-import subprocess_compat as _sp_mem
-import hud_prompt
-import auditor_memorial
-import generar_memorial
-import temporizadores
-import control_cachyos
-import mezclador_narracion
-import modo_estudio
 import aprendizaje_autonomo
+import auditor_memorial
+import autoconocimiento
 import bitacora_consultorio
-import conciliacion
-import gestion_radicados
+import captura
 import casos_chat
 import companero_pantalla
+import conciliacion
+import control_cachyos
 import copiloto_audiencia
-import guion_audiencia
-import terminos_rama
-import modo_interrogatorio
-import vigilancia_rama
+import debate_documento
+import documentos
 import enrutador_intenciones
+import escucha_viva
+import especialidad
+import generar_memorial
+import gestion_radicados
+import guion_audiencia
+import hud_prompt
+import memoria
+import memoria_agente
+import mezclador_narracion
+import mira
+import modo_estudio
+import modo_interrogatorio
+import motor
+import olvidar
+import reglas_permanentes
+import subprocess_compat as _sp_mem
+import temporizadores
+import terminos_rama
 import ui_moderna
+import vigilancia_rama
+import voz
 
-NOMBRE = "avatar-v1"
+NOMBRE = plataforma.SOCKET_IPC
 OPENCODE = "http://127.0.0.1:4096"
 PREFIJO = "__ENVIAR__"
 SISTEMA = (
@@ -65,35 +68,29 @@ SISTEMA = (
     "Para conversación normal no modifiques archivos ni ejecutes herramientas salvo que sea necesario."
 )
 
-# JavaScript que se inyecta en la pagina: caja de texto + habla mas rapido en textos largos
 JS = hud_prompt.JS_HUD
+BASE = os.path.dirname(os.path.abspath(__file__))
+ESCUCHA = {"p": None}
+CONVERSAR = {"on": False}
+DURACION = {"ms": 0}
+VOZ = "es-CO-SalomeNeural"
+AUDIO = {"p": None}
+_LOCK_HABLANDO = os.path.join(BASE, ".hablando.lock")
 
-try:
-    import recursos as _recursos
-    _recursos.fijar_id_windows("GemmaOS.Avatar")
-except Exception:
-    _recursos = None
-app = QApplication(sys.argv)
-app.setStyle("Fusion")
-app.setApplicationName("avatar")
-try:
-    _ruta_icono = _recursos.ruta_icono() if _recursos else ""
-    if _ruta_icono and os.path.isfile(_ruta_icono):
-        app.setWindowIcon(QIcon(_ruta_icono))  # barra de tareas / Dock / alt-tab
-except Exception:
-    pass
-app.setDesktopFileName("avatar")  # app-id fijo: las reglas de niri lo usan
-app.setQuitOnLastWindowClosed(False)
+app = None
+view = None
+ui_window = None
+server = None
+tray = None
+_mira_ventana = None
 
-# Si ya hay una instancia abierta, solo le mandamos la orden y salimos
-orden = "toggle" if "--toggle" in sys.argv else ("motor" if "--motor" in sys.argv else "show")
-sock = QLocalSocket()
-sock.connectToServer(NOMBRE)
-if sock.waitForConnected(300):
-    sock.write(orden.encode())
-    sock.flush()
-    sock.waitForBytesWritten(300)
-    sys.exit(0)
+
+def _js_mascota(codigo):
+    if view is not None:
+        try:
+            view.page().runJavaScript(codigo)
+        except Exception:
+            pass
 
 
 def pedir(ruta, datos):
@@ -122,35 +119,35 @@ class Puente(QObject):
 
     @Slot(bool)
     def poner_mic(self, activo):
-        view.page().runJavaScript("micEstado(" + ("true" if activo else "false") + ")")
-        if "ui_window" in globals():
+        _js_mascota("micEstado(" + ("true" if activo else "false") + ")")
+        if ui_window is not None:
             ui_window.set_listening(activo)
 
     @Slot(str)
     def decir(self, texto):
-        view.page().runJavaScript("hablar(" + json.dumps(texto) + "," + str(DURACION["ms"]) + ")")
+        _js_mascota("hablar(" + json.dumps(texto) + "," + str(DURACION["ms"]) + ")")
 
     @Slot(str)
     def mostrar_respuesta_ui(self, texto):
-        if "ui_window" in globals():
+        if ui_window is not None:
             ui_window.append_assistant(texto)
 
     @Slot(str, str)
     def actualizar_actividad_ui(self, tipo, valor):
-        if "ui_window" not in globals():
+        if ui_window is None:
             return
         if tipo == "usuario":
             ui_window.append_user(valor)
         elif tipo == "inicia":
             ui_window.set_processing(True, valor)
+        elif tipo == "casos":
+            getattr(ui_window, "refrescar_casos", lambda *_: None)(valor)
+        elif tipo == "rama":
+            getattr(ui_window, "consultar_rama", lambda *_: None)(valor)
 
 
 puente = Puente()
 
-
-DURACION = {"ms": 0}
-VOZ = "es-CO-SalomeNeural"
-AUDIO = {"p": None}
 
 def parar_voz():
     try:
@@ -163,48 +160,63 @@ def parar_voz():
     except Exception:
         pass
 
+
 def preparar_voz(texto):
     import re
-    import subprocess_compat as subprocess
     try:
         limpio = re.sub(r"[*#`_>|~]", "", texto)
         limpio = re.sub(r"https?://\S+", "", limpio).strip()[:1200]
         if not limpio:
             return None, 0
-        mp3 = plataforma.tmp("avatar_voz.mp3")
+        edge_bin = _shutil.which("edge-tts") or os.path.expanduser("~/.local/bin/edge-tts")
+        if not os.path.isfile(edge_bin):
+            cmd_tts = [plataforma.python_app(), "-m", "edge_tts"]
+        else:
+            cmd_tts = [edge_bin]
+        mp3 = plataforma.tmp("gemma_os_voz.mp3")
         subprocess.run(
-            [os.path.expanduser("~/.local/bin/edge-tts"), "--voice", VOZ, "--text", limpio, "--write-media", mp3],
+            cmd_tts + ["--voice", VOZ, "--text", limpio, "--write-media", mp3],
             check=True, capture_output=True, timeout=60,
         )
-        d = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp3],
-            capture_output=True, text=True, timeout=10,
-        )
-        return mp3, int(float(d.stdout.strip()) * 1000)
-    except Exception:
+        ms = max(1200, len(limpio) * 58)
+        if _shutil.which("ffprobe"):
+            d = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp3],
+                capture_output=True, text=True, timeout=10,
+            )
+            if d.returncode == 0 and d.stdout.strip():
+                ms = int(float(d.stdout.strip()) * 1000)
+        return mp3, ms
+    except Exception as e:
+        print(f"[voz] no pude sintetizar audio TTS: {e}", file=sys.stderr, flush=True)
         return None, 0
 
+
 def _reproducir_original(mp3):
-    import subprocess_compat as subprocess
     try:
-        AUDIO["p"] = subprocess.Popen(
-            ["mpv", "--no-video", "--really-quiet", mp3],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        if _shutil.which("mpv"):
+            AUDIO["p"] = subprocess.Popen(
+                ["mpv", "--no-video", "--really-quiet", mp3],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        elif _shutil.which("ffplay"):
+            AUDIO["p"] = subprocess.Popen(
+                ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", mp3],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        else:
+            AUDIO["p"] = plataforma.reproducir(mp3)
     except Exception:
         pass
 
-import time as _time
-from datetime import datetime
 
-DISCORD_BUFER = []             # (momento, "HH:MM Nombre: texto"), en orden
-DISCORD_MEMORIA_S = 3600       # corto plazo: 1 hora
-DISCORD_LOTE_S = 600           # al archivar, se espera a tener ~10 min vencidos
-DISCORD_MAX_CARACTERES = 6000  # tope de texto que se le pasa al motor
+DISCORD_BUFER = []
+DISCORD_MEMORIA_S = 3600
+DISCORD_LOTE_S = 600
+DISCORD_MAX_CARACTERES = 6000
 
 
 def _discord_guardar(items):
-    """Guarda un bloque en la memoria de largo plazo (agentmemory), sin bloquear."""
     if not items:
         return
     dia = datetime.fromtimestamp(items[0][0]).strftime("%Y-%m-%d")
@@ -224,8 +236,7 @@ def _discord_guardar(items):
 
 
 def discord_archivar():
-    """Lo que lleva más de 1 hora sale del corto plazo y pasa al largo plazo."""
-    ahora = _time.time()
+    ahora = time.time()
     if not DISCORD_BUFER or ahora - DISCORD_BUFER[0][0] < DISCORD_MEMORIA_S + DISCORD_LOTE_S:
         return
     limite = ahora - DISCORD_MEMORIA_S
@@ -235,7 +246,7 @@ def discord_archivar():
 
 
 def discord_contexto():
-    limite = _time.time() - DISCORD_MEMORIA_S
+    limite = time.time() - DISCORD_MEMORIA_S
     lineas = [l for t, l in DISCORD_BUFER if t >= limite]
     if not lineas:
         return ""
@@ -268,7 +279,6 @@ def _lanzar_consulta_externa(q_limpia):
     threading.Thread(target=trabajar, args=(q, []), kwargs={"hablar": False}, daemon=True).start()
 
 
-
 def _es_solicitud_memorial_o_impulso(texto):
     return generar_memorial.es_solicitud_memorial_o_impulso(texto)
 
@@ -285,6 +295,7 @@ def _interceptar_intencion(texto, rutas=None):
     interceptores = {
         "generar_memorial": lambda txt: generar_memorial.interceptar_chat(txt) if _es_solicitud_memorial_o_impulso(txt) else None,
         "conciliacion": conciliacion.interceptar_chat,
+        "gestion_radicados": gestion_radicados.interceptar_chat,
         "terminos_rama": terminos_rama.interceptar_chat,
         "vigilancia_rama": vigilancia_rama.interceptar_chat,
         "modo_interrogatorio": lambda txt: modo_interrogatorio.interceptar_chat(txt, rutas=rutas),
@@ -293,14 +304,16 @@ def _interceptar_intencion(texto, rutas=None):
     return enrutador_intenciones.interceptar_chat(texto, interceptores)
 
 
-def trabajar(texto, rutas=None, hablar=False, _ui_origen=False):
-    if not _ui_origen:
+def _trabajar_impl(texto, rutas=None, hablar=False, _ui_origen=False):
+    """Ejecuta el pipeline de GEMMA OS y devuelve el texto final de respuesta."""
+    if not _ui_origen and ui_window is not None:
         puente.actividad.emit("usuario", texto)
     try:
         fuente_ui = ui_moderna.ModernAvatarWindow.source_for_query(texto)
     except Exception:
-        fuente_ui = "Gemma"
-    puente.actividad.emit("inicia", fuente_ui)
+        fuente_ui = "GEMMA OS"
+    if ui_window is not None:
+        puente.actividad.emit("inicia", fuente_ui)
     _forzar_voz_ext = False
     try:
         _es_ext_t, _q_ext_t = copiloto_audiencia.extraer_consulta_externa(texto)
@@ -311,99 +324,119 @@ def trabajar(texto, rutas=None, hablar=False, _ui_origen=False):
     except Exception:
         pass
     parar_voz()
-    carpeta = os.path.expanduser("~/Documentos/Asistente-v1")
+    carpeta = plataforma.carpeta_asistente()
+    _previo_mira, _rutas_mira, _tmp_mira = mira.preparar(texto, rutas)
+    _ctx_escucha = "" if CONVERSAR.get("on") else escucha_viva.contexto(ESCUCHA, texto)
+    contexto_memoria = ""
+    guardado = memoria.agentmemory_guardar_si_solicitado(texto)
+    if guardado is not None:
+        estado = "se guardó" if guardado else "no se pudo guardar porque Agent Memory no está disponible"
+        contexto_memoria += "[El usuario pidió recordar este dato; " + estado + ".]\n"
+    _pref = especialidad.prefijo(texto, bool(_ctx_escucha))
+    _res_mem = None
     try:
-        _previo_mira, _rutas_mira, _tmp_mira = mira.preparar(texto, rutas)
-        _ctx_escucha = "" if CONVERSAR.get("on") else escucha_viva.contexto(ESCUCHA, texto)
-        contexto_memoria = ""
-        guardado = memoria.agentmemory_guardar_si_solicitado(texto)
-        if guardado is not None:
-            estado = "se guardó" if guardado else "no se pudo guardar porque Agent Memory no está disponible"
-            contexto_memoria += "[El usuario pidió recordar este dato; " + estado + ".]\n"
-        _pref = especialidad.prefijo(texto, bool(_ctx_escucha))
-        _res_mem = None
+        _res_mem = _interceptar_temporizador_antes_de_grill(texto, rutas=_rutas_mira)
+        if _res_mem is None:
+            _res_mem = aprendizaje_autonomo.ejecutar_pipeline(texto, [
+                ("autoconocimiento", autoconocimiento.interceptar_chat),
+                ("casos_chat", casos_chat.interceptar_chat),
+                ("copiloto_audiencia", copiloto_audiencia.interceptar_chat),
+                ("bitacora_consultorio", bitacora_consultorio.interceptar_chat),
+                ("enrutador_intenciones", lambda txt: _interceptar_intencion(txt, rutas=_rutas_mira)),
+                ("debate_documento", lambda txt: debate_documento.interceptar_chat(txt, modo=motor.modo(), rutas=_rutas_mira)),
+                ("companero_pantalla", companero_pantalla.interceptar_chat),
+                ("guion_audiencia", guion_audiencia.interceptar_chat),
+                ("gestion_radicados", gestion_radicados.interceptar_chat),
+                ("auditor_memorial", lambda txt: auditor_memorial.interceptar_chat(txt, rutas=_rutas_mira)),
+                ("control_cachyos", control_cachyos.interceptar_chat),
+                ("mezclador_narracion", mezclador_narracion.interceptar_chat),
+                ("modo_estudio", modo_estudio.interceptar_chat),
+            ])
+    except Exception as _e_mem:
+        _res_mem = f"Error al procesar solicitud: {_e_mem}"
+    if _res_mem is not None:
+        r = _sp_mem.CompletedProcess(args=["avatar_interceptor"], returncode=0, stdout=_res_mem, stderr="")
+    else:
+        if not _pref.strip():
+            _pref = hud_prompt.leer_prompt(SISTEMA) + "\n\n"
+        _ctx_integral = ""
         try:
-            _res_mem = _interceptar_temporizador_antes_de_grill(texto, rutas=_rutas_mira)
-            if _res_mem is None:
-                _res_mem = aprendizaje_autonomo.ejecutar_pipeline(texto, [
-                    ("casos_chat", casos_chat.interceptar_chat),
-                    ("copiloto_audiencia", copiloto_audiencia.interceptar_chat),
-                    ("bitacora_consultorio", bitacora_consultorio.interceptar_chat),
-                    ("enrutador_intenciones", lambda txt: _interceptar_intencion(txt, rutas=_rutas_mira)),
-                    ("reglas_permanentes", reglas_permanentes.interceptar_chat),
-                    ("debate_documento", lambda txt: debate_documento.interceptar_chat(txt, modo=motor.modo(), rutas=_rutas_mira)),
-                    ("generar_memorial", lambda txt: generar_memorial.interceptar_chat(txt) if _es_solicitud_memorial_o_impulso(txt) else None),
-                    ("conciliacion", conciliacion.interceptar_chat),
-                    ("companero_pantalla", companero_pantalla.interceptar_chat),
-                    ("guion_audiencia", guion_audiencia.interceptar_chat),
-                    ("gestion_radicados", gestion_radicados.interceptar_chat),
-                    ("terminos_rama", terminos_rama.interceptar_chat),
-                    ("vigilancia_rama", vigilancia_rama.interceptar_chat),
-                    ("auditor_memorial", lambda txt: auditor_memorial.interceptar_chat(txt, rutas=_rutas_mira)),
-                    ("control_cachyos", control_cachyos.interceptar_chat),
-                    ("mezclador_narracion", mezclador_narracion.interceptar_chat),
-                    ("modo_estudio", modo_estudio.interceptar_chat),
-                ])
-        except Exception as _e_mem:
-            _res_mem = f'Error al procesar solicitud: {_e_mem}'
-        if _res_mem is not None:
-            r = _sp_mem.CompletedProcess(args=['avatar_interceptor'], returncode=0, stdout=_res_mem, stderr='')
-        else:
-            if not _pref.strip():
-                _pref = hud_prompt.leer_prompt(SISTEMA) + '\n\n'
-            _ctx_integral = ""
-            try:
-                _ctx_integral = aprendizaje_autonomo.contexto_integral(texto, modo="general")
-            except Exception:
-                pass
-            _ctx_aud = ""
-            try:
-                _ctx_aud = auditor_memorial.contexto_auditoria(texto, rutas=_rutas_mira)
-            except Exception:
-                pass
-            r = motor.ejecutar(texto, _rutas_mira, reglas_permanentes.como_texto() + _pref + _ctx_integral + memoria.como_texto() + memoria_agente.como_texto(texto) + contexto_memoria + ajedrez.contexto(texto) + hud_prompt.contexto_rama(texto, permitir_memorial=False) + _ctx_aud + _ctx_escucha + discord_contexto() + _previo_mira + documentos.instruccion(texto) + '\n[Comprensión integral: lee todo el mensaje del usuario sin omitir matices, condiciones ni partes; responde cada punto solicitado en orden claro y, si falta un dato imprescindible, pide una aclaración breve y directa.]')
-            r = documentos.procesar(texto, r, carpeta)
-        mira.borrar(_tmp_mira)
-        lineas = [l for l in r.stdout.splitlines() if l.strip() and not l.startswith(">")]
-        salida = "\n".join(lineas).strip()
-        final = salida or r.stderr.strip() or "No recibi texto en la respuesta."
-        if salida:
-            memoria.agregar("user", texto)
-            memoria.agregar("assistant", salida)
-            if _res_mem is None:
-                threading.Thread(
-                    target=aprendizaje_autonomo.registrar_interaccion,
-                    args=(texto, final, "motor_general"),
-                    daemon=True,
-                ).start()
-        debe_hablar = (not _estado_copiloto_activo()) and (_forzar_voz_ext or hablar or voz.activa())
+            _ctx_integral = aprendizaje_autonomo.contexto_integral(texto, modo="general")
+        except Exception:
+            pass
+        _ctx_aud = ""
+        try:
+            _ctx_aud = auditor_memorial.contexto_auditoria(texto, rutas=_rutas_mira)
+        except Exception:
+            pass
+        _ctx_acciones = acciones_ia.instruccion(texto, ui_window)
+        r = motor.ejecutar(
+            texto,
+            _rutas_mira,
+            reglas_permanentes.como_texto()
+            + _pref
+            + _ctx_integral
+            + memoria.como_texto()
+            + memoria_agente.como_texto(texto)
+            + contexto_memoria
+            + ajedrez.contexto(texto)
+            + hud_prompt.contexto_rama(texto, permitir_memorial=False)
+            + _ctx_aud
+            + _ctx_escucha
+            + discord_contexto()
+            + _previo_mira
+            + documentos.instruccion(texto)
+            + "\n[Comprensión integral: lee todo el mensaje del usuario sin omitir matices, condiciones ni partes; responde cada punto solicitado en orden claro y, si falta un dato imprescindible, pide una aclaración breve y directa.]"
+            + autoconocimiento.contexto_si_aplica(texto)
+            + _ctx_acciones,
+        )
+        r = documentos.procesar(texto, r, carpeta)
+        r = acciones_ia.aplicar(r, ui_window, puente if ui_window is not None else None)
+    mira.borrar(_tmp_mira)
+    lineas = [l for l in (r.stdout or "").splitlines() if l.strip() and not l.startswith(">")]
+    salida = "\n".join(lineas).strip()
+    final = salida or (r.stderr or "").strip() or "No recibí texto en la respuesta."
+    if salida:
+        memoria.agregar("user", texto)
+        memoria.agregar("assistant", salida)
+        if _res_mem is None:
+            threading.Thread(
+                target=aprendizaje_autonomo.registrar_interaccion,
+                args=(texto, final, "motor_general"),
+                daemon=True,
+            ).start()
+    return final, (_forzar_voz_ext or hablar)
+
+
+def trabajar(texto, rutas=None, hablar=False, _ui_origen=False):
+    try:
+        final, pedir_voz = _trabajar_impl(texto, rutas=rutas, hablar=hablar, _ui_origen=_ui_origen)
+        debe_hablar = (not _estado_copiloto_activo()) and (pedir_voz or voz.activa())
         mp3, ms = preparar_voz(final) if debe_hablar else (None, 0)
         DURACION["ms"] = ms
         puente.respuesta.emit(final)
         if mp3:
             reproducir(mp3)
+        return final
     except Exception as e:
         DURACION["ms"] = 0
-        puente.respuesta.emit("Ups, no pude obtener respuesta del motor seleccionado: " + str(e))
+        msg = "Ups, no pude obtener respuesta del motor seleccionado: " + str(e)
+        puente.respuesta.emit(msg)
+        return msg
 
 
 def avisar():
-    view.page().runJavaScript(adjuntos.js_placeholder())
+    _js_mascota(adjuntos.js_placeholder())
 
-
-BASE = os.path.dirname(os.path.abspath(__file__))
-ESCUCHA = {"p": None}
-CONVERSAR = {"on": False}
-
-_LOCK_HABLANDO = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".hablando.lock")
 
 def reproducir(mp3):
     try:
-        open(_LOCK_HABLANDO, "w").close()
+        open(_LOCK_HABLANDO, "w", encoding="utf-8").close()
     except Exception:
         pass
     _reproducir_original(mp3)
     proc = AUDIO.get("p")
+
     def _esperar_fin(p_ref):
         try:
             if p_ref is not None:
@@ -416,8 +449,8 @@ def reproducir(mp3):
                 os.remove(_LOCK_HABLANDO)
         except Exception:
             pass
-    threading.Thread(target=_esperar_fin, args=(proc,), daemon=True).start()
 
+    threading.Thread(target=_esperar_fin, args=(proc,), daemon=True).start()
 
 
 def decir_sin_voz(texto):
@@ -450,6 +483,7 @@ def vigilar_escucha(p):
                         elif _t_limpio:
                             _prev = (_t_limpio[:85] + "…") if len(_t_limpio) > 85 else _t_limpio
                             decir_sin_voz("🎙️ Copiloto analizando: " + _prev)
+
                             def _rutear_turno_cop(t_esc):
                                 try:
                                     if not copiloto_audiencia._es_duplicado_copiloto(t_esc):
@@ -458,14 +492,11 @@ def vigilar_escucha(p):
                                             decir_sin_voz(res_cop)
                                 except Exception:
                                     pass
+
                             threading.Thread(target=_rutear_turno_cop, args=(_t_limpio,), daemon=True).start()
                     else:
-                        import inspect as _insp
-                        _sig = _insp.signature(trabajar)
-                        _kw = {"hablar": True} if "hablar" in _sig.parameters else {}
-                        _args = [texto_turno, []] if "rutas" in _sig.parameters else [texto_turno]
                         decir_sin_voz("🎙️ " + texto_turno)
-                        threading.Thread(target=trabajar, args=tuple(_args), kwargs=_kw, daemon=True).start()
+                        threading.Thread(target=trabajar, args=(texto_turno, []), kwargs={"hablar": True}, daemon=True).start()
             elif linea.startswith("ARCHIVO:"):
                 ruta = linea[len("ARCHIVO:"):]
         p.wait()
@@ -493,6 +524,7 @@ def vigilar_escucha(p):
                     _lanzar_consulta_externa(_q_ext_c)
                     return
                 decir_sin_voz("🎙️ " + pregunta_clip)
+
                 def _rutear_clip_cop(t_clip):
                     try:
                         if not copiloto_audiencia._es_duplicado_copiloto(t_clip):
@@ -501,26 +533,26 @@ def vigilar_escucha(p):
                                 decir_sin_voz(res_clip)
                     except Exception:
                         pass
+
                 threading.Thread(target=_rutear_clip_cop, args=(pregunta_clip,), daemon=True).start()
             else:
                 decir_sin_voz("No logré entender el audio grabado.")
         else:
-            decir_sin_voz("Listo. Guarde lo que escuche en " + ruta)
+            decir_sin_voz("Listo. Guardé lo que escuché en " + ruta)
     elif CONVERSAR.get("on"):
         CONVERSAR["on"] = False
         decir_sin_voz("Conversación por voz finalizada.")
     elif listo:
-        decir_sin_voz("No detecte voz, asi que no se creo ningun archivo.")
+        decir_sin_voz("No detecté voz, así que no se creó ningún archivo.")
     else:
-        decir_sin_voz("No pude iniciar la escucha. Revisa ~/avatar/escuchar.log")
+        decir_sin_voz("No pude iniciar la escucha. Revisa " + os.path.join(BASE, "escuchar.log"))
 
 
-LIMITE_ESCUCHA = 3600  # segundos: maximo de 1 hora escuchando
-AVISO_ANTES = 300      # avisa 5 minutos antes del limite
+LIMITE_ESCUCHA = 3600
+AVISO_ANTES = 300
 
 
 def programar_limite(p):
-    # Detiene la escucha sola (igual que pulsar el microfono) al llegar a 1 hora
     def detener():
         if ESCUCHA["p"] is p and p.poll() is None:
             decir_sin_voz("Llegué al límite de 1 hora de escucha. Detengo y termino de transcribir...")
@@ -546,15 +578,12 @@ def alternar_escucha(modo):
         return
     if modo not in ("mic", "conversar", "sistema", "ambos"):
         modo = "conversar"
-    try:
-        _guardar_fuente_audio(modo)
-    except NameError:
-        pass
-    CONVERSAR["on"] = modo in ("mic", "conversar")
-    py = os.path.join(BASE, "venv", "bin", "python")
+    _guardar_fuente_audio(modo)
+    CONVERSAR["on"] = (modo == "conversar")
+    py = plataforma.python_app()
     script = os.path.join(BASE, "escuchar.py")
     try:
-        log = open(os.path.join(BASE, "escuchar.log"), "w")
+        log = open(os.path.join(BASE, "escuchar.log"), "w", encoding="utf-8")
         p = subprocess.Popen(
             [py, script, modo],
             stdout=subprocess.PIPE,
@@ -581,10 +610,9 @@ def cerrar_escucha():
 
 def cambiar_motor():
     nuevo = motor.siguiente()
-    view.page().runJavaScript(motor.js_estado())
-    if "ui_window" in globals():
+    _js_mascota(motor.js_estado())
+    if ui_window is not None:
         ui_window.set_engine(nuevo)
-    pass  # anuncio de motor desactivado
 
 
 def seleccionar_motor(modo):
@@ -594,10 +622,9 @@ def seleccionar_motor(modo):
         if motor.modo() == modo:
             break
         motor.siguiente()
-    view.page().runJavaScript(motor.js_estado())
-    if "ui_window" in globals():
+    _js_mascota(motor.js_estado())
+    if ui_window is not None:
         ui_window.set_engine(modo)
-    pass  # anuncio de motor desactivado
 
 
 def _ui_razonamiento(datos):
@@ -609,8 +636,8 @@ def _ui_razonamiento(datos):
 
 def alternar_voz():
     activa = voz.alternar()
-    view.page().runJavaScript(voz.js_estado())
-    if "ui_window" in globals():
+    _js_mascota(voz.js_estado())
+    if ui_window is not None:
         ui_window.set_control("voice", activa)
     if activa:
         decir_sin_voz("Voz activada: ahora te respondo hablando.")
@@ -620,8 +647,8 @@ def alternar_voz():
 
 def alternar_activa():
     activa = escucha_viva.alternar()
-    view.page().runJavaScript(escucha_viva.js_estado())
-    if "ui_window" in globals():
+    _js_mascota(escucha_viva.js_estado())
+    if ui_window is not None:
         ui_window.set_control("active", activa)
     if activa:
         decir_sin_voz(
@@ -634,8 +661,8 @@ def alternar_activa():
 
 def _mira_cambio(msg):
     mostrar()
-    view.page().runJavaScript(mira.js_estado())
-    if "ui_window" in globals():
+    _js_mascota(mira.js_estado())
+    if ui_window is not None:
         ui_window.set_control("mira", mira.etiqueta() != "off")
         ui_window.mira_button.setText("Mira: " + mira.etiqueta())
     decir_sin_voz(msg)
@@ -644,7 +671,8 @@ def _mira_cambio(msg):
 def menu_mira():
     from PySide6.QtGui import QCursor
 
-    menu = QMenu(ui_window if "ui_window" in globals() else view)
+    parent_w = ui_window if ui_window is not None else view
+    menu = QMenu(parent_w)
     a_pantalla = menu.addAction("Ver toda la pantalla")
     a_area = menu.addAction("Elegir un área para mirar…")
     menu.addSeparator()
@@ -663,8 +691,6 @@ def menu_mira():
     elif elegido == a_off:
         mira.apagar()
         _mira_cambio("Mira apagada. Ya no veo tu pantalla.")
-
-
 
 
 _COMPANERO_UI_FALLBACK = {"on": False}
@@ -705,7 +731,7 @@ def sincronizar_botones_modos(forzar=False):
         c_on = bool(_estado_companero_activo())
         p_on, p_esp = _estado_copiloto_info()
         p_estado = ("debate" if "debate" in p_esp else "juridico") if p_on else ""
-        if "ui_window" in globals():
+        if ui_window is not None:
             ui_window.set_control("companion", c_on)
             ui_window.set_copilot(p_on, p_esp)
             ui_window.set_control("active", escucha_viva.activa())
@@ -718,8 +744,6 @@ def sincronizar_botones_modos(forzar=False):
                 if os.path.exists(ruta_estado):
                     with open(ruta_estado, encoding="utf-8") as archivo:
                         estado_audio = json.load(archivo)
-                    # Solo el Copiloto activo manda sobre la fuente elegida; si
-                    # está apagado, se respeta lo que el usuario seleccionó.
                     if estado_audio.get("activo"):
                         modo_audio = estado_audio.get("modo_fuente") or estado_audio.get("fuente")
                         indice_audio = ui_window.system_mode.findData(modo_audio)
@@ -736,7 +760,7 @@ def sincronizar_botones_modos(forzar=False):
         _ULTIMO_ESTADO_BOTONES[1] = p_estado
         c_js = "true" if c_on else "false"
         p_js = json.dumps(p_estado)
-        view.page().runJavaScript(f"if(window.setModoBotones) window.setModoBotones({c_js}, {p_js});")
+        _js_mascota(f"if(window.setModoBotones) window.setModoBotones({c_js}, {p_js});")
     except Exception:
         pass
 
@@ -772,7 +796,7 @@ def alternar_boton_copiloto():
     en_debate = activo and ("debate" in esp)
     en_juridico = activo and not en_debate
 
-    menu = QMenu(ui_window if "ui_window" in globals() else view)
+    menu = QMenu(ui_window if ui_window is not None else view)
     a_jur = menu.addAction(("✓ " if en_juridico else "") + "⚖️ Modo Jurídico (Audiencia)")
     a_deb = menu.addAction(("✓ " if en_debate else "") + "🎙️ Modo Debate")
     menu.addSeparator()
@@ -781,8 +805,6 @@ def alternar_boton_copiloto():
 
     elegido = menu.exec(QCursor.pos())
     if elegido is None:
-        # El botón es checkable: si se canceló el menú hay que devolverlo a su
-        # estado real para que no quede marcado en falso.
         QTimer.singleShot(0, lambda: sincronizar_botones_modos(True))
         return
     QTimer.singleShot(0, lambda: sincronizar_botones_modos(True))
@@ -804,10 +826,7 @@ def alternar_boton_copiloto():
             _COMPANERO_UI_FALLBACK["on"] = False
 
         if elegido == a_deb:
-            if activo and not en_debate:
-                orden = "cambia el copiloto a modo debate"
-            else:
-                orden = "activa el copiloto de debate"
+            orden = "cambia el copiloto a modo debate" if (activo and not en_debate) else "activa el copiloto de debate"
             try:
                 res = copiloto_audiencia.interceptar_chat(orden)
                 if res is None:
@@ -817,10 +836,7 @@ def alternar_boton_copiloto():
                 res = f"Error al activar Copiloto Debate: {e}"
             decir_sin_voz(res or "Copiloto activado en modo Debate.")
         elif elegido == a_jur:
-            if activo and en_debate:
-                orden = "cambia el copiloto a modo juridico"
-            else:
-                orden = "activa el copiloto de audiencia"
+            orden = "cambia el copiloto a modo juridico" if (activo and en_debate) else "activa el copiloto de audiencia"
             try:
                 res = copiloto_audiencia.interceptar_chat(orden)
                 if res is None:
@@ -832,12 +848,14 @@ def alternar_boton_copiloto():
 
     threading.Thread(target=_run, daemon=True).start()
 
+
 class Pagina(QWebEnginePage):
     def javaScriptConsoleMessage(self, nivel, mensaje, linea, origen):
         if mensaje == "__MOVER__":
-            h = view.windowHandle()
-            if h is not None:
-                h.startSystemMove()
+            if view is not None:
+                h = view.windowHandle()
+                if h is not None:
+                    h.startSystemMove()
             return
         if mensaje == "__VOZ__":
             alternar_voz()
@@ -857,42 +875,28 @@ class Pagina(QWebEnginePage):
         if mensaje == "__OLVIDAR__":
             _res_olvido = olvidar.olvidar_ahora(DISCORD_BUFER, memoria)
             debate_documento.olvidar()
-            view.page().runJavaScript(olvidar.js_resultado(_res_olvido, "olvidar"))
+            _js_mascota(olvidar.js_resultado(_res_olvido, "olvidar"))
             return
         if mensaje == "__DESHACER_OLVIDO__":
             _res_olvido = olvidar.deshacer(DISCORD_BUFER, memoria)
-            view.page().runJavaScript(olvidar.js_resultado(_res_olvido, "deshacer"))
+            _js_mascota(olvidar.js_resultado(_res_olvido, "deshacer"))
             return
         if mensaje == "__MOTOR__":
             cambiar_motor()
             return
-        if mensaje == "__ABRIR_PROMPT__":
+        if mensaje == "__ABRIR_PROMPT__" and view is not None:
             hud_prompt.abrir_modal(view, mostrar, SISTEMA)
             return
         if mensaje.startswith("__GUARDAR_PROMPT__"):
             hud_prompt.guardar_desde_js(mensaje[len("__GUARDAR_PROMPT__"):], SISTEMA, decir_sin_voz)
             return
         if mensaje.startswith("__FUENTE_AUDIO__"):
-            _nueva_f = mensaje[len("__FUENTE_AUDIO__"):].strip().lower()
-            try:
-                r_cop_est = os.path.join(BASE, "estado_copiloto.json")
-                if os.path.exists(r_cop_est):
-                    d_c = json.load(open(r_cop_est, encoding="utf-8"))
-                    if d_c.get("activo"):
-                        d_c["modo_fuente"] = _nueva_f
-                        d_c["fuente"] = _nueva_f
-                        _tmp_c = r_cop_est + ".tmp"
-                        with open(_tmp_c, "w", encoding="utf-8") as fc:
-                            json.dump(d_c, fc, ensure_ascii=False, indent=2)
-                        os.replace(_tmp_c, r_cop_est)
-                        decir_sin_voz(f"Copiloto escuchando en modo: {_nueva_f}.")
-            except Exception:
-                pass
+            _ui_fuente_audio(mensaje[len("__FUENTE_AUDIO__"):].strip().lower())
             return
         if mensaje.startswith("__ESCUCHAR__"):
             alternar_escucha(mensaje[len("__ESCUCHAR__"):])
             return
-        if mensaje == "__ADJUNTAR__":
+        if mensaje == "__ADJUNTAR__" and view is not None:
             adjuntos.programar_dialogo(view, avisar)
             return
         if mensaje == "__PEGAR__":
@@ -907,39 +911,13 @@ class Pagina(QWebEnginePage):
             threading.Thread(target=trabajar, args=(texto, rutas), daemon=True).start()
 
 
-view = QWebEngineView()
-view.setPage(Pagina(view))
-view.loadFinished.connect(lambda ok: QTimer.singleShot(200, lambda: sincronizar_botones_modos(True)))
-puente.respuesta.connect(lambda *_: sincronizar_botones_modos(True))
-
-
-# Evita que la pagina se congele o se descarte cuando la ventana esta oculta
-def _mantener_activa(*_):
-    pg = view.page()
-    if pg.lifecycleState() != QWebEnginePage.LifecycleState.Active:
-        pg.setLifecycleState(QWebEnginePage.LifecycleState.Active)
-
-
-view.page().lifecycleStateChanged.connect(_mantener_activa)
-view.page().recommendedStateChanged.connect(_mantener_activa)
-view.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-view.setAttribute(Qt.WA_TranslucentBackground)
-view.setStyleSheet("background: transparent")
-view.page().setBackgroundColor(QColor(0, 0, 0, 0))
-view.setFixedSize(360, 560)
-view.loadFinished.connect(
-    lambda ok: (view.page().runJavaScript(JS), view.page().runJavaScript(voz.JS_VOZ), view.page().runJavaScript(voz.js_estado()), view.page().runJavaScript(adjuntos.JS_ADJ), view.page().runJavaScript(olvidar.JS_OLVIDAR), view.page().runJavaScript(motor.JS_MOTOR), view.page().runJavaScript(motor.js_estado()), view.page().runJavaScript(escucha_viva.JS_ACTIVA), view.page().runJavaScript(escucha_viva.js_estado()), view.page().runJavaScript(mira.JS_MIRA), view.page().runJavaScript(mira.js_estado()), view.page().runJavaScript("if(window.organizarHUD)window.organizarHUD();"))
-)
-
-ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "avatar.html")
-view.load(QUrl.fromLocalFile(ruta))
-
-
 class _PaginaMiraNativa:
     def __init__(self):
         self.visible_antes = False
 
     def runJavaScript(self, script):
+        if ui_window is None:
+            return
         if "visibility='hidden'" in script:
             self.visible_antes = ui_window.isVisible()
             ui_window.hide()
@@ -957,10 +935,7 @@ class _VentanaMiraNativa:
         return self._pagina
 
     def screen(self):
-        return ui_window.screen()
-
-
-_mira_ventana = _VentanaMiraNativa()
+        return ui_window.screen() if ui_window is not None else None
 
 
 def _ui_abrir_prompt():
@@ -976,7 +951,7 @@ def _ui_adjuntar():
     rutas, _ = QFileDialog.getOpenFileNames(
         ui_window, "Adjuntar archivos", os.path.expanduser("~"), adjuntos.FILTRO
     )
-    if rutas:
+    if rutas and ui_window is not None:
         ui_window.attach_paths(rutas)
 
 
@@ -985,13 +960,16 @@ def _ui_pegar():
     if adjuntos.pegar_portapapeles():
         nuevas = adjuntos.pendientes[inicio:]
         del adjuntos.pendientes[inicio:]
-        ui_window.attach_paths(nuevas)
+        if ui_window is not None:
+            ui_window.attach_paths(nuevas)
+            decir_sin_voz("Imagen del portapapeles adjuntada a tu próxima consulta.")
 
 
 def _ui_olvidar():
     resultado = olvidar.olvidar_ahora(DISCORD_BUFER, memoria)
     limpieza_debate = debate_documento.olvidar()
-    ui_window.append_separator()
+    if ui_window is not None:
+        ui_window.append_separator()
     if resultado.get("ok"):
         aviso = ("Nueva sesión iniciada. Se limpiaron %d recuerdos y %d frases de Discord; "
                  "el historial del chat se conservó." % (resultado.get("entradas", 0), resultado.get("discord", 0)))
@@ -1012,7 +990,6 @@ FUENTE_AUDIO_ARCHIVO = os.path.join(BASE, "fuente_audio.json")
 
 
 def _leer_fuente_audio():
-    """Fuente elegida para el micrófono, independiente del estado del Copiloto."""
     try:
         with open(FUENTE_AUDIO_ARCHIVO, encoding="utf-8") as archivo:
             modo = json.load(archivo).get("modo")
@@ -1036,8 +1013,6 @@ def _guardar_fuente_audio(modo):
 def _ui_fuente_audio(modo):
     if modo not in FUENTES_AUDIO:
         return
-    # Se recuerda siempre, aunque el Copiloto esté apagado: antes el combo
-    # volvía a "Ambos" en la siguiente sincronización.
     _guardar_fuente_audio(modo)
     try:
         ruta_estado = os.path.join(BASE, "estado_copiloto.json")
@@ -1066,21 +1041,21 @@ def _enviar_ui(texto, rutas):
 
 
 def _ui_configurar_motor(modo=None):
-    """Boton API Keys: Claude pide la clave de API; los motores de terminal se autentican en su programa."""
     from PySide6.QtWidgets import QInputDialog, QLineEdit, QMessageBox
     import motores_api
+
     modo = str(modo or "").lower()
     if modo != "claude":
         QMessageBox.information(
             ui_window,
             "Motores por terminal",
             "Codex, GitHub Copilot, Antigravity y opencode se conectan desde su propio "
-            "programa de terminal: inicia sesion alli. Para usar una clave de API, elige el motor Claude.",
+            "programa de terminal: inicia sesión allí. Para guardar una clave de API directa, elige el motor Claude.",
         )
         return
     estado = (
         "Ya hay una clave guardada; si pegas otra, la reemplaza."
-        if motores_api.disponible() else "Todavia no hay clave guardada."
+        if motores_api.disponible() else "Todavía no hay clave guardada (también puedes usar sesión de Claude CLI)."
     )
     texto, ok = QInputDialog.getText(
         ui_window,
@@ -1098,50 +1073,28 @@ def _ui_configurar_motor(modo=None):
     QMessageBox.information(ui_window, "Clave de API", "Clave guardada. Ya puedes usar el motor Claude.")
 
 
-ui_window = ui_moderna.ModernAvatarWindow(
-    os.path.join(BASE, "historial_chat.json"),
-    [(modo, motor.ETIQUETAS.get(modo, modo.title())) for modo in motor.MODOS],
-    callbacks={
-        "engine": seleccionar_motor,
-        "companion": alternar_boton_companero,
-        "copilot": alternar_boton_copiloto,
-        "active": alternar_activa,
-        "voice": alternar_voz,
-        "mira": menu_mira,
-        "reasoning_effort": _ui_razonamiento,
-        "audio_mode": _ui_fuente_audio,
-        "listen": alternar_escucha,
-        "prompt": _ui_abrir_prompt,
-        "forget": _ui_olvidar,
-        "undo_forget": _ui_deshacer_olvido,
-        "attach": _ui_adjuntar,
-        "paste": _ui_pegar,
-        "configure_engine": _ui_configurar_motor,
-    },
-)
-ui_window.set_engine(motor.modo())
-try:
-    import telemetria_motores
-    telemetria_motores.sincronizar_telemetria_local()
-except Exception:
-    pass
-_indice_fuente = ui_window.system_mode.findData(_leer_fuente_audio())
-if _indice_fuente >= 0:
-    ui_window.system_mode.blockSignals(True)
-    ui_window.system_mode.setCurrentIndex(_indice_fuente)
-    ui_window.system_mode.blockSignals(False)
-ui_window.submit_requested.connect(_enviar_ui)
-# La actividad (mensaje del usuario / inicio de procesamiento) la renderiza el
-# propio puente: un solo slot evita duplicar tarjetas en el hilo del chat.
-puente.actividad.connect(puente.actualizar_actividad_ui)
-puente.respuesta.connect(puente.mostrar_respuesta_ui)
-QShortcut(QKeySequence("Ctrl+M"), ui_window, activated=cambiar_motor)
-QShortcut(QKeySequence("Ctrl+P"), ui_window, activated=_ui_abrir_prompt)
-mira.registrar_ventana(_mira_ventana)
-sincronizar_botones_modos(True)
+def _ui_seleccionar_modelo_agy(modelo_directo=None):
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    if isinstance(modelo_directo, str) and modelo_directo.strip():
+        motor.guardar_modelo_agy(modelo_directo.strip())
+        return
+    modelos = [("Por defecto (esfuerzo del avatar)", "")] + [(etq, mid) for mid, etq in motor.modelos_agy()]
+    actual = motor.modelo_agy()
+    idx_act = next((i for i, (_e, mid) in enumerate(modelos) if mid == actual), 0)
+    etiquetas = [e for e, _m in modelos]
+    elegido, ok = QInputDialog.getItem(
+        ui_window, "Modelo de Antigravity", "Selecciona el modelo para el motor Antigravity:", etiquetas, idx_act, False
+    )
+    if ok and elegido in etiquetas:
+        mid = dict(modelos)[elegido]
+        if motor.guardar_modelo_agy(mid):
+            QMessageBox.information(ui_window, "Modelo de Antigravity", f"Antigravity usará: {elegido}")
 
 
 def mostrar():
+    if ui_window is None:
+        return
     if ui_window.isMinimized():
         ui_window.showNormal()
     else:
@@ -1152,251 +1105,368 @@ def mostrar():
 
 
 def alternar():
+    if ui_window is None:
+        return
     if ui_window.isVisible():
         ui_window.hide()
     else:
         mostrar()
 
 
-# Esc la maneja la propia ventana: cierra el buscador o la oculta (el programa
-# sigue corriendo en la bandeja).
-QShortcut(QKeySequence("Ctrl+M"), view, activated=cambiar_motor)
-QShortcut(QKeySequence("Ctrl+P"), view, activated=lambda: hud_prompt.abrir_modal(view, mostrar, SISTEMA))
+def _montar_mascota_opcional():
+    """Solo crea el QWebEngineView del gato SVG si se pasa --mascota (ahorra un proceso Chromium en uso normal)."""
+    global view
+    view = QWebEngineView()
+    view.setPage(Pagina(view))
+    view.loadFinished.connect(lambda ok: QTimer.singleShot(200, lambda: sincronizar_botones_modos(True)))
 
-# Servidor local: recibe las ordenes de "mostrar" y "alternar"
-QLocalServer.removeServer(NOMBRE)
-server = QLocalServer()
-server.listen(NOMBRE)
+    def _mantener_activa(*_):
+        pg = view.page()
+        if pg.lifecycleState() != QWebEnginePage.LifecycleState.Active:
+            pg.setLifecycleState(QWebEnginePage.LifecycleState.Active)
 
-
-def al_conectar():
-    s = server.nextPendingConnection()
-
-    def leer():
-        dato = bytes(s.readAll()).decode().strip()
-        if dato == "motor":
-            cambiar_motor()
-            mostrar()
-        elif dato.startswith("oir:"):
-            DISCORD_BUFER.append((_time.time(),
-                datetime.now().strftime("%H:%M") + " " + dato[4:]))
-            discord_archivar()
-        elif dato == "guardar":
-            _discord_guardar(list(DISCORD_BUFER))
-        elif dato == "limpiar":
-            DISCORD_BUFER.clear()
-        elif dato == "resumen":
-            threading.Thread(
-                target=trabajar,
-                args=("Resume lo que se habló en el canal de voz de Discord. Indica qué dijo cada persona por su nombre y destaca lo importante.",),
-                kwargs={"hablar": False}, daemon=True).start()
-        elif dato.startswith("decir:"):
-            decir_sin_voz(dato[6:])
-        elif dato == "toggle":
-            alternar()
-        else:
-            mostrar()
-        s.disconnectFromServer()
-
-    s.readyRead.connect(leer)
-
-
-server.newConnection.connect(al_conectar)
-
-# Icono en la bandeja del sistema
-pm = QPixmap(64, 64)
-pm.fill(Qt.transparent)
-p = QPainter(pm)
-p.setRenderHint(QPainter.Antialiasing)
-p.setBrush(QColor("#00E5FF"))
-p.setPen(Qt.NoPen)
-p.drawEllipse(4, 4, 56, 56)
-p.end()
-
-tray = QSystemTrayIcon(QIcon(pm), app)
-menu = QMenu()
-menu.addAction("Mostrar / ocultar").triggered.connect(alternar)
-# --- Editar prompt desde la bandeja, con reinicio automático al guardar ---
-REINICIAR_AL_GUARDAR = True
-_PROMPT_RUTA = especialidad.ARCHIVO
-
-
-def _leer_prompt():
-    try:
-        with open(_PROMPT_RUTA, "r", encoding="utf-8") as f:
-            return f.read()
-    except OSError:
-        return ""
-
-
-_prompt_estado = {
-    "mtime": os.path.getmtime(_PROMPT_RUTA) if os.path.exists(_PROMPT_RUTA) else 0,
-    "texto": _leer_prompt(),
-}
-
-
-def reiniciar_avatar():
-    # Arranca una copia nueva 1 s después de que esta se cierre
-    QProcess.startDetached(
-        "/bin/sh", ["-c", 'sleep 1; exec "$0" "$@"', sys.executable] + sys.argv
+    view.page().lifecycleStateChanged.connect(_mantener_activa)
+    view.page().recommendedStateChanged.connect(_mantener_activa)
+    view.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+    view.setAttribute(Qt.WA_TranslucentBackground)
+    view.setStyleSheet("background: transparent")
+    view.page().setBackgroundColor(QColor(0, 0, 0, 0))
+    view.setFixedSize(360, 560)
+    js_mover = r"""
+    (function () {
+      if (window._moverListo) return;
+      window._moverListo = true;
+      document.addEventListener("mousedown", function (e) {
+        if (e.button === 0 && e.ctrlKey && (e.altKey || e.shiftKey)) {
+          e.preventDefault();
+          console.log("__MOVER__");
+        }
+      }, true);
+    })();
+    """
+    view.loadFinished.connect(
+        lambda ok: (
+            _js_mascota(JS),
+            _js_mascota(voz.JS_VOZ),
+            _js_mascota(voz.js_estado()),
+            _js_mascota(adjuntos.JS_ADJ),
+            _js_mascota(olvidar.JS_OLVIDAR),
+            _js_mascota(motor.JS_MOTOR),
+            _js_mascota(motor.js_estado()),
+            _js_mascota(escucha_viva.JS_ACTIVA),
+            _js_mascota(escucha_viva.js_estado()),
+            _js_mascota(mira.JS_MIRA),
+            _js_mascota(mira.js_estado()),
+            _js_mascota("if(window.organizarHUD)window.organizarHUD();"),
+            _js_mascota(js_mover),
+        )
     )
-    app.quit()
+    ruta = os.path.join(BASE, "avatar.html")
+    view.load(QUrl.fromLocalFile(ruta))
+    QShortcut(QKeySequence("Ctrl+M"), view, activated=cambiar_motor)
+    QShortcut(QKeySequence("Ctrl+P"), view, activated=lambda: hud_prompt.abrir_modal(view, mostrar, SISTEMA))
+    view.show()
 
 
-def _vigilar_prompt():
+def main():
+    global app, ui_window, server, tray, _mira_ventana
+
     try:
-        m = os.path.getmtime(_PROMPT_RUTA)
-    except OSError:
-        return
-    if m == _prompt_estado["mtime"]:
-        return
-    anterior = _prompt_estado["texto"]
-    nuevo = _leer_prompt()
-    _prompt_estado["mtime"] = m
-    _prompt_estado["texto"] = nuevo
-    if nuevo == anterior:
-        return
+        import recursos as _recursos
+        _recursos.fijar_id_windows("GemmaOS.Avatar")
+    except Exception:
+        _recursos = None
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setApplicationName("gemma-os")
     try:
-        with open(_PROMPT_RUTA + ".bak_auto", "w", encoding="utf-8") as f:
-            f.write(anterior)
+        _ruta_icono = _recursos.ruta_icono() if _recursos else ""
+        if _ruta_icono and os.path.isfile(_ruta_icono):
+            app.setWindowIcon(QIcon(_ruta_icono))
+    except Exception:
+        pass
+    app.setDesktopFileName("gemma-os")
+    app.setQuitOnLastWindowClosed(False)
+
+    orden = "toggle" if "--toggle" in sys.argv else ("motor" if "--motor" in sys.argv else "show")
+    sock = QLocalSocket()
+    sock.connectToServer(NOMBRE)
+    if sock.waitForConnected(300):
+        sock.write(orden.encode())
+        sock.flush()
+        sock.waitForBytesWritten(300)
+        return 0
+
+    memoria_agente.iniciar_en_segundo_plano()
+
+    if "--mascota" in sys.argv:
+        _montar_mascota_opcional()
+
+    _mira_ventana = _VentanaMiraNativa()
+    puente.respuesta.connect(lambda *_: sincronizar_botones_modos(True))
+
+    version_local = "1.2.7"
+    try:
+        with open(os.path.join(BASE, "VERSION"), encoding="utf-8") as fv:
+            version_local = fv.read().strip() or version_local
     except OSError:
         pass
-    if REINICIAR_AL_GUARDAR:
-        QTimer.singleShot(800, reiniciar_avatar)
 
-
-def editar_prompt():
-    for editor in ("kate", "kwrite", "xdg-open"):
-        exe = _shutil.which(editor)
-        if exe:
-            subprocess.Popen([exe, _PROMPT_RUTA], start_new_session=True)
-            return
-
-
-def _revisar_cola_companero():
-    ruta_cola = os.path.join(BASE, "cola_companero.txt")
-    if not os.path.exists(ruta_cola):
-        return
+    ui_window = ui_moderna.ModernAvatarWindow(
+        os.path.join(BASE, "historial_chat.json"),
+        [(modo, motor.ETIQUETAS.get(modo, modo.title())) for modo in motor.MODOS],
+        callbacks={
+            "engine": seleccionar_motor,
+            "companion": alternar_boton_companero,
+            "copilot": alternar_boton_copiloto,
+            "active": alternar_activa,
+            "voice": alternar_voz,
+            "mira": menu_mira,
+            "reasoning_effort": _ui_razonamiento,
+            "audio_mode": _ui_fuente_audio,
+            "listen": alternar_escucha,
+            "prompt": _ui_abrir_prompt,
+            "forget": _ui_olvidar,
+            "undo_forget": _ui_deshacer_olvido,
+            "attach": _ui_adjuntar,
+            "paste": _ui_pegar,
+            "configure_engine": _ui_configurar_motor,
+            "antigravity_model": _ui_seleccionar_modelo_agy,
+        },
+        version=version_local,
+    )
+    ui_window.set_engine(motor.modo())
     try:
-        msg = open(ruta_cola, encoding="utf-8").read().strip()
-        os.remove(ruta_cola)
-        if msg:
-            decir_sin_voz(msg)
+        import telemetria_motores
+        telemetria_motores.sincronizar_telemetria_local()
     except Exception:
         pass
 
+    _indice_fuente = ui_window.system_mode.findData(_leer_fuente_audio())
+    if _indice_fuente >= 0:
+        ui_window.system_mode.blockSignals(True)
+        ui_window.system_mode.setCurrentIndex(_indice_fuente)
+        ui_window.system_mode.blockSignals(False)
 
-def _revisar_cola_copiloto():
-    ruta_cola = os.path.join(BASE, "cola_copiloto.txt")
-    if not os.path.exists(ruta_cola):
-        return
-    try:
-        msg = open(ruta_cola, encoding="utf-8").read().strip()
-        os.remove(ruta_cola)
-        if msg:
-            decir_sin_voz(msg)
-    except Exception:
-        pass
+    ui_window.submit_requested.connect(_enviar_ui)
+    puente.actividad.connect(puente.actualizar_actividad_ui)
+    puente.respuesta.connect(puente.mostrar_respuesta_ui)
+    # Ctrl+M ya está registrado en EditorialAvatarWindow._bind_shortcuts (evita QShortcut ambiguo)
+    QShortcut(QKeySequence("Ctrl+P"), ui_window, activated=_ui_abrir_prompt)
+    mira.registrar_ventana(_mira_ventana)
+    sincronizar_botones_modos(True)
 
+    QLocalServer.removeServer(NOMBRE)
+    server = QLocalServer()
+    server.listen(NOMBRE)
 
-_prompt_timer = QTimer()
-_prompt_timer.timeout.connect(_vigilar_prompt)
-_prompt_timer.timeout.connect(sincronizar_botones_modos)
-_prompt_timer.timeout.connect(_revisar_cola_companero)
-_prompt_timer.timeout.connect(_revisar_cola_copiloto)
-_prompt_timer.start(1000)
-menu.addAction("Editar prompt activo").triggered.connect(_ui_abrir_prompt)
-menu.addAction("Salir").triggered.connect(app.quit)
-tray.setContextMenu(menu)
-tray.activated.connect(
-    lambda razon: alternar() if razon == QSystemTrayIcon.Trigger else None
-)
-tray.show()
+    def al_conectar():
+        s = server.nextPendingConnection()
 
-app.aboutToQuit.connect(cerrar_escucha)
-captura.enganchar(globals().get("mira"), None)
-app.aboutToQuit.connect(mira.detener)
+        def leer():
+            dato = bytes(s.readAll()).decode("utf-8", "replace").strip()
+            if dato == "motor":
+                cambiar_motor()
+                mostrar()
+            elif dato.startswith("oir:"):
+                DISCORD_BUFER.append((time.time(), datetime.now().strftime("%H:%M") + " " + dato[4:]))
+                discord_archivar()
+            elif dato == "guardar":
+                _discord_guardar(list(DISCORD_BUFER))
+            elif dato == "limpiar":
+                DISCORD_BUFER.clear()
+            elif dato == "resumen":
+                threading.Thread(
+                    target=trabajar,
+                    args=("Resume lo que se habló en el canal de voz de Discord. Indica qué dijo cada persona por su nombre y destaca lo importante.",),
+                    kwargs={"hablar": False},
+                    daemon=True,
+                ).start()
+            elif dato.startswith("decir:"):
+                decir_sin_voz(dato[6:])
+            elif dato == "toggle":
+                alternar()
+            else:
+                mostrar()
+            s.disconnectFromServer()
 
-mostrar()
+        s.readyRead.connect(leer)
 
-def _vigilar_consultas_externas():
-    ruta_ext = os.path.join(BASE, ".consulta_externa.txt")
-    while True:
+    server.newConnection.connect(al_conectar)
+
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor("#00E5FF"))
+    p.setPen(Qt.NoPen)
+    p.drawEllipse(4, 4, 56, 56)
+    p.end()
+
+    tray_icon = QIcon(_ruta_icono) if (_recursos and _ruta_icono and os.path.isfile(_ruta_icono)) else QIcon(pm)
+    tray = QSystemTrayIcon(tray_icon, app)
+    menu = QMenu()
+    menu.addAction("Mostrar / ocultar").triggered.connect(alternar)
+
+    _prompt_ruta = especialidad.ARCHIVO
+
+    def _leer_prompt():
         try:
-            if os.path.exists(ruta_ext):
-                q_ext = open(ruta_ext, encoding="utf-8").read().strip()
-                try:
-                    os.remove(ruta_ext)
-                except Exception:
-                    pass
-                if q_ext:
-                    _lanzar_consulta_externa(q_ext)
+            with open(_prompt_ruta, "r", encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    _prompt_estado = {
+        "mtime": os.path.getmtime(_prompt_ruta) if os.path.exists(_prompt_ruta) else 0,
+        "texto": _leer_prompt(),
+    }
+
+    def reiniciar_avatar():
+        try:
+            if server is not None:
+                server.close()
+                QLocalServer.removeServer(NOMBRE)
         except Exception:
             pass
-        time.sleep(0.35)
+        QProcess.startDetached(
+            sys.executable, [os.path.abspath(__file__)] + sys.argv[1:], BASE
+        )
+        app.quit()
 
+    def _vigilar_prompt():
+        try:
+            m = os.path.getmtime(_prompt_ruta)
+        except OSError:
+            return
+        if m == _prompt_estado["mtime"]:
+            return
+        anterior = _prompt_estado["texto"]
+        nuevo = _leer_prompt()
+        _prompt_estado["mtime"] = m
+        _prompt_estado["texto"] = nuevo
+        if nuevo == anterior:
+            return
+        QTimer.singleShot(800, reiniciar_avatar)
 
-threading.Thread(target=_vigilar_consultas_externas, daemon=True).start()
+    def _revisar_cola_archivo(nombre_cola):
+        ruta_cola = os.path.join(BASE, nombre_cola)
+        if not os.path.exists(ruta_cola):
+            return
+        try:
+            msg = open(ruta_cola, encoding="utf-8").read().strip()
+            os.remove(ruta_cola)
+            if msg:
+                decir_sin_voz(msg)
+        except Exception:
+            pass
 
-# Relanzar worker de escucha en vivo si el Copiloto quedó activo
-try:
-    _act_cop, _esp_cop = _estado_copiloto_info()
-    if _act_cop:
-        _pid_cop = os.path.join(BASE, ".copiloto_vivo.pid")
-        _vivo_ok = False
-        if os.path.exists(_pid_cop):
+    def _revisar_consulta_externa():
+        ruta_ext = os.path.join(BASE, ".consulta_externa.txt")
+        if not os.path.exists(ruta_ext):
+            return
+        try:
+            with open(ruta_ext, encoding="utf-8") as f_ext:
+                q_ext = f_ext.read().strip()
             try:
-                os.kill(int(open(_pid_cop).read().strip()), 0)
-                _vivo_ok = True
+                os.remove(ruta_ext)
             except Exception:
                 pass
-        if not _vivo_ok:
-            _est_c = json.load(open(os.path.join(BASE, "estado_copiloto.json"), encoding="utf-8"))
-            _py_v = os.path.expanduser("~/ia-voz-env/bin/python")
-            if not os.path.exists(_py_v):
-                _py_v = sys.executable
+            if q_ext:
+                _lanzar_consulta_externa(q_ext)
+        except Exception:
+            pass
+
+    _prompt_timer = QTimer(ui_window)
+    _prompt_timer.timeout.connect(_vigilar_prompt)
+    _prompt_timer.timeout.connect(sincronizar_botones_modos)
+    _prompt_timer.timeout.connect(lambda: _revisar_cola_archivo("cola_companero.txt"))
+    _prompt_timer.timeout.connect(lambda: _revisar_cola_archivo("cola_copiloto.txt"))
+    _prompt_timer.timeout.connect(_revisar_consulta_externa)
+    _prompt_timer.start(1000)
+
+    menu.addAction("Editar prompt activo").triggered.connect(_ui_abrir_prompt)
+    menu.addAction("Salir").triggered.connect(app.quit)
+    tray.setContextMenu(menu)
+    tray.activated.connect(lambda razon: alternar() if razon == QSystemTrayIcon.Trigger else None)
+    tray.show()
+
+    def _limpiar_al_salir():
+        cerrar_escucha()
+        mira.detener()
+        if ui_window is not None and hasattr(ui_window, "cerrar_recursos_web"):
+            ui_window.cerrar_recursos_web()
+        if view is not None:
+            try:
+                pg = view.page()
+                if pg is not None:
+                    pg.triggerAction(QWebEnginePage.WebAction.Stop)
+                    view.setPage(None)
+                    pg.deleteLater()
+                view.close()
+                view.deleteLater()
+            except Exception:
+                pass
+
+    app.aboutToQuit.connect(_limpiar_al_salir)
+    captura.enganchar(globals().get("mira"), None)
+
+    mostrar()
+
+    # Relanzar worker de escucha en vivo si el Copiloto quedó activo
+    try:
+        _act_cop, _esp_cop = _estado_copiloto_info()
+        if _act_cop:
+            _pid_cop = os.path.join(BASE, ".copiloto_vivo.pid")
+            _vivo_ok = False
+            if os.path.exists(_pid_cop):
+                try:
+                    with open(_pid_cop, encoding="utf-8") as _fpid:
+                        os.kill(int(_fpid.read().strip()), 0)
+                    _vivo_ok = True
+                except Exception:
+                    pass
+            if not _vivo_ok:
+                _est_c = json.load(open(os.path.join(BASE, "estado_copiloto.json"), encoding="utf-8"))
+                _py_v = plataforma.python_app()
+                subprocess.Popen(
+                    [
+                        _py_v,
+                        os.path.join(BASE, "copiloto_audiencia.py"),
+                        "--worker-vivo",
+                        _esp_cop,
+                        _est_c.get("caso", "DEBATE / AUDIENCIA EN VIVO"),
+                        _est_c.get("contexto", ""),
+                        _est_c.get("modo_fuente", "ambos"),
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=open(os.path.join(BASE, "copiloto_vivo.log"), "a", encoding="utf-8"),
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+    except Exception:
+        pass
+
+    # Vigía de ajedrez (Lichess): solo actúa cuando el motor es Stockfish
+    try:
+        _py_vig = plataforma.python_app()
+        _vig = os.path.join(BASE, "vigia_ajedrez.py")
+        if os.path.exists(_py_vig) and os.path.exists(_vig):
             subprocess.Popen(
-                [_py_v, os.path.join(BASE, "copiloto_audiencia.py"), "--worker-vivo", _esp_cop, _est_c.get("caso", "DEBATE / AUDIENCIA EN VIVO"), _est_c.get("contexto", ""), _est_c.get("modo_fuente", "ambos")],
+                [_py_vig, _vig, str(os.getpid())],
                 stdin=subprocess.DEVNULL,
-                stdout=open(os.path.join(BASE, "copiloto_vivo.log"), "a", encoding="utf-8"),
+                stdout=open(os.path.join(BASE, "vigia_ajedrez.log"), "a", encoding="utf-8"),
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
-except Exception:
-    pass
-# ---- Mover la ventana: Ctrl+Alt + arrastrar (o Ctrl+Shift + arrastrar) ----
-JS_MOVER = r"""
-(function () {
-  if (window._moverListo) return;
-  window._moverListo = true;
-  document.addEventListener("mousedown", function (e) {
-    if (e.button === 0 && e.ctrlKey && (e.altKey || e.shiftKey)) {
-      e.preventDefault();
-      console.log("__MOVER__");
-    }
-  }, true);
-})();
-"""
-view.loadFinished.connect(lambda ok: view.page().runJavaScript(JS_MOVER))
+    except Exception as _e:
+        print("[vigia ajedrez] " + str(_e), flush=True)
 
-# ---- Vigia de ajedrez (Lichess): solo actua cuando el motor es Stockfish ----
-try:
-    import subprocess_compat as _sp
+    import actualizacion
+    actualizacion.iniciar(ui_window)
+    return app.exec()
 
-    _dir = os.path.dirname(os.path.abspath(__file__))
-    _py = os.path.join(_dir, "venv", "bin", "python")
-    _vig = os.path.join(_dir, "vigia_ajedrez.py")
-    if os.path.exists(_py) and os.path.exists(_vig):
-        _sp.Popen(
-            [_py, _vig, str(os.getpid())],
-            stdin=_sp.DEVNULL,
-            stdout=open(os.path.join(_dir, "vigia_ajedrez.log"), "a"),
-            stderr=_sp.STDOUT,
-            start_new_session=True,
-        )
-except Exception as _e:
-    print("[vigia ajedrez] " + str(_e), flush=True)
 
-import actualizacion
-actualizacion.iniciar(ui_window)
-sys.exit(app.exec())
+if __name__ == "__main__":
+    sys.exit(main())

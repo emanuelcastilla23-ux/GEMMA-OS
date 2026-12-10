@@ -33,8 +33,20 @@ class NucleoAuraWidget(QWidget):
         self._vp = 0.04
         self._t_vp = 0.04
 
+        self._activo_deseado = True
         self._timer = QTimer(self, interval=16, timeout=self._tick)
-        self._timer.start()
+        if self.isVisible():
+            self._timer.start()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._activo_deseado and not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if self._timer.isActive():
+            self._timer.stop()
 
     def set_estado(self, estado: str, acento_override: str | None = None) -> None:
         c1, c2, vel, vp, amp = self.ESTADOS.get(estado, self.ESTADOS["reposo"])
@@ -43,13 +55,15 @@ class NucleoAuraWidget(QWidget):
         self._t_vel = vel
         self._t_vp = vp
         self._t_amp = amp
-        if not self._timer.isActive():
+        self._activo_deseado = True
+        if self.isVisible() and not self._timer.isActive():
             self._timer.start()
 
     def impulsar_cambio(self, hex_color: str) -> None:
         self._t1 = QColor(hex_color)
         self._boost = 1.0
-        if not self._timer.isActive():
+        self._activo_deseado = True
+        if self.isVisible() and not self._timer.isActive():
             self._timer.start()
 
     def aplicar_tema(self, paleta: dict) -> None:
@@ -59,6 +73,7 @@ class NucleoAuraWidget(QWidget):
         self.update()
 
     def detener(self) -> None:
+        self._activo_deseado = False
         self._timer.stop()
 
     def _lerp_color(self, a: QColor, b: QColor, k: float) -> QColor:

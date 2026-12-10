@@ -7,7 +7,7 @@ from xml.sax.saxutils import escape
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
 RUTA_TERMINOS = os.path.join(BASE, "terminos.json")
-CARPETA_SALIDA = os.path.expanduser("~/Documentos/Asistente-v1")
+CARPETA_SALIDA = os.path.expanduser("~/Documentos/Asistente")
 RUTA_XLSX = os.path.join(CARPETA_SALIDA, "Control_Terminos_Procesales_USB.xlsx")
 
 NUMEROS_TEXTO = {

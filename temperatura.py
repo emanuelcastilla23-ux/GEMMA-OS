@@ -64,6 +64,14 @@ def categoria(texto):
 
 def _valores():
     v = dict(POR_DEFECTO)
+    ruta_ui = os.path.join(BASE, "config_ui_editorial.json")
+    try:
+        with open(ruta_ui, encoding="utf-8") as f_ui:
+            t_ui = json.load(f_ui).get("temperatura")
+            if isinstance(t_ui, (int, float)):
+                v["equilibrada"] = max(0.0, min(1.0, float(t_ui)))
+    except Exception:
+        pass
     try:
         with open(RUTA, encoding="utf-8") as f:
             for k, x in json.load(f).items():
@@ -72,6 +80,21 @@ def _valores():
     except Exception:
         pass
     return v
+
+
+def fijar_equilibrada(valor):
+    """Sincroniza el control deslizante de temperatura de la UI con config_temperatura.json."""
+    val = round(max(0.0, min(1.0, float(valor))), 2)
+    actual = _valores()
+    actual["equilibrada"] = val
+    try:
+        tmp = RUTA + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(actual, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, RUTA)
+    except Exception:
+        pass
+    return val
 
 
 def temperatura_para(texto):

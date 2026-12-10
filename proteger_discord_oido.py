@@ -3,7 +3,7 @@ import os
 import shutil
 import sys
 
-BASE = os.environ.get("AVATAR_DIR") or os.path.expanduser("~/avatar")
+BASE = os.environ.get("AVATAR_DIR") or os.path.dirname(os.path.abspath(__file__))
 
 
 def abortar(mensaje):

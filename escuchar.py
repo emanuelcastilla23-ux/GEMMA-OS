@@ -1,6 +1,7 @@
 from collections import deque
 import os
 import re
+import shutil
 import signal
 import subprocess_compat as subprocess
 import sys
@@ -60,6 +61,63 @@ def _normalizar_audio(audio_f32):
     return audio_f32
 
 
+class _CapturaSoundDevice:
+    """Adaptador multiplataforma con la misma interfaz .stdout.read()/.terminate()/.kill() que Popen(parec)."""
+
+    def __init__(self, sample_rate):
+        import sounddevice as sd
+        self._buf = bytearray()
+        self._cond = threading.Condition()
+        self._closed = False
+
+        def _cb(indata, _frames, _time, _status):
+            with self._cond:
+                if not self._closed:
+                    self._buf.extend(bytes(indata))
+                    self._cond.notify_all()
+
+        self._stream = sd.RawInputStream(
+            samplerate=sample_rate, channels=1, dtype="int16", blocksize=sample_rate // 5, callback=_cb
+        )
+        self._stream.start()
+        self.stdout = self
+
+    def read(self, n):
+        with self._cond:
+            while len(self._buf) < n and not self._closed:
+                self._cond.wait(timeout=0.5)
+            trozo = bytes(self._buf[:n])
+            del self._buf[:n]
+            return trozo
+
+    def terminate(self):
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+        try:
+            self._stream.stop()
+            self._stream.close()
+        except Exception:
+            pass
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        self.terminate()
+
+
+def _iniciar_captura_audio(dispositivo):
+    if shutil.which("parec"):
+        return subprocess.Popen(
+            ["parec", f"--device={dispositivo}", "--format=s16le", f"--rate={SAMPLE_RATE}", "--channels=1"],
+            stdout=subprocess.PIPE,
+        )
+    if dispositivo == "@DEFAULT_MONITOR@":
+        raise RuntimeError("La captura del audio interno del sistema requiere PulseAudio/PipeWire (parec).")
+    return _CapturaSoundDevice(SAMPLE_RATE)
+
+
 def ejecutar_modo_conversar():
     """Escucha por turnos en vivo en todas las especialidades sin recortar inicios de frase."""
     try:
@@ -68,11 +126,7 @@ def ejecutar_modo_conversar():
     except Exception:
         pass
 
-    p = subprocess.Popen(
-        ["parec", "--device=@DEFAULT_SOURCE@", "--format=s16le",
-         f"--rate={SAMPLE_RATE}", "--channels=1"],
-        stdout=subprocess.PIPE,
-    )
+    p = _iniciar_captura_audio("@DEFAULT_SOURCE@")
     bytes_step = SAMPLE_RATE * 2 // 5  # bloques de 0.2s
     frames = []
     pre_buffer = deque(maxlen=5)       # 1.0s previo para no cortar la primera sílaba
@@ -165,7 +219,7 @@ def ejecutar_modo_conversar():
             p.kill()
 
 
-if modo in ("conversar", "mic"):
+if modo == "conversar":
     ejecutar_modo_conversar()
     sys.exit(0)
 
@@ -256,11 +310,7 @@ def a_docx(ruta_txt):
 procs, lectores = [], []
 for clave in claves:
     dispositivo, etiqueta = FUENTES[clave]
-    p = subprocess.Popen(
-        ["parec", f"--device={dispositivo}", "--format=s16le",
-         f"--rate={SAMPLE_RATE}", "--channels=1"],
-        stdout=subprocess.PIPE,
-    )
+    p = _iniciar_captura_audio(dispositivo)
     procs.append(p)
     h = threading.Thread(target=capturar, args=(p, etiqueta), daemon=True)
     h.start()

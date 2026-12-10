@@ -7,13 +7,14 @@ from datetime import datetime, timedelta
 if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtCore import QEventLoop, QTimer, QUrl
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWidgets import QApplication
+import shiboken6
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
-CARPETA_DESCARGAS = os.path.expanduser("~/Documentos/Asistente/Descargas_Rama")
+CARPETA_DESCARGAS = plataforma.carpeta_asistente("Descargas_Rama")
 RUTA_LOG = plataforma.tmp("descargar_rama.log")
 URL_INICIO = "https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/inicio"
 
@@ -80,20 +81,39 @@ def extraer_fecha_consulta(texto):
     return ""
 
 def derivar_filtros(proc):
-    rad = re.sub(r"\D", "", str(proc.get("radicado", "")))
+    rad_raw = str(proc.get("radicado", "")).strip()
+    rad = re.sub(r"\D", "", rad_raw)
     desp = _norm(proc.get("despacho", ""))
-    depto = DEPTOS.get(rad[:2], "BOLÍVAR")
-    muni = MUNICIPIOS.get(rad[:5], "") or (desp.split(" DE ")[-1].strip() if " DE " in desp else "CARTAGENA")
-    entidad = ENTIDADES.get(rad[5:7], "JUZGADO MUNICIPAL" if "MUNICIPAL" in desp else "JUZGADO DE CIRCUITO")
-    esp = ESPECIALIDADES.get(rad[7:9], "")
+    if len(rad) == 23:
+        cod_despacho = rad[:12]
+        anio = rad[12:16]
+        consecutivo = rad[16:21]
+        depto = DEPTOS.get(rad[:2], "")
+        muni = MUNICIPIOS.get(rad[:5], "") or (desp.split(" DE ")[-1].strip() if " DE " in desp else "")
+        entidad = ENTIDADES.get(rad[5:7], "JUZGADO MUNICIPAL" if "MUNICIPAL" in desp else ("JUZGADO DE CIRCUITO" if "CIRCUITO" in desp else ""))
+        esp = ESPECIALIDADES.get(rad[7:9], "")
+    else:
+        cod_despacho = ""
+        m_c = re.match(r"^(19\d{2}|20\d{2})\D+(\d{1,5})(?:\D+\d{2})?$", rad_raw)
+        anio = m_c.group(1) if m_c else ""
+        consecutivo = f"{int(m_c.group(2)):05d}" if m_c else ""
+        depto = next((v for v in DEPTOS.values() if _norm(v) in desp), "")
+        muni = next((v for v in MUNICIPIOS.values() if _norm(v) in desp), "")
+        if not muni and " DE " in desp:
+            muni = desp.split(" DE ")[-1].strip()
+        entidad = "JUZGADO MUNICIPAL" if "MUNICIPAL" in desp else ("JUZGADO DE CIRCUITO" if "CIRCUITO" in desp else "")
+        esp = ""
     if not esp:
         for k in ("FAMILIA", "CIVIL", "LABORAL", "PENAL", "PROMISCUO", "ADMINISTRATIVO"):
             if k in desp:
                 esp = k
                 break
     return {
-        "radicado": rad, "cod_despacho": rad[:12], "anio": rad[12:16],
-        "consecutivo": rad[16:21], "consecutivo_sin_ceros": rad[16:21].lstrip("0") or "0",
+        "radicado": rad if len(rad) == 23 else rad_raw,
+        "cod_despacho": cod_despacho,
+        "anio": anio,
+        "consecutivo": consecutivo,
+        "consecutivo_sin_ceros": consecutivo.lstrip("0") or "0" if consecutivo else "",
         "depto": depto, "muni": muni, "entidad": entidad, "esp": esp, "despacho_texto": desp,
     }
 
@@ -119,7 +139,14 @@ def seleccionar_proceso(consulta):
 
 def leer_pdf_completo(ruta_pdf):
     texto = ""
-    if shutil.which("pdftotext"):
+    doc_fitz = None
+    try:
+        import fitz
+        doc_fitz = fitz.open(ruta_pdf)
+        texto = "\n".join(pg.get_text("text") or "" for pg in doc_fitz)
+    except Exception:
+        doc_fitz = None
+    if len(texto.strip()) < 40 and shutil.which("pdftotext"):
         try:
             texto = subprocess.check_output(["pdftotext", "-layout", ruta_pdf, "-"], timeout=30, text=True, errors="ignore")
         except Exception:
@@ -134,34 +161,76 @@ def leer_pdf_completo(ruta_pdf):
                     break
             except Exception:
                 pass
-    if len(texto.strip()) < 40 and shutil.which("pdftoppm") and shutil.which("tesseract"):
-        tmp_pref = ruta_pdf + "_ocr"
+    if len(texto.strip()) < 40 and shutil.which("tesseract"):
+        if doc_fitz is not None:
+            try:
+                partes = []
+                for idx in range(min(8, len(doc_fitz))):
+                    img = f"{ruta_pdf}_ocr_{idx}.png"
+                    doc_fitz[idx].get_pixmap(dpi=180).save(img)
+                    try:
+                        partes.append(subprocess.check_output(["tesseract", img, "stdout", "-l", "spa"], timeout=30, text=True, errors="ignore"))
+                    finally:
+                        if os.path.exists(img):
+                            os.remove(img)
+                texto = "\n".join(partes)
+            except Exception:
+                pass
+        elif shutil.which("pdftoppm"):
+            tmp_pref = ruta_pdf + "_ocr"
+            try:
+                subprocess.run(["pdftoppm", "-png", "-r", "180", "-f", "1", "-l", "8", ruta_pdf, tmp_pref], timeout=45, check=False)
+                partes = []
+                for fn in sorted(os.listdir(os.path.dirname(ruta_pdf))):
+                    if fn.startswith(os.path.basename(tmp_pref)) and fn.endswith(".png"):
+                        img = os.path.join(os.path.dirname(ruta_pdf), fn)
+                        partes.append(subprocess.check_output(["tesseract", img, "stdout", "-l", "spa"], timeout=30, text=True, errors="ignore"))
+                        os.remove(img)
+                texto = "\n".join(partes)
+            except Exception:
+                pass
+    if doc_fitz is not None:
         try:
-            subprocess.run(["pdftoppm", "-png", "-r", "180", "-f", "1", "-l", "8", ruta_pdf, tmp_pref], timeout=45, check=False)
-            partes = []
-            for fn in sorted(os.listdir(os.path.dirname(ruta_pdf))):
-                if fn.startswith(os.path.basename(tmp_pref)) and fn.endswith(".png"):
-                    img = os.path.join(os.path.dirname(ruta_pdf), fn)
-                    partes.append(subprocess.check_output(["tesseract", img, "stdout", "-l", "spa"], timeout=30, text=True, errors="ignore"))
-                    os.remove(img)
-            texto = "\n".join(partes)
+            doc_fitz.close()
         except Exception:
             pass
     return re.sub(r"\n{3,}", "\n\n", texto or "").strip()
 
 def extraer_pista_desde_estado(texto_estado, radicado, nombre_cliente):
-    lineas = [re.sub(r"\s+", " ", ln).strip() for ln in texto_estado.splitlines() if ln.strip()]
-    rad_guion = f"{radicado[12:16]}-{radicado[16:21]}"
-    rad_corto = f"{radicado[12:16]}-{radicado[16:21].lstrip('0')}"
-    apellidos = [w for w in _norm(nombre_cliente).split() if len(w) >= 4]
-    ventana = ""
+    import radicado_flexible as rf
+    extraer_pista_desde_estado.nivel = ""
+    lineas = [re.sub(r"\s+", " ", ln).strip() for ln in (texto_estado or "").splitlines() if ln.strip()]
+    toks_nom = [w for w in _norm(nombre_cliente).split() if len(w) >= 4]
+    idx, nivel = None, ""
+    corto_fallback = None
     for i, ln in enumerate(lineas):
-        u = _norm(ln)
-        if radicado in u or rad_guion in u or rad_corto in u or (apellidos and all(a in u for a in apellidos[:2])):
-            ventana = " ".join(lineas[max(0, i - 1):min(len(lineas), i + 4)])
+        n = rf.coincide(ln, radicado)
+        if n == "completo":
+            idx, nivel = i, n
             break
-    if not ventana:
+        if n == "corto":
+            ln_norm = _norm(ln)
+            if not toks_nom or any(t in ln_norm for t in toks_nom):
+                idx, nivel = i, "corto"
+                break
+            if corto_fallback is None:
+                corto_fallback = i
+    if idx is None and corto_fallback is not None:
+        ventana_fb = _norm(" ".join(lineas[corto_fallback:min(len(lineas), corto_fallback + 2)]))
+        if not toks_nom or any(t in ventana_fb for t in toks_nom):
+            idx, nivel = corto_fallback, "corto"
+    if idx is None:
+        for i in range(len(lineas)):
+            if rf.coincide(" ".join(lineas[i:i + 3]), radicado, nombre_cliente) == "partes":
+                idx, nivel = i, "partes"
+                break
+    if idx is None:
+        if rf.es_escaneado(texto_estado):
+            extraer_pista_desde_estado.nivel = "escaneado"
+            log("ESTADO ESCANEADO: requiere revision manual u OCR (radicado %s)" % radicado)
         return "", ""
+    extraer_pista_desde_estado.nivel = nivel
+    ventana = " ".join(lineas[idx:min(len(lineas), idx + 3)])
     m_auto = re.search(r"\b(AUTO\s+[A-ZÁÉÍÓÚÑ]+(?:\s+[A-ZÁÉÍÓÚÑ]+){0,3}|SENTENCIA(?:\s+[A-ZÁÉÍÓÚÑ]+){0,2})\b", _norm(ventana))
     return (m_auto.group(1) if m_auto else ""), ventana
 
@@ -358,11 +427,13 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
         page.runJavaScript(js_fetch, tras_fetch)
 
     pasos_filtros = [
-        ("DEPARTAMENTO", filtros["depto"], ""),
-        ("MUNICIPIO", filtros["muni"], ""),
-        ("ENTIDAD", filtros["entidad"], ""),
-        ("ESPECIALIDAD", filtros["esp"], ""),
-        ("DESPACHO", filtros["cod_despacho"], filtros["despacho_texto"]),
+        p_f for p_f in (
+            ("DEPARTAMENTO", filtros["depto"], ""),
+            ("MUNICIPIO", filtros["muni"], ""),
+            ("ENTIDAD", filtros["entidad"], ""),
+            ("ESPECIALIDAD", filtros["esp"], ""),
+            ("DESPACHO", filtros["cod_despacho"], filtros["despacho_texto"]),
+        ) if p_f[1] or p_f[2]
     ]
 
     def ejecutar_paso_filtro():
@@ -465,9 +536,9 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
             elif not docs:
                 terminar("Abrí el detalle de la publicación pero no aparecieron PDFs adjuntos.")
                 return
-            pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})"
+            pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})" if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad) if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad)
             ya_esta_auto = any(re.search(pat_rad, _norm(d["nombre"])) and not re.match(r"^\d+\s+ESTADO\b", _norm(d["nombre"])) for d in docs)
-            if not ya_esta_auto and not st["busqueda_interna_hecha"]:
+            if not ya_esta_auto and not st["busqueda_interna_hecha"] and filtros["consecutivo"]:
                 st["busqueda_interna_hecha"] = True
                 st["docs_tabla"] = docs
                 log(f"Filtrando tabla interna por consecutivo {filtros['consecutivo']}...")
@@ -476,6 +547,16 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
                     lambda ok: QTimer.singleShot(2500 if ok else 300, lambda: recolectar_docs_detalle(0))
                 )
                 return
+            if not ya_esta_auto and st["busqueda_interna_hecha"] and not st.get("busqueda_nombre_hecha"):
+                ap_toks = [w for w in _norm(proc.get("nombre", "")).split() if len(w) >= 4]
+                if ap_toks:
+                    st["busqueda_nombre_hecha"] = True
+                    log(f"Filtrando tabla interna por apellido/parte {ap_toks[-1]}...")
+                    page.runJavaScript(
+                        f"{JS_FILTER_DOCS}({json.dumps(ap_toks[-1])})",
+                        lambda ok: QTimer.singleShot(2500 if ok else 300, lambda: recolectar_docs_detalle(0))
+                    )
+                    return
             vistos = {d["nombre"] for d in st["docs_tabla"]}
             for d in docs:
                 if d["nombre"] not in vistos:
@@ -499,7 +580,7 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
         pistas = set(_norm(anotacion + " " + palabras_extra).split())
         pistas -= {"AUTO", "DE", "DEL", "LA", "EL", "LOS", "LAS", "POR", "CON", "PARA", "QUE", "DOCUMENTO", "DESCARGA", "RESUMEN"}
         apellidos = [w for w in _norm(proc.get("nombre", "")).split() if len(w) >= 4]
-        pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})"
+        pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})" if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad)
 
         mejor_doc, mejor_pts = None, -999
         for d in st["docs_tabla"]:
@@ -562,17 +643,38 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
 
     page.loadFinished.connect(on_load_inicio)
     QTimer.singleShot(300000, lambda: terminar("Tiempo máximo de 5 minutos agotado navegando Publicaciones Procesales."))
-    page.load(QUrl(URL_INICIO))
-    app.exec()
-
-    res_final = st["resultado"] if st["resultado"] else {"ok": False, "mensaje": st["err"] or "No se pudo completar la descarga."}
     try:
-        st["page"].deleteLater()
-        st["profile"].deleteLater()
+        page.load(QUrl(URL_INICIO))
+        app.exec()
+        res_final = st["resultado"] if st["resultado"] else {"ok": False, "mensaje": st["err"] or "No se pudo completar la descarga."}
+    finally:
+        st["done"] = True
+        try:
+            page.loadFinished.disconnect(on_load_inicio)
+        except Exception:
+            pass
+        try:
+            profile.downloadRequested.disconnect(on_download)
+        except Exception:
+            pass
         st.clear()
-        app.processEvents()
-    except Exception:
-        pass
+        try:
+            if page is not None and shiboken6.isValid(page):
+                try:
+                    page.triggerAction(QWebEnginePage.WebAction.Stop)
+                except Exception:
+                    pass
+                shiboken6.delete(page)
+            app.sendPostedEvents(None, QEventLoop.ProcessEventsFlag.DeferredDeletion)
+            app.processEvents()
+            if profile is not None and shiboken6.isValid(profile):
+                shiboken6.delete(profile)
+            app.sendPostedEvents(None, QEventLoop.ProcessEventsFlag.DeferredDeletion)
+            app.processEvents()
+        except Exception:
+            pass
+        page = None
+        profile = None
     return res_final
 
 def ejecutar_solicitud(consulta):
@@ -588,5 +690,8 @@ def ejecutar_solicitud(consulta):
     return navegar_y_descargar_auto(proc, fecha_obj, consulta)
 
 if __name__ == "__main__":
-    q = " ".join(sys.argv[1:]) or "descarga el auto de liliana jalvin del 26 de octubre de 2026"
+    q = " ".join(sys.argv[1:]).strip()
+    if not q:
+        print(json.dumps({"ok": False, "mensaje": "Indica el radicado o nombre del proceso a descargar."}, ensure_ascii=False, indent=2))
+        sys.exit(1)
     print(json.dumps(ejecutar_solicitud(q), ensure_ascii=False, indent=2))

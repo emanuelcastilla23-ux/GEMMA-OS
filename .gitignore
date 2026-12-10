@@ -45,3 +45,10 @@ Agenda_Casos.ics
 runtime/
 .venv/
 GEMMA-OS-Windows.zip
+
+# Estado local y manifiesto autogenerado
+.estado_*
+.consulta_externa.txt
+cola_*.txt
+sistema_manifiesto.json
+ui_editorial/gemma_dashboard_demo.py

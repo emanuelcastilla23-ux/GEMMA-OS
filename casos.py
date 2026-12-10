@@ -1,5 +1,5 @@
-import json, os, re, shutil, uuid
-from datetime import date, datetime, timedelta
+import json, os, re, shutil, unicodedata, uuid
+from datetime import date, datetime, timedelta, timezone
 
 RAIZ = os.environ.get("GEMMA_CASOS_DIR") or os.path.expanduser("~/Documentos/Asistente")
 CARPETA_CASOS = os.path.join(RAIZ, "Casos")
@@ -246,7 +246,7 @@ def exportar_ics(ruta=None, dias=365):
     for i in agenda(dias=dias):
         tipo, ini = _ics_fecha(i["fecha"])
         lineas += ["BEGIN:VEVENT", "UID:%s-%s@gemma" % (i["tipo"], i["id"] or _dig(i["radicado"]) + i["fecha"][:10]),
-                   "DTSTAMP:%s" % datetime.utcnow().strftime("%Y%m%dT%H%M%SZ"),
+                   "DTSTAMP:%s" % datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
                    "DTSTART%s:%s" % (tipo, ini),
                    "SUMMARY:%s" % _ics_txt("[%s] %s" % (i["tipo"], i["titulo"])),
                    "DESCRIPTION:%s" % _ics_txt("Radicado " + i["radicado"]), "END:VEVENT"]
@@ -255,3 +255,87 @@ def exportar_ics(ruta=None, dias=365):
     with open(ruta, "w", encoding="utf-8", newline="") as f:
         f.write("\r\n".join(lineas) + "\r\n")
     return ruta
+
+
+# ---------- clasificación automática e importación de carpetas
+EXT_OK = (".pdf", ".doc", ".docx", ".eml", ".msg", ".xlsx", ".xls", ".txt", ".png", ".jpg", ".jpeg")
+_KW_PROV = ("auto", "admite", "inadmite", "rechaza", "resuelve", "nulidad", "fallo", "sentencia", "mandamiento",
+            "avoca", "requiere", "fija fecha", "decreta", "traslado", "providencia", "interlocutorio",
+            "sustanciacion", "libra oficio", "termina proceso")
+_KW_MEMO = ("memorial", "memoriales", "impulso", "solicitud", "solicitudes", "peticion", "recurso", "reposicion",
+            "apelacion", "contestacion", "excepciones", "subsanacion", "alegatos", "desistimiento",
+            "sustitucion", "liquidacion", "constancia")
+_KW_CORR = ("correo", "email", "acuse", "reparto", "tyba", "notificacion electronica", "ventanilla virtual")
+_KW_OTROS = ("demanda", "poder", "anexo", "cedula", "registro civil", "certificado", "camara de comercio",
+             "contrato", "pagare", "letra", "factura", "historia clinica", "dictamen", "escritura", "folio")
+
+
+def _norm(txt):
+    t = unicodedata.normalize("NFD", str(txt or "").lower())
+    t = "".join(ch for ch in t if unicodedata.category(ch) != "Mn")
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def _coincide(kw, spaced, compact):
+    if " " in kw:
+        return kw.replace(" ", "") in compact
+    if len(kw) >= 6:
+        return kw in compact
+    return any(t.startswith(kw) and not t.startswith(("autori", "automa", "automo")) for t in spaced.split())
+
+
+def clasificar_nombre(nombre):
+    base, ext = os.path.splitext(str(nombre))
+    if ext.lower() in (".eml", ".msg"):
+        return "Correos"
+    sp = _norm(base)
+    cp = sp.replace(" ", "")
+    if _coincide("memorial", sp, cp):
+        return "Memoriales"
+    for cat, kws in (("Providencias", _KW_PROV), ("Memoriales", _KW_MEMO), ("Correos", _KW_CORR), ("Otros", _KW_OTROS)):
+        if any(_coincide(k, sp, cp) for k in kws):
+            return cat
+    return None
+
+
+def reclasificar_local(rad, desde="todos"):
+    n = 0
+    for f in listar_archivos(rad):
+        if desde != "todos" and f["subcarpeta"] != desde:
+            continue
+        cat = clasificar_nombre(f["nombre"])
+        if cat and cat != f["subcarpeta"]:
+            n += archivos_mover(rad, [f["ruta"]], cat)
+    return n
+
+
+def importar_carpeta(rad, origen):
+    origen = os.path.realpath(str(origen))
+    base = os.path.realpath(carpeta_caso(rad))
+    res = {"copiados": 0, "omitidos": 0, "ignorados": 0,
+           "por_carpeta": {sub: 0 for sub in SUBCARPETAS}, "dudosos": []}
+    if not os.path.isdir(origen) or origen == base or origen.startswith(base + os.sep):
+        return res
+    for raiz, _dirs, archivos in os.walk(origen):
+        for nombre in sorted(archivos):
+            if os.path.splitext(nombre)[1].lower() not in EXT_OK:
+                res["ignorados"] += 1
+                continue
+            ruta = os.path.join(raiz, nombre)
+            cat = clasificar_nombre(nombre)
+            sub = cat or "Otros"
+            try:
+                tam = os.path.getsize(ruta)
+                if any(os.path.exists(os.path.join(base, x, nombre)) and
+                       os.path.getsize(os.path.join(base, x, nombre)) == tam for x in SUBCARPETAS):
+                    res["omitidos"] += 1
+                    continue
+                final = clasificar_archivo(rad, ruta, sub)
+            except Exception:
+                res["ignorados"] += 1
+                continue
+            res["copiados"] += 1
+            res["por_carpeta"][sub] += 1
+            if cat is None:
+                res["dudosos"].append(final)
+    return res

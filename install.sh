@@ -22,10 +22,10 @@ fallo() { say ""; say "Algo falló. Detalle en: $LOG"; exit 1; }
 say "== GEMMA OS: instalación =="
 
 if [ "$SOLO" = "0" ]; then
-# ---------- 1. Python 3.11-3.13
-ok_python() { "$1" -c 'import sys; sys.exit(0 if (3,11) <= sys.version_info[:2] <= (3,13) else 1)' >/dev/null 2>&1; }
+# ---------- 1. Python 3.11-3.14
+ok_python() { "$1" -c 'import sys; sys.exit(0 if (3,11) <= sys.version_info[:2] <= (3,14) else 1)' >/dev/null 2>&1; }
 PY=""
-for c in python3.12 python3.13 python3.11 /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12 python3 python; do
+for c in python3.12 python3.13 python3.14 python3.11 /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12 python3 python; do
   if command -v "$c" >/dev/null 2>&1 && ok_python "$c"; then PY="$(command -v "$c")"; break; fi
 done
 if [ -z "$PY" ] && [ "$SISTEMA" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
@@ -33,17 +33,19 @@ if [ -z "$PY" ] && [ "$SISTEMA" = "Darwin" ] && command -v brew >/dev/null 2>&1;
   brew install python@3.12 >> "$LOG" 2>&1 && PY="$(brew --prefix python@3.12)/bin/python3.12"
 fi
 if [ -z "$PY" ]; then
-  say "Falta Python 3.11–3.13. Instálalo con tu gestor (apt, dnf, pacman, brew) o desde"
+  say "Falta Python 3.11–3.14. Instálalo con tu gestor (apt, dnf, pacman, brew) o desde"
   say "https://www.python.org/downloads/ y vuelve a ejecutar ./install.sh"
   exit 1
 fi
 
 # ---------- 2. Entorno y dependencias
 say "[2/4] Entorno Python ($("$PY" -V 2>&1))..."
-[ -x .venv/bin/python ] || "$PY" -m venv .venv >> "$LOG" 2>&1 || fallo
+VENV_DIR=".venv"
+[ -x venv/bin/python ] && [ ! -x .venv/bin/python ] && VENV_DIR="venv"
+[ -x "$VENV_DIR/bin/python" ] || "$PY" -m venv "$VENV_DIR" >> "$LOG" 2>&1 || fallo
 say "[3/4] Dependencias (la primera vez tarda)..."
-.venv/bin/python -m pip install --disable-pip-version-check -q --upgrade pip >> "$LOG" 2>&1
-.venv/bin/python -m pip install --disable-pip-version-check -q -r requirements.txt >> "$LOG" 2>&1 || fallo
+"$VENV_DIR/bin/python" -m pip install --disable-pip-version-check -q --upgrade pip >> "$LOG" 2>&1
+"$VENV_DIR/bin/python" -m pip install --disable-pip-version-check -q -r requirements.txt >> "$LOG" 2>&1 || fallo
 
 # ---------- 3. Acceso directo
 say "[4/4] Acceso directo..."
@@ -55,7 +57,7 @@ if [ "$SISTEMA" = "Darwin" ]; then
 #!/bin/bash
 export PATH="/opt/homebrew/bin:/usr/local/bin:\$HOME/.local/bin:\$HOME/.npm-global/bin:\$PATH"
 cd "$RAIZ"
-exec "$RAIZ/.venv/bin/python" "$RAIZ/lanzar.pyw"
+exec "$RAIZ/$VENV_DIR/bin/python" "$RAIZ/lanzar.pyw"
 EOF
   chmod +x "$APP/Contents/MacOS/gemma"
   [ -f assets/gemma_os.icns ] && cp assets/gemma_os.icns "$APP/Contents/Resources/gemma_os.icns"
@@ -81,12 +83,12 @@ else
 Type=Application
 Name=GEMMA OS
 Comment=Asistente de escritorio GEMMA OS
-Exec="$RAIZ/.venv/bin/python" "$RAIZ/lanzar.pyw"
+Exec="$RAIZ/$VENV_DIR/bin/python" "$RAIZ/lanzar.pyw"
 Path=$RAIZ
 Icon=$RAIZ/assets/gemma_os.png
 Terminal=false
 Categories=Office;Utility;
-StartupWMClass=avatar
+StartupWMClass=gemma-os
 EOF
   say "    Entrada de menú: GEMMA OS"
 fi

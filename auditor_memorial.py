@@ -15,7 +15,7 @@ RUTA_RADICADOS = os.path.join(BASE, "radicados.json")
 RUTA_PERFIL = os.path.join(BASE, "perfil_abogado.json")
 RUTA_TERMINOS = os.path.join(BASE, "terminos.json")
 RUTA_ULTIMA_AUDITORIA = os.path.join(BASE, ".ultima_auditoria.json")
-CARPETA_DOCS = os.path.expanduser("~/Documentos/Asistente-v1")
+CARPETA_DOCS = os.path.expanduser("~/Documentos/Asistente")
 CARPETA_MEMORIALES = os.path.join(CARPETA_DOCS, "Memoriales")
 CARPETA_DESCARGAS = os.path.expanduser("~/Descargas")
 
@@ -185,7 +185,7 @@ def _localizar_memorial(texto_usuario, rutas=None):
             if len(base_sin_ext) >= 5 and base_sin_ext in win:
                 return r
 
-    # 3. Priorizar el memorial más reciente en ~/Documentos/Asistente-v1/Memoriales (.docx/.pdf primero)
+    # 3. Priorizar el memorial más reciente en ~/Documentos/Asistente/Memoriales (.docx/.pdf primero)
     if filtrados:
         def _rank_fallback(r):
             es_mem = 1 if os.path.abspath(r).startswith(os.path.abspath(CARPETA_MEMORIALES)) else 0

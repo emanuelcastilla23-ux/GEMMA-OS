@@ -18,9 +18,9 @@ RUTA_PLANTILLA = os.path.join(BASE, "plantilla_usb.docx")
 RUTA_ESTADO = os.path.join(BASE, "estado_copiloto.json")
 RUTA_PID = os.path.join(BASE, ".copiloto_vivo.pid")
 RUTA_COLA_COPILOTO = os.path.join(BASE, "cola_copiloto.txt")
-CARPETA_AUDIENCIAS = os.path.expanduser("~/Documentos/Asistente-v1/Audiencias")
-CARPETA_DEBATES = os.path.expanduser("~/Documentos/Asistente-v1/Debates")
-PYTHON_VOZ = os.path.expanduser("~/ia-voz-env/bin/python")
+CARPETA_AUDIENCIAS = os.path.expanduser("~/Documentos/Asistente/Audiencias")
+CARPETA_DEBATES = os.path.expanduser("~/Documentos/Asistente/Debates")
+PYTHON_VOZ = plataforma.python_app()
 
 HTML_LIVE_DOC = """<!DOCTYPE html>
 <html lang="es">
@@ -874,7 +874,7 @@ def _exportar_docx_final(estado):
     return ruta_docx
 
 
-RUTA_WORD_VIVO = os.path.expanduser("~/Documentos/Asistente-v1/Copiloto_Audiencia_En_Vivo.docx")
+RUTA_WORD_VIVO = os.path.expanduser("~/Documentos/Asistente/Copiloto_Audiencia_En_Vivo.docx")
 
 
 _REFRESCO_OO_LOCK = threading.Lock()
@@ -1362,7 +1362,7 @@ def iniciar_copiloto(texto, abrir_word=True):
             f"y te entrego análisis del argumento, posibles respuestas y Word actualizado."
         )
 
-    py_voz = os.path.expanduser("~/ia-voz-env/bin/python")
+    py_voz = plataforma.python_app()
     if not os.path.exists(py_voz):
         py_voz = sys.executable
     log_vivo = os.path.join(BASE, "copiloto_vivo.log")

@@ -11,7 +11,7 @@ from docx.shared import Cm, Pt
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_PLANTILLA = os.path.join(BASE, "plantilla_usb.docx")
 RUTA_PERFIL = os.path.join(BASE, "perfil_abogado.json")
-CARPETA_BITACORA = os.path.expanduser("~/Documentos/Asistente-v1/Bitacora")
+CARPETA_BITACORA = os.path.expanduser("~/Documentos/Asistente/Bitacora")
 RUTA_LOG = os.path.join(CARPETA_BITACORA, "bitacora_gestion.json")
 
 def _norm(txt):

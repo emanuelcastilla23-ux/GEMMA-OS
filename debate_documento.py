@@ -24,7 +24,7 @@ import logica_debate
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_MEMORIA = os.path.join(BASE, "ultimo_debate.json")
-CARPETA_DEBATES = os.path.expanduser("~/Documentos/Asistente-v1/Debates")
+CARPETA_DEBATES = os.path.expanduser("~/Documentos/Asistente/Debates")
 
 # Paleta del Dossier Ejecutivo.
 HERO = "0F172A"

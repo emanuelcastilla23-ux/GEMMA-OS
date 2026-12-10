@@ -5,7 +5,7 @@ import json
 import math
 import os
 import re
-import subprocess
+import subprocess_compat as subprocess
 import sys
 import time
 import unicodedata
@@ -13,6 +13,7 @@ import zipfile
 from datetime import date, datetime
 from xml.sax.saxutils import escape
 
+import plataforma
 import terminos_rama
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -21,7 +22,7 @@ RUTA_ESTADO = os.path.join(BASE, "estado_vigilancia.json")
 RUTA_ALERTA = os.path.join(BASE, "alerta_rama_pendiente.txt")
 RUTA_LOCK = os.path.join(BASE, ".vigilancia.lock")
 RUTA_CHAT_LOCK = os.path.join(BASE, ".vigilancia_chat.lock")
-CARPETA_INFORMES = os.path.expanduser("~/Documentos/Asistente/Informes_Rama")
+CARPETA_INFORMES = plataforma.carpeta_asistente("Informes_Rama")
 
 MESES = [
     "enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -100,18 +101,21 @@ def _huella_procesos(procesos):
     return huellas
 
 
-def _ejecutar_script(nombre_script, timeout=240):
+def _ejecutar_script(nombre_script, args=None, timeout=240):
     ruta = os.path.join(BASE, nombre_script)
     if not os.path.exists(ruta):
         return False, f"No existe {nombre_script}"
     try:
-        env = dict(os.environ, AGENTMEMORY_NO_AUTOSTART="1")
+        env = dict(os.environ, AGENTMEMORY_NO_AUTOSTART="1", PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+        cmd = [sys.executable, ruta] + list(args or [])
         r = subprocess.run(
-            [sys.executable, ruta],
+            cmd,
             cwd=BASE,
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
         salida = (r.stdout or "").strip() or (r.stderr or "").strip()
@@ -153,10 +157,35 @@ def _recopilar_alertas_terminos():
 
 
 def ciclo_vigilancia(notificar=True, forzar_completo=False):
+    import plataforma
+    candado = open(RUTA_LOCK, "w", encoding="utf-8")
+    try:
+        plataforma.bloquear(candado, no_bloquear=True)
+    except (BlockingIOError, OSError):
+        candado.close()
+        if os.path.exists(RUTA_ESTADO):
+            try:
+                est_prev = json.load(open(RUTA_ESTADO, encoding="utf-8"))
+                est_prev["en_curso"] = True
+                return est_prev
+            except Exception:
+                pass
+        return {"revisar_ok": False, "en_curso": True, "hallazgos_nuevos": [], "resumen_excel": {"errores_portal": 0}}
+    try:
+        return _ciclo_vigilancia_bloqueado(notificar=notificar, forzar_completo=forzar_completo)
+    finally:
+        try:
+            plataforma.desbloquear(candado)
+        except Exception:
+            pass
+        candado.close()
+
+
+def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False):
     antes = _huella_procesos(cargar_procesos())
 
     # 1. Revisar publicaciones en el portal
-    ok_rev, _ = _ejecutar_script("revisar_rama.py", timeout=720)
+    ok_rev, salida_rev = _ejecutar_script("revisar_rama.py", timeout=720)
 
     procesos_post_rev = cargar_procesos()
     despues = _huella_procesos(procesos_post_rev)
@@ -175,12 +204,20 @@ def ciclo_vigilancia(notificar=True, forzar_completo=False):
                 "titulo": titulo,
             })
 
-    # 2. Descargar PDFs solo cuando haya novedades reales o se solicite explícitamente
+    # 2. Descargar PDFs para cada hallazgo nuevo real detectado (sin usar casos quemados)
     hubo_descargas = False
     ok_desc = True
-    if hallazgos or forzar_completo:
-        ok_desc, _ = _ejecutar_script("descargar_rama.py")
+    if hallazgos:
         hubo_descargas = True
+        vistas_desc = set()
+        for h in hallazgos:
+            clave_d = (h.get("radicado", ""), h.get("fecha", ""))
+            if not clave_d[0] or clave_d in vistas_desc:
+                continue
+            vistas_desc.add(clave_d)
+            consulta_d = f"Descarga el auto del radicado {clave_d[0]}" + (f" del {clave_d[1]}" if clave_d[1] else "")
+            ok_i, _ = _ejecutar_script("descargar_rama.py", args=[consulta_d], timeout=320)
+            ok_desc = ok_desc and ok_i
 
     # 3. Evaluar términos y actualizar Control_Terminos_Procesales_USB.xlsx
     hubo_terminos = True
@@ -197,6 +234,7 @@ def ciclo_vigilancia(notificar=True, forzar_completo=False):
         "terminos_ok": ok_term,
         "hallazgos_nuevos": hallazgos,
         "alertas_terminos": alertas_terminos[:8],
+        "detalle_error": "" if ok_rev else (salida_rev or "Fallo al ejecutar revisar_rama.py")[-400:],
     }
 
     ruta_xlsx, total, con_nov, meta_resumen = exportar_excel_publicaciones(hallazgos, retornar_meta=True)

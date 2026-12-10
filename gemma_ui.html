@@ -274,9 +274,24 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
 .gm-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; padding: 3px 8px; border-radius: 8px; background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline); }
 .gm-chip button { color: var(--text-muted); }
 
+/* ===== Vidrio esmerilado (Studio Glass) ===== */
+:root { --g-blur: 24px; --g-alpha: 56%; --g-glow: .28; }
+.amb { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; background: var(--bg-base); }
+.amb i { position: absolute; border-radius: 9999px; filter: blur(90px); opacity: var(--g-glow); transition: opacity .3s ease; }
+.amb i:nth-child(1) { width: 52vw; height: 52vw; max-width: 680px; max-height: 680px; top: -16%; right: -10%; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 95%, transparent) 0%, transparent 70%); }
+.amb i:nth-child(2) { width: 44vw; height: 44vw; max-width: 560px; max-height: 560px; bottom: -18%; left: -8%; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 70%, transparent) 0%, transparent 72%); }
+#appWindow { position: relative; z-index: 1; background-color: transparent !important; }
+.theme-card, .theme-elevated, .carousel-shell {
+  background-color: color-mix(in srgb, var(--bg-card) var(--g-alpha), transparent) !important;
+  backdrop-filter: blur(var(--g-blur)) saturate(145%);
+  -webkit-backdrop-filter: blur(var(--g-blur)) saturate(145%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10);
+}
+.g-range { width: 100%; accent-color: var(--accent); }
   </style>
 </head>
 <body class="h-screen overflow-hidden">
+  <div class="amb" aria-hidden="true"><i></i><i></i></div>
 
   <!-- Barra de contexto superior discreta -->
   <div id="ctxBar" class="hidden w-full max-w-[920px] mb-3 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px]" style="color: var(--text-muted);">
@@ -324,9 +339,12 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         <button type="button" data-tab="agenda" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap">
           Agenda
         </button>
+        <button type="button" data-tab="ajustes" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap">
+          Ajustes
+        </button>
         <button type="button" data-tab="actualizacion" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap flex items-center gap-1.5">
           <span>Actualización</span>
-          <span id="updateUnreadDot" class="w-1.5 h-1.5 rounded-full" style="background-color: var(--accent);"></span>
+          <span id="updateUnreadDot" class="hidden w-1.5 h-1.5 rounded-full" style="background-color: var(--accent);"></span>
         </button>
       </nav>
 
@@ -384,8 +402,13 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         <option value="conversar">Conversar</option>
       </select>
       <button type="button" data-ctl="listen" class="ctl-btn" title="Iniciar o detener la escucha"><span id="listenLabel">Micrófono</span></button>
+      <button type="button" data-ctl="copilot" class="ctl-btn" title="Modo Copiloto (Jurídico / Debate)"><span id="copilotLabel">Copiloto: off</span></button>
+      <button type="button" data-ctl="companion" class="ctl-btn" title="Modo Compañero de pantalla">Compañero</button>
       <button type="button" data-ctl="forget" class="ctl-btn" title="Limpiar la memoria de sesión">Olvidar</button>
+      <button type="button" data-ctl="undo_forget" id="btnUndoForget" class="ctl-btn hidden" title="Restaurar la memoria recién olvidada">Deshacer</button>
       <span class="ctl-sep"></span>
+      <button type="button" data-ctl="prompt" class="ctl-btn" title="Editar prompt del sistema (Ctrl+P)">Prompt</button>
+      <button type="button" data-ctl="paste" class="ctl-btn" title="Pegar imagen o captura del portapapeles">Pegar</button>
       <button type="button" id="btnHistorial" class="ctl-btn">Historial</button>
       <button type="button" id="btnReglas" class="ctl-btn">Mis reglas</button>
       <button type="button" id="btnApi" class="ctl-btn">API Keys</button>
@@ -445,6 +468,9 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
 
       <!-- VISTA 1: ASISTENTE CON CARRUSEL COMPACTO DE 7 MOTORES -->
       <div id="view-asistente" class="tab-view p-5 flex flex-col justify-between min-h-full fade-in gap-3.5">
+
+        <div id="kpiRow" class="grid grid-cols-2 lg:grid-cols-4 gap-2.5"><div class="theme-card rounded-xl px-3.5 py-3" style="border: 1px solid var(--border-hairline);"><p class="text-[11px]" style="color: var(--text-muted);">Consultas · 7 días</p><p id="kpiConsultas" class="text-[17px] font-semibold truncate" style="color: var(--text-primary);">…</p><p id="kpiConsultasDelta" class="text-[11px] truncate" style="color: var(--text-secondary);"></p></div><div class="theme-card rounded-xl px-3.5 py-3" style="border: 1px solid var(--border-hairline);"><p class="text-[11px]" style="color: var(--text-muted);">Procesos</p><p id="kpiProcesos" class="text-[17px] font-semibold truncate" style="color: var(--text-primary);">…</p><p id="kpiNovedades" class="text-[11px] truncate" style="color: var(--text-secondary);"></p></div><div class="theme-card rounded-xl px-3.5 py-3" style="border: 1px solid var(--border-hairline);"><p class="text-[11px]" style="color: var(--text-muted);">Portal Rama Judicial</p><p id="kpiPortal" class="text-[17px] font-semibold truncate" style="color: var(--text-primary);">…</p><p id="kpiRevision" class="text-[11px] truncate" style="color: var(--text-secondary);"></p></div><div class="theme-card rounded-xl px-3.5 py-3" style="border: 1px solid var(--border-hairline);"><p class="text-[11px]" style="color: var(--text-muted);">Motor activo</p><p id="kpiMotor" class="text-[17px] font-semibold truncate" style="color: var(--text-primary);">…</p><p id="kpiMotorSub" class="text-[11px] truncate" style="color: var(--text-secondary);"></p></div></div>
+        <div id="actividadBox" class="theme-card rounded-xl p-3 space-y-1.5" style="border: 1px solid var(--border-hairline);"></div>
 
         <!-- BLOQUE SUPERIOR: CARRUSEL DE MOTORES (82px) + BARRA METADATOS -->
         <div class="space-y-2">
@@ -570,6 +596,12 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         <div id="agendaList" class="space-y-2"></div>
       </div>
 
+      <div id="view-ajustes" class="tab-view hidden p-5 space-y-4 fade-in">
+        <div><h2 class="text-[14.5px] font-semibold" style="color: var(--text-primary);">Ajustes de vidrio y sonido</h2><p class="text-[12px]" style="color: var(--text-muted);">Se aplican al instante y se guardan en este equipo.</p></div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3"><div class="theme-card rounded-xl p-4 space-y-2.5" style="border: 1px solid var(--border-hairline);"><div class="flex justify-between text-[12px]"><span class="font-semibold" style="color: var(--text-primary);">Desenfoque</span><span id="valBlur" class="font-mono" style="color: var(--text-secondary);">24px</span></div><input id="sliderBlur" type="range" min="0" max="32" value="24" class="g-range" /></div><div class="theme-card rounded-xl p-4 space-y-2.5" style="border: 1px solid var(--border-hairline);"><div class="flex justify-between text-[12px]"><span class="font-semibold" style="color: var(--text-primary);">Opacidad del vidrio</span><span id="valOpacity" class="font-mono" style="color: var(--text-secondary);">56%</span></div><input id="sliderOpacity" type="range" min="25" max="88" value="56" class="g-range" /></div><div class="theme-card rounded-xl p-4 space-y-2.5" style="border: 1px solid var(--border-hairline);"><div class="flex justify-between text-[12px]"><span class="font-semibold" style="color: var(--text-primary);">Brillo ambiental</span><span id="valGlow" class="font-mono" style="color: var(--text-secondary);">28%</span></div><input id="sliderGlow" type="range" min="0" max="65" value="28" class="g-range" /></div><div class="theme-card rounded-xl p-4 space-y-2.5" style="border: 1px solid var(--border-hairline);"><div class="flex justify-between text-[12px]"><span class="font-semibold" style="color: var(--text-primary);">Volumen de sonidos</span><span id="valVol" class="font-mono" style="color: var(--text-secondary);">55%</span></div><input id="sliderVol" type="range" min="0" max="100" value="55" class="g-range" /></div></div>
+        <div class="flex flex-wrap gap-2"><button type="button" id="sndToggle" class="ctl-btn on">Sonidos táctiles: sí</button><button type="button" id="glassReset" class="ctl-btn">Restablecer</button></div>
+      </div>
+
       <div id="view-caso" class="tab-view hidden p-5 space-y-4 fade-in">
         <div id="casoBox" class="space-y-3"></div>
       </div>
@@ -582,13 +614,13 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
             <p class="text-[12.5px]" style="color: var(--text-secondary);">Ingresa los 23 dígitos del Código Único Nacional de Radicación para validar y desglosar cada segmento.</p>
           </div>
 
-          <!-- Input Radicado 23 dígitos -->
+          <!-- Input Radicado 23 dígitos o formato corto AAAA-CCCCC -->
           <div class="space-y-1.5">
             <div class="flex items-center justify-between">
-              <label for="radicadoInput" class="text-[12px] font-medium" style="color: var(--text-primary);">Número de Radicado (23 dígitos)</label>
+              <label for="radicadoInput" class="text-[12px] font-medium" style="color: var(--text-primary);">Número de Radicado (23 dígitos C.U.N.R. o corto AAAA-CCCCC)</label>
               <span id="digitCounter" class="font-mono text-[11px] px-2 py-0.5 rounded transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-muted); border: 1px solid var(--border-hairline);">0 / 23 dígitos</span>
             </div>
-            <input id="radicadoInput" type="text" inputmode="numeric" maxlength="23" placeholder="13001311000420260025000" class="theme-input w-full font-mono text-[13.5px] tracking-wider px-3.5 py-2.5 rounded-xl transition-colors duration-150" />
+            <input id="radicadoInput" type="text" maxlength="32" placeholder="13001311000420260025000 o 2026-00250" class="theme-input w-full font-mono text-[13.5px] tracking-wider px-3.5 py-2.5 rounded-xl transition-colors duration-150" />
           </div>
 
           <!-- Desglose estructural en vivo de los 7 segmentos -->
@@ -680,29 +712,21 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           <div class="grid grid-cols-2 gap-3">
             <div class="theme-elevated p-3 rounded-xl" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
               <span class="text-[11px] block" style="color: var(--text-muted);">Versión actual</span>
-              <span id="installedVersionDisplay" class="font-mono text-[13.5px] font-semibold" style="color: var(--text-primary);">v1.1.2 (Instalada)</span>
+              <span id="installedVersionDisplay" class="font-mono text-[13.5px] font-semibold" style="color: var(--text-primary);">Instalada</span>
             </div>
             <div class="theme-elevated p-3 rounded-xl" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
               <span class="text-[11px] block" style="color: var(--text-muted);">Release remoto</span>
-              <span class="font-mono text-[13.5px] font-semibold" style="color: var(--accent);">v1.1.3 (Disponible en GitHub)</span>
+              <span id="remoteVersionDisplay" class="font-mono text-[13.5px] font-semibold" style="color: var(--accent);">Sin consultar</span>
             </div>
           </div>
 
           <!-- Notas de cambios -->
           <div class="theme-elevated space-y-2 p-3.5 rounded-xl" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">
-            <span class="text-[11px] font-semibold uppercase tracking-wider block" style="color: var(--text-muted);">Notas de cambios · v1.1.3</span>
+            <span id="releaseNotesTitle" class="text-[11px] font-semibold uppercase tracking-wider block" style="color: var(--text-muted);">Estado de actualizaciones</span>
             <ul class="space-y-2 text-[12.5px]" style="color: var(--text-secondary);">
               <li class="flex items-start gap-2.5">
                 <span class="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0" style="background-color: var(--accent);"></span>
-                <span>Selector de 4 paletas (<strong style="color: var(--text-primary);">Obsidian, Nordic, Forest y Alabaster</strong>) sincronizado con hojas de estilo <span class="font-mono text-[12px]" style="color: var(--text-primary);">QSS</span> en PySide6.</span>
-              </li>
-              <li class="flex items-start gap-2.5">
-                <span class="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0" style="background-color: var(--accent);"></span>
-                <span>Carrusel compacto de 7 motores con control de nivel <span class="font-mono text-[12px]" style="color: var(--text-primary);">/razonamiento</span> y ejecución <span class="font-mono text-[12px]" style="color: var(--text-primary);">in-process</span> para GitHub Copilot SDK.</span>
-              </li>
-              <li class="flex items-start gap-2.5">
-                <span class="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0" style="background-color: var(--active-state);"></span>
-                <span>Verificación automática de integridad <span class="font-mono text-[12px]" style="color: var(--text-primary);">SHA-256</span> antes de reiniciar los módulos locales.</span>
+                <span>Pulsa «Buscar actualización» para comparar tu instalación local con el repositorio oficial en GitHub.</span>
               </li>
             </ul>
           </div>
@@ -730,7 +754,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
 
         <div class="pt-3 flex items-center justify-between text-[11px]" style="color: var(--text-muted);">
           <span>Sincronización automática vía GitHub Releases</span>
-          <span class="font-mono">Python 3.12.16 · PySide6</span>
+          <span id="runtimeInfoLabel" class="font-mono">PySide6 · GEMMA OS</span>
         </div>
       </div>
 
@@ -1105,7 +1129,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       const filtrados = procesos.filter(p => {
         const matchFilter =
           selectedFilter === 'Todos' ||
-          selectedFilter === 'Activos' ||
+          (selectedFilter === 'Activos' && p.activo !== false) ||
           (selectedFilter === 'Con novedad' && p.conNovedad);
 
         const matchQuery =
@@ -1242,25 +1266,37 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     }
 
     function validateRadicadoForm() {
-      const digits = radicadoInput.value.replace(/\D/g, '');
-      radicadoInput.value = digits;
+      const raw = radicadoInput.value.trim();
+      const digits = raw.replace(/\D/g, '');
+      const shortMatch = raw.match(/^((?:19|20)\d{2})\s*[-./]\s*(\d{1,5})(?:\s*[-./]\s*\d{2})?$/);
       const len = digits.length;
-      digitCounter.textContent = `${len} / 23 dígitos`;
-      updateRadicadoSegments(digits);
 
-      if (len === 23) {
+      if (len === 23 && !shortMatch) {
+        radicadoInput.value = digits;
+        updateRadicadoSegments(digits);
+        digitCounter.textContent = '23 / 23 dígitos (C.U.N.R.)';
+        digitCounter.style.backgroundColor = 'var(--active-soft)';
+        digitCounter.style.color = 'var(--active-state)';
+        digitCounter.style.borderColor = 'var(--active-border)';
+        radicadoInput.style.borderColor = 'var(--active-state)';
+      } else if (shortMatch) {
+        updateRadicadoSegments('-------------' + shortMatch[1] + shortMatch[2].padStart(5, '0') + '--');
+        digitCounter.textContent = `Formato corto (${shortMatch[1]}-${shortMatch[2].padStart(5, '0')})`;
         digitCounter.style.backgroundColor = 'var(--active-soft)';
         digitCounter.style.color = 'var(--active-state)';
         digitCounter.style.borderColor = 'var(--active-border)';
         radicadoInput.style.borderColor = 'var(--active-state)';
       } else {
+        updateRadicadoSegments(digits.slice(0, 23));
+        digitCounter.textContent = `${len} / 23 dígitos`;
         digitCounter.style.backgroundColor = 'var(--bg-elevated)';
         digitCounter.style.color = 'var(--text-muted)';
         digitCounter.style.borderColor = 'var(--border-hairline)';
         radicadoInput.style.borderColor = 'var(--border-hairline)';
       }
 
-      const isValid = len === 23 && despachoInput.value.trim().length > 2;
+      const radOk = (len === 23) || !!shortMatch;
+      const isValid = radOk && despachoInput.value.trim().length > 2;
       saveRadicadoBtn.disabled = !isValid;
       if (isValid) {
         saveRadicadoBtn.style.backgroundColor = 'var(--accent)';
@@ -1496,7 +1532,13 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         e.preventDefault();
         (isCompact ? compactCommandInput : commandInput).focus();
       } else if (e.key === 'Escape') {
-        setCompactMode(!isCompact);
+        const openModal = document.getElementById('gModal');
+        if (openModal) {
+          e.preventDefault();
+          openModal.remove();
+        } else {
+          setCompactMode(!isCompact);
+        }
       } else if (!isTyping && currentTab === 'asistente' && !isCompact) {
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
@@ -1705,8 +1747,10 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       if (d.local) versionPillText.textContent = 'v' + String(d.local).replace(/^v/i, '') + '';
       updateHeading.textContent = d.titulo || 'GEMMA OS';
       updateBadgeText.textContent = d.estado || '';
-      var spans = document.querySelectorAll('#view-actualizacion span.font-mono');
-      spans.forEach(function (s) { if (/Disponible en GitHub\)/.test(s.textContent)) s.textContent = d.remoto || 'Sin consultar'; });
+      var remSpan = document.getElementById('remoteVersionDisplay');
+      if (remSpan) remSpan.textContent = d.remoto || 'Sin consultar';
+      var rtSpan = document.getElementById('runtimeInfoLabel');
+      if (rtSpan && d.runtime) rtSpan.textContent = d.runtime;
       var ul = document.querySelector('#view-actualizacion ul');
       if (ul && d.notas) {
         ul.innerHTML = d.notas.map(function (n) {
@@ -1745,9 +1789,38 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   var applyOrig = window.applyTheme;
   window.applyTheme = function (k, n) { applyOrig(k, n); if (!iniciando) send({ a: 'tema', modo: k }); };
 
+  var compactOrig = window.setCompactMode;
+  window.setCompactMode = function (c) {
+    compactOrig(c);
+    var cb = document.getElementById('ctlBar');
+    if (cb) cb.classList.toggle('hidden', !!c);
+    send({ a: 'compacto', on: !!c });
+  };
+
   reasoningCyclerBtn.addEventListener('click', function () { send({ a: 'razon' }); });
   micBtn.addEventListener('click', function () { send({ a: 'ctl', n: 'listen' }); });
-  document.querySelectorAll('[data-ctl]').forEach(function (b) { b.addEventListener('click', function () { send({ a: 'ctl', n: b.dataset.ctl }); }); });
+  document.querySelectorAll('[data-ctl]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var ctl = b.dataset.ctl;
+      var undoBtn = document.getElementById('btnUndoForget');
+      if (ctl === 'forget' && undoBtn) undoBtn.classList.remove('hidden');
+      if (ctl === 'undo_forget' && undoBtn) undoBtn.classList.add('hidden');
+      send({ a: 'ctl', n: ctl });
+    });
+  });
+  [commandInput, compactCommandInput].forEach(function (inpEl) {
+    if (!inpEl) return;
+    inpEl.addEventListener('paste', function (ev) {
+      var items = (ev.clipboardData && ev.clipboardData.items) || [];
+      for (var k = 0; k < items.length; k++) {
+        if (items[k].kind === 'file') {
+          ev.preventDefault();
+          send({ a: 'ctl', n: 'paste' });
+          return;
+        }
+      }
+    });
+  });
   document.getElementById('fuenteSel').addEventListener('change', function (e) { send({ a: 'fuente', v: e.target.value }); });
   document.getElementById('btnHistorial').addEventListener('click', function () { send({ a: 'historial' }); });
   document.getElementById('btnReglas').addEventListener('click', function () { send({ a: 'reglas' }); });
@@ -1761,12 +1834,14 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   newRadicadoForm.addEventListener('submit', function (e) {
     e.preventDefault();
     var rad = radicadoInput.value.trim(), desp = despachoInput.value.trim();
-    if (rad.length !== 23 || !desp) return;
-    send({ a: 'registrar', rad: rad, despacho: desp, clase: claseSelect.value, partes: partesInput.value.trim() });
+    var digits = rad.replace(/\D/g, '');
+    var shortOk = /^((?:19|20)\d{2})\s*[-./]\s*(\d{1,5})(?:\s*[-./]\s*\d{2})?$/.test(rad);
+    if ((digits.length !== 23 && !shortOk) || !desp) return;
+    send({ a: 'registrar', rad: (digits.length === 23 && !shortOk) ? digits : rad, despacho: desp, clase: claseSelect.value, partes: partesInput.value.trim() });
     newRadicadoForm.reset();
     validateRadicadoForm();
-    switchTab('asistente');
-    showToast('Registrando radicado…', 'active');
+    switchTab('procesos');
+    showToast('Expediente registrado en Procesos', 'active');
   });
   installUpdateBtn.addEventListener('click', function () { send({ a: 'update_check' }); });
 
@@ -1827,6 +1902,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       cuerpo = '<div class="flex flex-wrap items-center gap-2">' +
         ['Todos', 'Providencias', 'Memoriales', 'Correos', 'Otros'].map(function (x) { return '<button type="button" data-cx="subsel" data-v="' + x + '" class="' + CBTN + '" style="' + (casoSubSel === x ? 'background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);' : CSTY) + '">' + x + '</button>'; }).join('') +
         '<button type="button" data-cx="agregar" class="' + CBTN + '" style="' + CSTY + '">Agregar archivos</button>' +
+        '<button type="button" data-cx="importar" class="' + CBTN + '" style="' + CSTY + '">Importar carpeta</button>' +
         '<button type="button" data-cx="carpeta" class="' + CBTN + '" style="' + CSTY + '">Abrir carpeta</button>' +
         '<input id="cfQ" type="text" placeholder="Buscar por nombre" value="' + esc(casoQ) + '" class="theme-input flex-1 min-w-[120px] text-[12.5px] px-3 py-1.5 rounded-lg" />' +
         '<button type="button" data-cx="buscar" class="' + CBTN + '" style="' + CSTY + '">Buscar</button></div>' +
@@ -1879,9 +1955,11 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     casoRad = rad; casoSub = 'resumen'; casoQ = ''; casoData = null;
     document.getElementById('casoBox').innerHTML = '';
     switchTab('caso');
+    send({ a: 'caso_activo', rad: rad });
     send({ a: 'caso_get', rad: rad });
   };
   window.gemmaPy.casoDatos = function (d) { if (d.rad === casoRad) { casoData = d; casoSel = {}; casoConfirmDel = false; renderCaso(); } };
+  window.gemmaPy.casoRefrescar = function (rad) { if (!rad || rad === casoRad) { if (casoRad) send({ a: 'caso_get', rad: casoRad, q: casoQ }); } };
   window.gemmaPy.agenda = function (l) { renderAgenda(l); };
   var sw2 = window.switchTab;
   window.switchTab = function (n) { sw2(n); if (n === 'agenda') send({ a: 'agenda_get', dias: 90 }); };
@@ -2027,6 +2105,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     else if (k === 'delsel') { if (Object.keys(casoSel).some(function (x) { return casoSel[x]; })) { casoConfirmDel = true; renderCaso(); } }
     else if (k === 'delno') { casoConfirmDel = false; renderCaso(); }
     else if (k === 'delyes') { send({ a: 'archivo_eliminar', rad: r, q: casoQ, rutas: Object.keys(casoSel).filter(function (x) { return casoSel[x]; }) }); casoConfirmDel = false; }
+    else if (k === 'importar') send({ a: 'importar_carpeta', rad: r });
     else if (k === 'agregar') send({ a: 'archivo_clasificar', rad: r, sub: casoSubSel === 'Todos' ? 'Otros' : casoSubSel });
     else if (k === 'carpeta') send({ a: 'carpeta_abrir', rad: r });
     else if (k === 'buscar') { casoQ = v('cfQ'); send({ a: 'caso_get', rad: r, q: casoQ }); }
@@ -2058,6 +2137,115 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     nb.addEventListener('click', function () { send({ a: 'agy_modelos' }); });
     ref.parentNode.insertBefore(nb, ref);
   })();
+
+  /* ---------- Vidrio y sonido ---------- */
+  var SoundFX = (function () {
+    var ctx = null, on = true, vol = 0.55;
+    function cx() {
+      if (!ctx) { var A = window.AudioContext || window.webkitAudioContext; if (A) ctx = new A(); }
+      if (ctx && ctx.state === 'suspended') ctx.resume();
+      return ctx;
+    }
+    function pop(f0, f1, dur, peak, delay) {
+      if (!on || vol <= 0.01) return;
+      var c = cx(); if (!c) return;
+      var t = c.currentTime + (delay || 0), o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak * vol, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + dur + 0.01);
+    }
+    return {
+      nav: function () { pop(240, 520, 0.036, 0.22); },
+      send: function () { pop(340, 620, 0.032, 0.18, 0); pop(460, 820, 0.038, 0.15, 0.045); },
+      set: function (o, v) { on = o; vol = v; }
+    };
+  })();
+  var GDEF = { blur: 24, op: 56, glow: 28, vol: 55, snd: true };
+  var G = Object.assign({}, GDEF);
+  try {
+    var gs = JSON.parse(localStorage.getItem('gemma_vidrio') || '{}');
+    Object.keys(GDEF).forEach(function (k) { if (gs && typeof gs[k] === typeof GDEF[k]) G[k] = gs[k]; });
+  } catch (e) {}
+  function gAplicar() {
+    var r = document.documentElement.style;
+    r.setProperty('--g-blur', G.blur + 'px');
+    r.setProperty('--g-alpha', G.op + '%');
+    r.setProperty('--g-glow', String(G.glow / 100));
+    var m = { sliderBlur: [G.blur, 'valBlur', 'px'], sliderOpacity: [G.op, 'valOpacity', '%'], sliderGlow: [G.glow, 'valGlow', '%'], sliderVol: [G.vol, 'valVol', '%'] };
+    Object.keys(m).forEach(function (id) {
+      var el = document.getElementById(id), lb = document.getElementById(m[id][1]);
+      if (el) el.value = m[id][0];
+      if (lb) lb.textContent = m[id][0] + m[id][2];
+    });
+    var b = document.getElementById('sndToggle');
+    if (b) { b.textContent = 'Sonidos táctiles: ' + (G.snd ? 'sí' : 'no'); b.classList.toggle('on', G.snd); }
+    SoundFX.set(G.snd, G.vol / 100);
+  }
+  function gGuardar() { try { localStorage.setItem('gemma_vidrio', JSON.stringify(G)); } catch (e) {} }
+  [['sliderBlur', 'blur'], ['sliderOpacity', 'op'], ['sliderGlow', 'glow'], ['sliderVol', 'vol']].forEach(function (p) {
+    var sEl = document.getElementById(p[0]);
+    if (sEl) sEl.addEventListener('input', function (e) { G[p[1]] = parseInt(e.target.value, 10); gAplicar(); gGuardar(); });
+  });
+  var sndEl = document.getElementById('sndToggle');
+  if (sndEl) sndEl.addEventListener('click', function () { G.snd = !G.snd; gAplicar(); gGuardar(); SoundFX.nav(); });
+  var rstEl = document.getElementById('glassReset');
+  if (rstEl) rstEl.addEventListener('click', function () { G = Object.assign({}, GDEF); gAplicar(); gGuardar(); showToast('Ajustes restablecidos', 'accent'); });
+  document.querySelectorAll('.tab-btn').forEach(function (b) { b.addEventListener('click', function () { SoundFX.nav(); }); });
+  var _cf = document.getElementById('commandForm');
+  if (_cf) _cf.addEventListener('submit', function () { SoundFX.send(); });
+  gAplicar();
+
+  /* ---------- Tarjetas con datos reales ---------- */
+  var kpiR = { c7: null, c14: 0, portal_ok: 0, portal_total: 0, revision: '', motor: {} };
+  function kpiSet(id, html) { var e = document.getElementById(id); if (e) e.innerHTML = html; }
+  function kpiFecha(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/.exec(s || '');
+    if (!m) return 'sin registro';
+    var d = new Date(), iso = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+    return (m[1] + '-' + m[2] + '-' + m[3] === iso ? 'hoy' : m[3] + '/' + m[2]) + ' ' + m[4];
+  }
+  function kpiRender() {
+    var nov = procesos.filter(function (p) { return p.conNovedad; });
+    kpiSet('kpiProcesos', String(procesos.length));
+    kpiSet('kpiNovedades', nov.length ? nov.length + ' con novedad (24 h)' : 'Sin novedades (24 h)');
+    if (kpiR.c7 !== null) {
+      kpiSet('kpiConsultas', String(kpiR.c7));
+      var dl = 'Sin semana previa para comparar';
+      if (kpiR.c14 > 0) { var pc = Math.round((kpiR.c7 - kpiR.c14) / kpiR.c14 * 100); dl = (pc >= 0 ? '+' : '') + pc + '% vs. semana anterior'; }
+      kpiSet('kpiConsultasDelta', esc(dl));
+    }
+    if (kpiR.portal_total) {
+      kpiSet('kpiPortal', kpiR.portal_ok + ' de ' + kpiR.portal_total);
+      kpiSet('kpiRevision', 'consultados sin error · ' + esc(kpiFecha(kpiR.revision)));
+    } else { kpiSet('kpiPortal', 'Sin datos'); kpiSet('kpiRevision', 'Aún no hay revisiones'); }
+    var m = kpiR.motor || {};
+    kpiSet('kpiMotor', esc(m.nombre || '—'));
+    kpiSet('kpiMotorSub', m.pausa ? '<span style="color: var(--danger);">En pausa · vuelve en ' + esc(m.pausa) + '</span>' :
+      '~' + Number(m.tokens || 0).toLocaleString('es-CO') + ' tokens · ' + (m.peticiones || 0) + ' consultas en la sesión');
+    var box = document.getElementById('actividadBox');
+    if (box) {
+      box.innerHTML = '<p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Actividad reciente</p>' +
+        (nov.length ? nov.slice(0, 4).map(function (p) {
+          return '<div data-act="' + esc(p.radicado) + '" class="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg cursor-pointer" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
+            '<div class="min-w-0"><p class="text-[12px] truncate" style="color: var(--text-primary);">' + esc(p.partes || formatRadicado(p.radicado)) + '</p>' +
+            '<p class="text-[11px] truncate" style="color: var(--text-muted);">' + esc(p.actuacion || '') + '</p></div>' +
+            '<span class="text-[10.5px] font-mono shrink-0" style="color: var(--active-state);">' + esc(p.fecha || '') + '</span></div>';
+        }).join('') : '<p class="text-[12px]" style="color: var(--text-muted);">Sin novedades en las últimas 24 horas.</p>');
+    }
+  }
+  window.gemmaPy.resumen = function (d) { kpiR = d; kpiRender(); };
+  var _pp = window.gemmaPy.procesos;
+  window.gemmaPy.procesos = function (l) { _pp(l); kpiRender(); send({ a: 'resumen' }); };
+  var _aa = window.gemmaPy.addAssistant, _kt = null;
+  window.gemmaPy.addAssistant = function (t, f) { _aa(t, f); clearTimeout(_kt); _kt = setTimeout(function () { send({ a: 'resumen' }); }, 800); };
+  var sw3 = window.switchTab;
+  window.switchTab = function (n) { sw3(n); if (n === 'asistente') send({ a: 'resumen' }); };
+  var actBox = document.getElementById('actividadBox');
+  if (actBox) actBox.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-act]'); if (el) window.abrirFicha(el.dataset.act);
+  });
+  kpiRender();
 
   send({ a: 'listo' });
 })();

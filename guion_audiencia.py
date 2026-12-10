@@ -13,7 +13,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
 RUTA_PERFIL = os.path.join(BASE, "perfil_abogado.json")
 RUTA_PLANTILLA = os.path.join(BASE, "plantilla_usb.docx")
-CARPETA_AUDIENCIAS = os.path.expanduser("~/Documentos/Asistente-v1/Audiencias")
+CARPETA_AUDIENCIAS = os.path.expanduser("~/Documentos/Asistente/Audiencias")
 
 def _norm(txt):
     s = unicodedata.normalize("NFD", (txt or "").lower())

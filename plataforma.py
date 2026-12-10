@@ -9,6 +9,36 @@ import tempfile
 ES_WIN = sys.platform.startswith("win")
 ES_MAC = sys.platform == "darwin"
 ES_LINUX = sys.platform.startswith("linux")
+RAIZ_APP = os.path.dirname(os.path.abspath(__file__))
+SOCKET_IPC = "gemma-os-ipc"
+
+
+def carpeta_asistente(*partes):
+    """Carpeta única de documentos del usuario (~/Documentos/Asistente, o ~/Documents/Asistente en Win/macOS en inglés)."""
+    base = os.environ.get("GEMMA_DOCS_DIR") or os.environ.get("GEMMA_CASOS_DIR")
+    if not base:
+        doc_es = os.path.expanduser("~/Documentos")
+        doc_en = os.path.expanduser("~/Documents")
+        if (ES_WIN or ES_MAC) and not os.path.isdir(doc_es) and os.path.isdir(doc_en):
+            base = os.path.join(doc_en, "Asistente")
+        else:
+            base = os.path.join(doc_es, "Asistente")
+    return os.path.join(base, *partes) if partes else base
+
+
+def ruta_estado(nombre):
+    """Ruta de estado interno dentro de GEMMA-OS (aislada de ~/avatar y ~/.avatar_*)."""
+    return os.path.join(RAIZ_APP, nombre)
+
+
+def python_app():
+    """Ejecutable Python del entorno virtual de GEMMA-OS (.venv -> venv -> sys.executable)."""
+    sub = ("Scripts", "python.exe") if ES_WIN else ("bin", "python")
+    for carpeta in (".venv", "venv"):
+        cand = os.path.join(RAIZ_APP, carpeta, *sub)
+        if os.path.isfile(cand):
+            return cand
+    return sys.executable
 
 
 def _detectar_chromeos():
@@ -79,8 +109,20 @@ def notificar(titulo, cuerpo="", urgente=False, app="Asistente"):
                 **_SILENCIO
             )
         elif ES_WIN:
-            # Sin dependencias extra: se muestra en consola.
-            print("[notificación] %s: %s" % (titulo, cuerpo), flush=True)
+            mostrado = False
+            try:
+                from PySide6.QtWidgets import QApplication, QSystemTrayIcon
+                app_qt = QApplication.instance()
+                if app_qt is not None:
+                    for obj in app_qt.children():
+                        if isinstance(obj, QSystemTrayIcon) and obj.isVisible():
+                            obj.showMessage(titulo, cuerpo, QSystemTrayIcon.MessageIcon.Information, 6000)
+                            mostrado = True
+                            break
+            except Exception:
+                pass
+            if not mostrado and sys.stdout is not None:
+                print("[notificación] %s: %s" % (titulo, cuerpo), flush=True)
         elif shutil.which("notify-send"):
             nivel = "critical" if urgente else "normal"
             subprocess.Popen(

@@ -13,8 +13,8 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
 RUTA_PERFIL = os.path.join(BASE, "perfil_abogado.json")
 RUTA_PLANTILLA = os.path.join(BASE, "plantilla_usb.docx")
-CARPETA_DESCARGAS = os.path.expanduser("~/Documentos/Asistente-v1/Descargas_Rama")
-CARPETA_MEMORIALES = os.path.expanduser("~/Documentos/Asistente-v1/Memoriales")
+CARPETA_DESCARGAS = os.path.expanduser("~/Documentos/Asistente/Descargas_Rama")
+CARPETA_MEMORIALES = os.path.expanduser("~/Documentos/Asistente/Memoriales")
 
 ORDINALES = [
     "PRIMERO", "SEGUNDO", "TERCERO", "CUARTO", "QUINTO", "SEXTO",

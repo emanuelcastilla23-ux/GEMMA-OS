@@ -17,13 +17,13 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 URL = "https://api.anthropic.com/v1/messages"
 VERSION_API = "2023-06-01"
 
-# Nombres de modelo tomados de la información disponible; confírmalos en la
-# consola de Anthropic si alguno falla con error 404.
+# IDs oficiales de la API Messages de Anthropic (con respaldo automático si una cuenta aún no tiene 4-6).
 MODELOS = {
-    "opus": "claude-opus-5-5",
-    "sonnet": "claude-sonnet-5-5",
-    "haiku": "claude-haiku-5-5",
+    "opus": "claude-opus-4-6",
+    "sonnet": "claude-sonnet-4-6",
+    "haiku": "claude-haiku-4-5",
 }
+_RESPALDO_SONNET = "claude-sonnet-4-5-20250929"
 MODELO_POR_DEFECTO = os.environ.get("CLAUDE_MODELO") or MODELOS["sonnet"]
 
 
@@ -80,6 +80,8 @@ def responder(texto, sistema="", modelo=None, max_tokens=4096, timeout=90, _sin_
         detalle = e.read().decode("utf-8", "replace")[:300]
         if e.code == 400 and "temperature" in detalle.lower() and not _sin_temperatura:
             return responder(texto, sistema, modelo, max_tokens, timeout, _sin_temperatura=True)
+        if e.code == 404 and (modelo or MODELO_POR_DEFECTO) != _RESPALDO_SONNET:
+            return responder(texto, sistema, _RESPALDO_SONNET, max_tokens, timeout, _sin_temperatura=_sin_temperatura)
         raise RuntimeError("Claude API " + str(e.code) + ": " + detalle) from None
     except urllib.error.URLError as e:
         raise RuntimeError("No pude conectar con la API de Claude: " + str(e.reason)) from None

@@ -234,24 +234,18 @@ class _SettingsPanel(QFrame):
 
         model_row = QHBoxLayout()
         model_row.addWidget(QLabel("Modelo Antigravity"))
-        model_group = QButtonGroup(self)
-        model_group.setExclusive(True)
-        for model in ("gemini-3.8-flash", "hydrogen"):
-            button = QPushButton(model)
-            button.setCheckable(True)
-            model_group.addButton(button)
-            button.clicked.connect(
-                lambda checked, value=model: self._choose_antigravity_model(value, checked)
-            )
-            setattr(window, "antigravity_" + model.replace("-", "_").replace(".", "_"), button)
-            model_row.addWidget(button)
+        choose_agy = QPushButton("Elegir modelo…")
+        choose_agy.setCursor(Qt.CursorShape.PointingHandCursor)
+        choose_agy.clicked.connect(lambda: window._call("antigravity_model"))
+        model_row.addWidget(choose_agy)
+        model_row.addStretch()
         layout.addLayout(model_row)
 
-        uninstall = QPushButton("Desinstalar GEMMA OS")
-        uninstall.setCursor(Qt.CursorShape.PointingHandCursor)
-        uninstall.clicked.connect(window._confirm_uninstall)
-        uninstall.setStyleSheet("text-align:left;color:#F43F5E;border:0;padding:5px")
-        layout.addWidget(uninstall)
+        folder_btn = QPushButton("Abrir carpeta de documentos")
+        folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        folder_btn.clicked.connect(window._open_docs_folder)
+        folder_btn.setStyleSheet("text-align:left;color:#38BDF8;border:0;padding:5px")
+        layout.addWidget(folder_btn)
 
     @staticmethod
     def _section(layout, title):
@@ -278,6 +272,11 @@ class _SettingsPanel(QFrame):
     def _temperature_changed(self, value):
         temperature = value / 100
         self.window.temas.set_temperatura(temperature)
+        try:
+            import temperatura as _temp_mod
+            _temp_mod.fijar_equilibrada(temperature)
+        except Exception:
+            pass
         self.temp_label.setText(f"TEMPERATURA · {temperature:.2f}")
 
     def _toggle_sounds(self, enabled):
@@ -443,10 +442,12 @@ class EditorialAvatarWindow(QMainWindow):
         self.version_badge.setToolTip("Versión oficial de GEMMA OS")
         self.history_button = BotonGlowHUD("Historial")
         self.rules_button = BotonGlowHUD("Mis reglas")
+        self.settings_button = BotonGlowHUD("Ajustes")
         self.api_keys_button = BotonGlowHUD("API Keys")
         self.clear_button = BotonGlowHUD("Limpiar", "peligro")
         self.history_button.setFixedWidth(62)
         self.rules_button.setFixedWidth(72)
+        self.settings_button.setFixedWidth(60)
         self.api_keys_button.setFixedWidth(62)
         self.clear_button.setFixedWidth(52)
         for widget in (self.aura, self.title, self.greeting):
@@ -461,6 +462,7 @@ class EditorialAvatarWindow(QMainWindow):
         for widget in (
             self.history_button,
             self.rules_button,
+            self.settings_button,
             self.api_keys_button,
             self.clear_button,
         ):
@@ -468,6 +470,7 @@ class EditorialAvatarWindow(QMainWindow):
         head.addLayout(header_actions)
         self.history_button.clicked.connect(self._toggle_history)
         self.rules_button.clicked.connect(self._toggle_rules)
+        self.settings_button.clicked.connect(self._toggle_settings)
         self.api_keys_button.clicked.connect(
             lambda: self._call("configure_engine", self.current_engine_mode())
         )
@@ -505,6 +508,12 @@ class EditorialAvatarWindow(QMainWindow):
         self.forget_button = self._private_button(
             "Olvidar", "Limpiar la memoria de sesión", "forget", checkable=False
         )
+        self.companion_button = self._private_button(
+            "Compañero", "Activar o desactivar modo Compañero de pantalla", "companion"
+        )
+        self.copilot_button = self._private_button(
+            "Copiloto: off", "Configurar Copiloto (Jurídico / Debate)", "copilot"
+        )
         for _btn, _nombre, _activo in (
             (self.active_button, "activo", False),
             (self.voice_button, "voz", False),
@@ -523,6 +532,8 @@ class EditorialAvatarWindow(QMainWindow):
             self.system_mode,
             self.mic_button,
             self.forget_button,
+            self.companion_button,
+            self.copilot_button,
         ):
             controls.addWidget(button)
         for _btn, _minimum_width in (
@@ -727,6 +738,7 @@ class EditorialAvatarWindow(QMainWindow):
             "active": (self.active_button, "Activo", "activo"),
             "voice": (self.voice_button, "Voz", "voz"),
             "mira": (self.mira_button, "Mira", "mira"),
+            "companion": (self.companion_button, "Compañero", None),
         }
         control = controls.get(name)
         if control is None:
@@ -736,10 +748,18 @@ class EditorialAvatarWindow(QMainWindow):
         if button.isCheckable():
             button.setChecked(bool(active))
         if name != "mira":
-            button.setText(title)
-        button.setIcon(obtener_icono_hud(icono, bool(active)))
-        button.setIconSize(QSize(18, 18))
+            button.setText(label or title)
+        if icono:
+            button.setIcon(obtener_icono_hud(icono, bool(active)))
+            button.setIconSize(QSize(18, 18))
         button.blockSignals(False)
+
+    def set_copilot(self, active, specialty="juridico"):
+        texto = "Debate" if "debate" in str(specialty).lower() else "Jurídico"
+        self.copilot_button.blockSignals(True)
+        self.copilot_button.setChecked(bool(active))
+        self.copilot_button.setText("Copiloto: " + (texto if active else "off"))
+        self.copilot_button.blockSignals(False)
 
     def set_listening(self, active):
         self.mic_button.blockSignals(True)
@@ -790,9 +810,7 @@ class EditorialAvatarWindow(QMainWindow):
         mode = self._mode_for_label(label)
         if not mode or mode == self._engine_current_mode:
             return
-        self._engine_current_mode = mode
-        self.engine.index = self.engine.findData(mode)
-        self._update_engine_display(mode)
+        self.set_engine(mode, animated=True)
         self.sonidos.tocar("abrir")
         self._call("engine", mode)
         motor_label = self._label_by_mode.get(mode, mode)
@@ -860,8 +878,16 @@ class EditorialAvatarWindow(QMainWindow):
     def _ask_clear(self):
         self.confirm_sheet.setVisible(True)
 
-    def _confirm_uninstall(self):
-        self.uninstall_sheet.setVisible(True)
+    def _toggle_settings(self):
+        self.settings_panel.setVisible(True)
+        self.settings_panel.alternar()
+        self.sonidos.tocar("abrir")
+
+    def _open_docs_folder(self):
+        import plataforma
+        carpeta = plataforma.carpeta_asistente()
+        os.makedirs(carpeta, exist_ok=True)
+        plataforma.abrir(carpeta)
 
     def _uninstall(self):
         choice = QMessageBox(self)
@@ -1300,6 +1326,8 @@ class EditorialAvatarWindow(QMainWindow):
             self.mira_button,
             self.mic_button,
             self.forget_button,
+            self.companion_button,
+            self.copilot_button,
         ):
             button.setFont(crear_fuente_mac(8, QFont.Weight.DemiBold, 98.0))
             button.setStyleSheet(
@@ -1335,6 +1363,7 @@ class EditorialAvatarWindow(QMainWindow):
         for button in (
             self.history_button,
             self.rules_button,
+            self.settings_button,
             self.api_keys_button,
             self.clear_button,
         ):

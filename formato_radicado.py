@@ -1,11 +1,10 @@
-"""Fija cómo publica cada juzgado el radicado: largo, corto o auto.
+"""Fija cómo publica cada juzgado el radicado: largo, corto, auto o todo.
 Uso: python3 formato_radicado.py                      (lista los formatos actuales)
      python3 formato_radicado.py corto "nombre o radicado"
 """
 import json
 import os
 import re
-import shutil
 import sys
 import unicodedata
 
@@ -24,11 +23,11 @@ def main(a):
     if len(a) < 2:
         for p in procs:
             print("%-6s %s  %s" % (p.get("formato", "auto"), re.sub(r"\D", "", str(p.get("radicado", ""))), p.get("nombre", "")))
-        print("Uso: python3 formato_radicado.py largo|corto|auto <nombre o radicado>")
+        print("Uso: python3 formato_radicado.py largo|corto|auto|todo <nombre o radicado>")
         return
     fmt = a[0].lower()
     if fmt not in VALIDOS:
-        print("El formato debe ser largo, corto o auto.")
+        print("El formato debe ser largo, corto, auto o todo.")
         return
     q = _n(" ".join(a[1:])).strip()
     qd = re.sub(r"\D", "", q)
@@ -38,10 +37,11 @@ def main(a):
         for p in hit:
             print("  -", p.get("nombre", ""))
         return
-    shutil.copy2(RUTA, RUTA + ".bak_formato")
     hit[0]["formato"] = fmt
-    with open(RUTA, "w", encoding="utf-8") as f:
+    tmp = RUTA + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(datos, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, RUTA)
     print("Listo: %s -> %s" % (hit[0].get("nombre", ""), fmt))
 
 

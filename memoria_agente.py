@@ -139,7 +139,9 @@ def asegurar_servidor(esperar=90):
     if disponible():
         return True
     ruta = _ruta_agentmemory()
-    comando = [ruta] if ruta else ["npx", "-y", "@agentmemory/agentmemory@latest"]
+    if not ruta:
+        return False
+    comando = [ruta]
     print("[avatar] memoria: arrancando agentmemory...", file=sys.stderr, flush=True)
     try:
         proceso = subprocess.Popen(comando, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -159,8 +161,6 @@ def asegurar_servidor(esperar=90):
 
 
 def iniciar_en_segundo_plano():
+    if os.environ.get("AGENTMEMORY_NO_AUTOSTART"):
+        return
     threading.Thread(target=asegurar_servidor, daemon=True).start()
-
-
-if not os.environ.get("AGENTMEMORY_NO_AUTOSTART"):
-    iniciar_en_segundo_plano()

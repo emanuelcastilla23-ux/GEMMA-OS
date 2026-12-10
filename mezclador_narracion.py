@@ -5,7 +5,7 @@ from datetime import datetime
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 CARPETA_AMBIENTES = os.path.join(BASE, "ambientes")
-CARPETA_SALIDA = os.path.expanduser("~/Documentos/Asistente-v1/Audios_Narrados")
+CARPETA_SALIDA = os.path.expanduser("~/Documentos/Asistente/Audios_Narrados")
 
 def _norm(txt):
     s = unicodedata.normalize("NFD", (txt or "").lower())
@@ -19,7 +19,7 @@ def _buscar_bin(nombre):
     for extra in (
         os.path.expanduser(f"~/.local/bin/{nombre}"),
         os.path.join(BASE, f".venv/bin/{nombre}"),
-        os.path.expanduser(f"~/ia-voz-env/bin/{nombre}"),
+        os.path.join(os.path.dirname(sys.executable), nombre),
         f"/usr/bin/{nombre}",
     ):
         if os.path.exists(extra):
@@ -65,7 +65,7 @@ def _preparar_ambiente(ffmpeg_bin, tmp_dir, duracion_seg, t_norm):
                 return p
         return pistas[0]
 
-    # Sintetizar atmósfera realista de lluvia nocturna con ffmpeg si aún no hay archivos en ~/avatar/ambientes
+    # Sintetizar atmósfera realista de lluvia nocturna con ffmpeg si aún no hay archivos en ~/GEMMA-OS/ambientes
     amb_wav = os.path.join(tmp_dir, "lluvia_sintetica.wav")
     total_dur = max(duracion_seg + 4.0, 8.0)
     filtro = (
@@ -182,7 +182,7 @@ def interceptar_chat(texto):
         f"Listo. Generé y mezclé la narración con pista ambiental de fondo:\n"
         f"- Voz: {res['voz']} | Duración: {res['duracion_seg']} s\n"
         f"- Archivo MP3: {res['archivo_mp3']}\n"
-        f"(Puedes guardar tus propias pistas .mp3/.wav en ~/avatar/ambientes/ para usarlas automáticamente)."
+        f"(Puedes guardar tus propias pistas .mp3/.wav en ~/GEMMA-OS/ambientes/ para usarlas automáticamente)."
     )
 
 if __name__ == "__main__":

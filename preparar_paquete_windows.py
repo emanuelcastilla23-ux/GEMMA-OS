@@ -17,7 +17,31 @@ RAIZ = Path(__file__).resolve().parent
 RUNTIME = RAIZ / "runtime"
 TMP = RUNTIME / "_tmp"
 PY_VER = "3.12.10"
-EXCLUIR = {".git", ".venv", "venv", "__pycache__", "_tmp", ".freebuff"}
+EXCLUIR = {".git", ".venv", "venv", "__pycache__", "_tmp", ".freebuff", "historial", "transcripciones"}
+EXT_CODIGO = {".py", ".pyw", ".html", ".bat", ".command", ".sh", ".ps1", ".vbs", ".css", ".js", ".woff2", ".png", ".ico", ".icns", ".svg", ".wav"}
+EXACTOS_CODIGO = {"VERSION", "requirements.txt", "perfil_abogado.example.json"}
+
+
+def incluir_en_paquete(rel: Path, versionados: set) -> bool:
+    """Decide si un archivo entra al paquete Windows: incluye módulos nuevos y bloquea datos personales."""
+    if not rel.parts:
+        return False
+    if rel.parts[0] == "runtime":
+        return "_tmp" not in rel.parts
+    if set(rel.parts) & EXCLUIR:
+        return False
+    n = rel.name
+    if n.endswith((".log", ".lock")) or ".bak" in n or n.startswith((".env", ".estado_", ".consulta_", "parche_", "aplicar_", "cola_", "alerta_")):
+        return False
+    if n in {"GEMMA-OS-Windows.zip", "radicados.json"} or n.endswith("_demo.py"):
+        return False
+    if n.endswith(".json") and n not in EXACTOS_CODIGO:
+        return False
+    if rel.as_posix() in versionados:
+        return True
+    if rel.parts[0] in {"assets", "instalador", "ui_editorial"} or len(rel.parts) == 1:
+        return rel.suffix.lower() in EXT_CODIGO or n in EXACTOS_CODIGO
+    return False
 
 
 def bajar(url: str, destino: Path) -> None:
@@ -79,13 +103,10 @@ def empaquetar() -> None:
     print(f"Creando {salida.name}...")
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(RAIZ.rglob("*")):
+            if p == salida or not p.is_file():
+                continue
             rel = p.relative_to(RAIZ)
-            if p == salida or not p.is_file() or (rel.parts[0] != "runtime" and set(rel.parts) & EXCLUIR):
-                continue
-            if rel.parts[0] != "runtime" and rel.as_posix() not in versionados:
-                continue
-            n = rel.name
-            if n.endswith(".log") or ".bak" in n or n in {".env", "GEMMA-OS-Windows.zip"}:
+            if not incluir_en_paquete(rel, versionados):
                 continue
             zf.write(p, Path("GEMMA-OS") / rel)
         zf.writestr("GEMMA-OS/radicados.json", '{"procesos": []}\n')

@@ -9,9 +9,10 @@ numpy==2.5.4
 PyYAML==6.0.3
 python-dotenv==1.2.4
 
-# Voz (transcripción local)
+# Voz (transcripción local y síntesis TTS)
 faster-whisper==1.2.1
 SpeechRecognition
+edge-tts
 
 # Discord
 py-cord==2.8.1

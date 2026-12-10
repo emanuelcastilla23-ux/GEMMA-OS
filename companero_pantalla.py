@@ -554,7 +554,7 @@ def responder_mirando_pantalla(texto):
             pregunta_directa=texto,
         )
         if not resp or resp.upper() == "SILENCIO":
-            return "Estoy mirando tu pantalla, pero el motor de visión no devolvió texto (revisa ~/avatar/companero_debug.log)."
+            return "Estoy mirando tu pantalla, pero el motor de visión no devolvió texto (revisa ~/GEMMA-OS/companero_debug.log)."
         hist = est.get("historial") or []
         hist.append({"hora": datetime.now().strftime("%H:%M:%S"), "comentario": resp})
         est["historial"] = hist[-15:]

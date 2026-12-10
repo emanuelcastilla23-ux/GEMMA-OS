@@ -136,26 +136,10 @@ class ReproductorSonidosHUD:
 
 
 if __name__ == "__main__":
-    destino = os.path.expanduser("~/gemma-os-public/assets/sonidos")
+    destino = resolver_ruta_asset(os.path.join("assets", "sonidos"))
     generados = generar_paquete_sonidos(destino)
     print("Sonidos generados:", list(generados.keys()))
 
-# Alias de compatibilidad para reproducción de eventos
-def _reproducir_seguro(self, evento: str = '') -> None:
-    for nombre in ('sonar_evento', 'tocar_evento', 'play_evento', 'reproducir_sonido'):
-        fn = getattr(self, nombre, None)
-        if callable(fn):
-            try:
-                fn(evento)
-                return
-            except TypeError:
-                try:
-                    fn()
-                    return
-                except Exception:
-                    pass
-            except Exception:
-                pass
 
-if not hasattr(ReproductorSonidosHUD, 'reproducir'):
-    ReproductorSonidosHUD.reproducir = _reproducir_seguro
+if not hasattr(ReproductorSonidosHUD, "reproducir"):
+    ReproductorSonidosHUD.reproducir = ReproductorSonidosHUD.tocar

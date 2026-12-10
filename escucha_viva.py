@@ -4,8 +4,10 @@ import re
 import time
 import zipfile
 
+import plataforma
+
 CARPETA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "transcripciones")
-ARCHIVO = os.path.expanduser("~/.avatar_escucha_activa")
+ARCHIVO = plataforma.ruta_estado(".estado_escucha_activa")
 MAX_NORMAL = 8000      # caracteres de lo ultimo que se oyo (escucha en curso)
 MAX_TODO = 40000       # cuando pides un resumen de todo (escucha en curso)
 MAX_SESION = 15000     # escucha ya terminada, pregunta normal
@@ -31,7 +33,7 @@ def activa():
     # Por defecto esta encendida; se recuerda lo que elijas
     if _estado["on"] is None:
         try:
-            with open(ARCHIVO) as f:
+            with open(ARCHIVO, encoding="utf-8") as f:
                 _estado["on"] = f.read().strip() != "off"
         except Exception:
             _estado["on"] = True
@@ -41,7 +43,7 @@ def activa():
 def alternar():
     _estado["on"] = not activa()
     try:
-        with open(ARCHIVO, "w") as f:
+        with open(ARCHIVO, "w", encoding="utf-8") as f:
             f.write("on" if _estado["on"] else "off")
     except Exception:
         pass

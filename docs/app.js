@@ -514,7 +514,7 @@ return {
           `[DEMO] Consulta derivada desde radicado de 23 dígitos en radicados.json:\n` +
           `• Portal: publicacionesprocesales.ramajudicial.gov.co\n` +
           `• Filtros: depto=BOLÍVAR · muni=CARTAGENA · desp=130013110007\n` +
-          `• Acción: descarga automática del último auto en PDF hacia ~/Documentos/Asistente-v1/Descargas_Rama/`
+          `• Acción: descarga automática del último auto en PDF hacia ~/Documentos/Asistente/Descargas_Rama/`
       };
     }
 

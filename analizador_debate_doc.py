@@ -24,9 +24,9 @@ def _buscar_archivo(nombre):
         os.path.join(BASE, "transcripciones"),
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "transcripciones"),
         os.path.expanduser("~/Documentos"),
-        os.path.expanduser("~/Documentos/Asistente-v1"),
-        os.path.expanduser("~/Documentos/Asistente-v1/Debates"),
-        os.path.expanduser("~/Documentos/Asistente-v1/transcripciones"),
+        os.path.expanduser("~/Documentos/Asistente"),
+        os.path.expanduser("~/Documentos/Asistente/Debates"),
+        os.path.expanduser("~/Documentos/Asistente/transcripciones"),
         os.path.expanduser("~/Descargas"),
         "/tmp",
     ]
@@ -35,7 +35,7 @@ def _buscar_archivo(nombre):
         if os.path.exists(cand):
             return cand
     # búsqueda recursiva en carpetas clave
-    for raiz in (os.path.expanduser("~/Documentos/Asistente-v1"), BASE, os.path.expanduser("~/Documentos")):
+    for raiz in (os.path.expanduser("~/Documentos/Asistente"), BASE, os.path.expanduser("~/Documentos")):
         try:
             for dirpath, _, files in os.walk(raiz):
                 if bn in files:

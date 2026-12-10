@@ -4,7 +4,7 @@ from datetime import date, datetime
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA = os.path.join(BASE, "estado_motores.json")
-MOTORES = ["Auto", "Claude", "Codex", "Gemini", "DeepSeek", "OpenCode", "GitHub Copilot", "Ollama", "Antigravity", "Debate", "Stockfish"]
+MOTORES = ["Auto", "Claude", "Codex", "Gemini", "DeepSeek", "OpenCode", "GitHub Copilot", "Ollama", "Antigravity", "Themis", "Debate", "Stockfish"]
 MOTORES_LOCALES = {"Ollama", "Stockfish"}
 _VACIO = {
     "tokens_entrada": 0, "tokens_salida": 0, "tokens_totales": 0,
@@ -23,6 +23,7 @@ def normalizar_motor(nombre):
     if "copilot" in n: return "GitHub Copilot"
     if "llama" in n or "ollama" in n: return "Ollama"
     if "antigravity" in n: return "Antigravity"
+    if "themis" in n: return "Themis"
     if "debate" in n: return "Debate"
     if "stockfish" in n: return "Stockfish"
     return "Auto"

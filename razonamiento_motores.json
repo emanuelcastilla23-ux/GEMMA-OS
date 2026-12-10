@@ -1,3 +1,6 @@
 {
-  "antigravity": "medium"
+  "antigravity": "medium",
+  "codex": "medium",
+  "opencode": "medium",
+  "copilot": "medium"
 }

@@ -8,7 +8,7 @@ RUTA_CACHE_IA = os.path.join(BASE, "cache_redaccion_ia.json")
 RUTA_CONOCIMIENTO = os.path.join(BASE, "conocimiento_integral.json")
 RUTA_RADICADOS = os.path.join(BASE, "radicados.json")
 RUTA_TERMINOS = os.path.join(BASE, "terminos.json")
-RUTA_BITACORA = os.path.expanduser("~/Documentos/Asistente-v1/Bitacora/bitacora_gestion.json")
+RUTA_BITACORA = os.path.expanduser("~/Documentos/Asistente/Bitacora/bitacora_gestion.json")
 
 _LOCK = threading.RLock()
 
@@ -586,7 +586,7 @@ def evaluar_estrategia_procesos(procesos):
     ahora_ts = time.time()
     ultimo_ts = float(pi.get("ultimo_chequeo_ts", 0.0))
     antiguedad_seg = ahora_ts - ultimo_ts
-    ruta_excel_fija = os.path.expanduser("~/Documentos/Asistente-v1/Informes_Rama/Publicaciones_Procesales_USB.xlsx")
+    ruta_excel_fija = os.path.expanduser("~/Documentos/Asistente/Informes_Rama/Publicaciones_Procesales_USB.xlsx")
     excel_previo = pi.get("ultimo_excel_listo", "")
     if (not excel_previo or not os.path.exists(excel_previo)) and os.path.exists(ruta_excel_fija):
         excel_previo = ruta_excel_fija

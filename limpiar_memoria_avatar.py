@@ -5,7 +5,7 @@ import shutil
 import sys
 import time
 
-RUTA = os.path.join(os.environ.get("AVATAR_DIR") or os.path.expanduser("~/avatar"), "memoria.json")
+RUTA = os.path.join(os.environ.get("AVATAR_DIR") or os.path.dirname(os.path.abspath(__file__)), "memoria.json")
 
 # Frases típicas de las respuestas que dicen "no tengo acceso al audio / a lo que se habló"
 PATRON = re.compile(

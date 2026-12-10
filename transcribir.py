@@ -19,8 +19,8 @@ def usar_venv_del_avatar():
         os.environ["TRANSCRIBIR_EN_VENV"] = "1"
         os.execv(VENV_PY, [VENV_PY] + sys.argv)
     print("Falta faster-whisper. Crea el entorno con:", file=sys.stderr)
-    print("  python -m venv ~/avatar/venv", file=sys.stderr)
-    print("  ~/avatar/venv/bin/pip install faster-whisper python-docx numpy", file=sys.stderr)
+    print("  python -m venv ~/GEMMA-OS/venv", file=sys.stderr)
+    print("  ~/GEMMA-OS/venv/bin/pip install faster-whisper python-docx numpy", file=sys.stderr)
     sys.exit(1)
 
 

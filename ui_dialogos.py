@@ -1006,8 +1006,8 @@ class ModernAvatarWindow(QMainWindow):
             cb()
         else:
             try:
-                import actualizador
-                actualizador.verificar_manual()
+                import actualizacion
+                actualizacion.buscar_manual(self)
             except Exception as exc:
                 from PySide6.QtWidgets import QMessageBox
                 msg = QMessageBox(self)

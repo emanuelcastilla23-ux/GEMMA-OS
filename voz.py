@@ -2,16 +2,17 @@ import os
 import re
 
 import adjuntos
+import plataforma
 
 # Guarda si el usuario quiere que el asistente SIEMPRE responda en voz alta
-ARCHIVO = os.path.expanduser("~/.avatar_voz")
+ARCHIVO = plataforma.ruta_estado(".estado_voz")
 _estado = {"on": None}
 
 
 def activa():
     if _estado["on"] is None:
         try:
-            with open(ARCHIVO) as f:
+            with open(ARCHIVO, encoding="utf-8") as f:
                 _estado["on"] = f.read().strip() == "on"
         except Exception:
             _estado["on"] = False
@@ -21,7 +22,7 @@ def activa():
 def alternar():
     _estado["on"] = not activa()
     try:
-        with open(ARCHIVO, "w") as f:
+        with open(ARCHIVO, "w", encoding="utf-8") as f:
             f.write("on" if _estado["on"] else "off")
     except Exception:
         pass

@@ -12,7 +12,7 @@ import documentos
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_PLANTILLA = os.path.join(BASE, "plantilla_usb.docx")
 RUTA_PERFIL = os.path.join(BASE, "perfil_abogado.json")
-CARPETA_CONCILIACIONES = os.path.expanduser("~/Documentos/Asistente-v1/Conciliaciones")
+CARPETA_CONCILIACIONES = os.path.expanduser("~/Documentos/Asistente/Conciliaciones")
 RUTA_CONSECUTIVO = os.path.join(CARPETA_CONCILIACIONES, "consecutivo_cc.json")
 
 MESES = [

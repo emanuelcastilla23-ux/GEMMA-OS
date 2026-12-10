@@ -29,11 +29,17 @@ def guardar_db(data):
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(tmp, RUTA_JSON)
 
-def _extraer_radicado(texto):
+def _extraer_radicado(texto, permitir_corto=False):
     # Permite radicado de 23 dígitos incluso si fue dictado con espacios o guiones
-    solo_dig = re.sub(r"[\s-]+", "", texto)
+    solo_dig = re.sub(r"[\s-]+", "", texto or "")
     m = re.search(r"(\d{23})", solo_dig)
-    return m.group(1) if m else ""
+    if m:
+        return m.group(1)
+    if permitir_corto:
+        mc = re.search(r"\b((?:19|20)\d{2})\s*[-./]\s*(\d{1,5})(?:\s*[-./]\s*\d{2})?\b", texto or "")
+        if mc:
+            return f"{mc.group(1)}-{int(mc.group(2)):05d}"
+    return ""
 
 def _extraer_despacho(texto):
     m = re.search(
@@ -81,16 +87,28 @@ def _extraer_nombre(texto, radicado, despacho):
     return ""
 
 def _inferir_anio(radicado):
-    if len(radicado) == 23:
-        anio = radicado[12:16]
+    d = re.sub(r"\D", "", str(radicado or ""))
+    if len(d) == 23:
+        anio = d[12:16]
         if anio.isdigit() and 1990 <= int(anio) <= 2035:
             return anio
+    m = re.match(r"^((?:19|20)\d{2})\b", str(radicado or "").strip())
+    if m:
+        return m.group(1)
     return str(datetime.now().year)
 
 def registrar_proceso(texto):
     radicado = _extraer_radicado(texto)
     despacho = _extraer_despacho(texto)
     nombre = _extraer_nombre(texto, radicado, despacho)
+
+    # Soporta "con alias X" además de "cliente: X" / "de X"
+    alias_expl = ""
+    m_alias = re.search(r"\bcon\s+alias\s+([^\n,;]+)", texto or "", re.I)
+    if m_alias:
+        alias_expl = m_alias.group(1).strip(" .;-").upper()
+        if not nombre:
+            nombre = alias_expl
 
     if not radicado:
         return (
@@ -113,6 +131,8 @@ def registrar_proceso(texto):
 
     if existente:
         existente["nombre"] = nombre
+        if alias_expl:
+            existente["alias"] = alias_expl
         existente["despacho"] = despacho_final
         existente["anio"] = existente.get("anio") or anio
         existente["activo"] = True
@@ -136,6 +156,8 @@ def registrar_proceso(texto):
         "novedades": [],
         "historial_portal": [],
     }
+    if alias_expl:
+        nuevo["alias"] = alias_expl
     procesos.append(nuevo)
     guardar_db(db)
 
@@ -176,16 +198,7 @@ def eliminar_proceso(texto):
     rad = _extraer_radicado(texto)
     t = _norm(texto)
 
-    objetivo = None
-    if rad:
-        objetivo = next((p for p in procesos if str(p.get("radicado", "")).strip() == rad), None)
-    if not objetivo:
-        for p in procesos:
-            nom = _norm(p.get("nombre", ""))
-            tokens = [w for w in nom.split() if len(w) >= 3]
-            if tokens and all(w in t for w in tokens):
-                objetivo = p
-                break
+    objetivo = _buscar_objetivo(procesos, texto)
 
     if not objetivo:
         return "No encontré ese expediente en radicados.json. Puedes decir «Lista mis expedientes» para ver los registrados."
@@ -329,34 +342,47 @@ def _dialogo_proceso(texto):
     }
 
 
-def registrar_datos(nombre, radicado, despacho=""):
-    """Guarda un proceso con datos ya validados (lo usa la encuesta)."""
+def registrar_datos(nombre, radicado, despacho="", clase="", formato=""):
+    """Guarda un proceso con datos ya validados (lo usa la encuesta y la pestaña Nuevo Radicado)."""
     from datetime import datetime as _dt
 
-    nombre = _re.sub(r"\s+", " ", (nombre or "").strip())
-    radicado = _re.sub(r"\D", "", radicado or "")
+    nombre = _re.sub(r"\s+", " ", (nombre or "").strip()) or "EXPEDIENTE EN VIGILANCIA"
+    rad_raw = str(radicado or "").strip()
+    solo_dig = _re.sub(r"\D", "", rad_raw)
+    if len(solo_dig) == 23:
+        rad_norm = solo_dig
+    else:
+        mc = _re.match(r"^((?:19|20)\d{2})\D+(\d{1,5})(?:\D+\d{2})?$", rad_raw)
+        rad_norm = f"{mc.group(1)}-{int(mc.group(2)):05d}" if mc else solo_dig
     despacho = _re.sub(r"\s+", " ", (despacho or "").strip())
+    clase = _re.sub(r"\s+", " ", (clase or "").strip())
 
     db = cargar_db()
     procesos = db["procesos"]
-    existente = next((p for p in procesos if str(p.get("radicado", "")).strip() == radicado), None)
-    anio = _inferir_anio(radicado)
+    existente = next((p for p in procesos if str(p.get("radicado", "")).strip() == rad_norm), None)
+    anio = _inferir_anio(rad_norm)
     despacho_final = despacho or (existente.get("despacho") if existente else "") or "JUZGADO DE CONOCIMIENTO DE CARTAGENA"
 
     if existente:
         existente["nombre"] = nombre
+        if alias_expl:
+            existente["alias"] = alias_expl
         existente["despacho"] = despacho_final
+        if clase:
+            existente["clase"] = clase
+        if formato in ("largo", "corto", "auto", "todo"):
+            existente["formato"] = formato
         existente["anio"] = existente.get("anio") or anio
         existente["activo"] = True
         guardar_db(db)
         return (
             "Actualic\u00e9 el expediente existente en radicados.json:\n"
-            f"- Cliente: {nombre}\n- Radicado: {radicado}\n- Despacho: {despacho_final}"
+            f"- Cliente: {nombre}\n- Radicado: {rad_norm}\n- Despacho: {despacho_final}"
         )
 
-    procesos.append({
+    nuevo_reg = {
         "nombre": nombre,
-        "radicado": radicado,
+        "radicado": rad_norm,
         "despacho": despacho_final,
         "anio": anio,
         "desde": _dt.now().strftime("%Y-%m-%d"),
@@ -365,7 +391,16 @@ def registrar_datos(nombre, radicado, despacho=""):
         "agregado_en": _dt.now().strftime("%Y-%m-%d %H:%M"),
         "novedades": [],
         "historial_portal": [],
-    })
+    }
+    if alias_expl:
+        nuevo["alias"] = alias_expl
+    if clase:
+        nuevo_reg["clase"] = clase
+    if formato in ("largo", "corto", "auto", "todo"):
+        nuevo_reg["formato"] = formato
+    elif len(solo_dig) != 23:
+        nuevo_reg["formato"] = "corto"
+    procesos.append(nuevo_reg)
     guardar_db(db)
     try:
         import bitacora_consultorio
@@ -374,13 +409,13 @@ def registrar_datos(nombre, radicado, despacho=""):
             accion="Registro de expediente",
             detalle=f"Despacho: {despacho_final}",
             cliente=nombre,
-            radicado=radicado,
+            radicado=rad_norm,
         )
     except Exception:
         pass
     return (
         "Expediente registrado correctamente en radicados.json (ya disponible para consulta de Rama y memoriales):\n"
-        f"- Cliente: {nombre}\n- Radicado: {radicado}\n- Despacho: {despacho_final}\n- A\u00f1o: {anio}"
+        f"- Cliente: {nombre}\n- Radicado: {rad_norm}\n- Despacho: {despacho_final}\n- A\u00f1o: {anio}"
     )
 
 
@@ -491,12 +526,64 @@ def _abrir_lista_ui():
     return True
 
 
+def _buscar_objetivo(procesos, texto):
+    rad = _extraer_radicado(texto, permitir_corto=True)
+    if rad:
+        obj = next((p for p in procesos if str(p.get("radicado", "")).strip() == rad), None)
+        if obj:
+            return obj
+    t = _norm(texto)
+    for p in procesos:
+        for campo in ("alias", "nombre"):
+            val = _norm(p.get(campo, ""))
+            tokens = [w for w in val.split() if len(w) >= 3]
+            if tokens and all(w in t for w in tokens):
+                return p
+    return None
+
+
+def cambiar_estado_proceso(texto, activo):
+    db = cargar_db()
+    obj = _buscar_objetivo(db["procesos"], texto)
+    if not obj:
+        return "No encontré ese expediente en radicados.json."
+    obj["activo"] = bool(activo)
+    guardar_db(db)
+    verbo = "reactivado" if activo else "pausado"
+    return f"Expediente de {obj.get('alias') or obj.get('nombre')} (Radicado {obj.get('radicado')}) {verbo} correctamente."
+
+
+def cambiar_alias_proceso(texto):
+    m = re.search(r"\balias\b.*?\ba\s+([^\n.;,]+)", texto or "", re.I)
+    if not m:
+        return "Indica el nuevo alias, por ejemplo: «cambia el alias del radicado 13001... a CLIENTE UNO»."
+    nuevo_alias = m.group(1).strip(" .\"'").upper()
+    texto_sin_nuevo = (texto or "")[:m.start(1)]
+    db = cargar_db()
+    obj = _buscar_objetivo(db["procesos"], texto_sin_nuevo)
+    if not obj:
+        return "No encontré ese expediente en radicados.json."
+    obj["alias"] = nuevo_alias
+    guardar_db(db)
+    return f"Actualicé el alias del radicado {obj.get('radicado')} a {nuevo_alias}."
+
+
 def interceptar_chat(texto):
     t = _norm(texto)
 
     # No confundir con generación de memoriales o demandas
     if any(k in t for k in ("memorial", "impulso", "subsanacion", "reposicion", "sustitucion", "demanda", "acuerdo", "cesacion")):
         return None
+
+    # Cambiar alias
+    if "cambia" in t and "alias" in t and any(o in t for o in ("radicado", "expediente", "proceso")):
+        return cambiar_alias_proceso(texto)
+
+    # Pausar / reactivar / vigilar expediente existente
+    if re.search(r"\b(?:pausa|pausar|desactiva|desactivar)\b", t) and any(o in t for o in ("radicado", "expediente", "proceso")):
+        return cambiar_estado_proceso(texto, False)
+    if re.search(r"\b(?:reactiva|reactivar|vigila|vigilar)\b", t) and any(o in t for o in ("radicado", "expediente", "proceso")):
+        return cambiar_estado_proceso(texto, True)
 
     # Listar expedientes
     if any(v in t for v in ("lista", "muestra", "cuales son", "ver", "consulta")) and any(o in t for o in ("radicados", "expedientes", "procesos registrados")):

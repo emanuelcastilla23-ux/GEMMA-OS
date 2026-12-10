@@ -1,5 +1,5 @@
 """Observador de partidas de Lichess (ver instalar_vigia_ajedrez.py)."""
-from plataforma import bloquear, desbloquear
+from plataforma import bloquear, desbloquear, python_app, ruta_estado
 import json
 import os
 import re
@@ -12,13 +12,13 @@ import urllib.request
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
-MODO_ARCHIVO = os.path.join(HOME, ".avatar_motor")
+MODO_ARCHIVO = ruta_estado(".estado_motor")
 CONFIG = os.path.join(BASE, "ajedrez_config.json")
 CLI = os.path.join(BASE, "ajedrez_cli.py")
 VISOR = os.path.join(BASE, "ver_tablero.py")
 TEXTO = os.path.join(BASE, "tablero.txt")
 URL = os.environ.get("LICHESS_URL", "https://lichess.org")
-PY_SISTEMA = os.environ.get("AVATAR_PY_SISTEMA") or "/usr/bin/python"  # el que tiene PySide6
+PY_SISTEMA = os.environ.get("AVATAR_PY_SISTEMA") or python_app()
 PAUSA = 3
 PAUSA_LIMITE = 65
 PIEZAS_ES = {"K": "R", "Q": "D", "R": "T", "B": "A", "N": "C"}
@@ -41,7 +41,7 @@ def san_es(texto):
 
 def modo_stockfish():
     try:
-        with open(MODO_ARCHIVO) as f:
+        with open(MODO_ARCHIVO, encoding="utf-8") as f:
             return f.read().strip() == "stockfish"
     except OSError:
         return False
@@ -179,7 +179,7 @@ def paso(g, usuario, ultimo):
 
 def main():
     padre = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 0
-    candado = open(os.path.join(BASE, ".vigia_ajedrez.lock"), "w")
+    candado = open(os.path.join(BASE, ".vigia_ajedrez.lock"), "w", encoding="utf-8")
     try:
         bloquear(candado, True)
     except OSError:

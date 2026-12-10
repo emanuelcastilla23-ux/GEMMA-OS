@@ -9,10 +9,10 @@ import especialidad
 
 RUTA_PROMPT = getattr(especialidad, "ARCHIVO", os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt.txt"))
 RUTA_PUBLICACIONES_XLSX = os.path.expanduser(
-    "~/Documentos/Asistente-v1/Informes_Rama/Publicaciones_Procesales_USB.xlsx"
+    "~/Documentos/Asistente/Informes_Rama/Publicaciones_Procesales_USB.xlsx"
 )
 RUTA_TERMINOS_XLSX = os.path.expanduser(
-    "~/Documentos/Asistente-v1/Control_Terminos_Procesales_USB.xlsx"
+    "~/Documentos/Asistente/Control_Terminos_Procesales_USB.xlsx"
 )
 MAX_CONTEXTO_RAMA = 2500
 _XLSX_NS = {
@@ -520,7 +520,7 @@ def contexto_rama(texto="", permitir_memorial=True):
     if pide_doc:
         try:
             out = subprocess.check_output([sys.executable, os.path.join(base_dir, "descargar_rama.py"), texto], timeout=320, text=True)
-            bloque_doc = "\n[RESULTADO DE DESCARGA Y LECTURA DE DOCUMENTO JUDICIAL (~/Documentos/Asistente-v1/Descargas_Rama/):\n" + out.strip() + "\nInstrucción estricta: NO abras navegadores ni uses el campo 'enlace' de radicados.json (caduca). Si ok es true, indica la ruta exacta en ~/Documentos/Asistente-v1/Descargas_Rama/ donde quedó guardado el PDF y resume la decisión. Si ok es false, informa exactamente el campo 'mensaje' sin inventar ni abrir Chromium.]\n"
+            bloque_doc = "\n[RESULTADO DE DESCARGA Y LECTURA DE DOCUMENTO JUDICIAL (~/Documentos/Asistente/Descargas_Rama/):\n" + out.strip() + "\nInstrucción estricta: NO abras navegadores ni uses el campo 'enlace' de radicados.json (caduca). Si ok es true, indica la ruta exacta en ~/Documentos/Asistente/Descargas_Rama/ donde quedó guardado el PDF y resume la decisión. Si ok es false, informa exactamente el campo 'mensaje' sin inventar ni abrir Chromium.]\n"
         except Exception as e:
             bloque_doc = f"\n[ERROR AL DESCARGAR DOCUMENTO JUDICIAL: {e}]\n"
 
@@ -537,18 +537,32 @@ def contexto_rama(texto="", permitir_memorial=True):
         except Exception:
             pass
 
-    bloque = "\n[DATOS DE VIGILANCIA JUDICIAL (" + os.path.join(os.path.dirname(os.path.abspath(__file__)), "radicados.json") + "):\n" + json.dumps(datos, ensure_ascii=False) + "\n]\n"
-    bloque_excel = _bloque_excels_rama(MAX_CONTEXTO_RAMA)
+    resumen_procs = []
+    for p in procesos:
+        pubs_p = (p.get("novedades") or []) + (p.get("historial_portal") or [])
+        ult_p = "; ".join(
+            f"{(it.get('fecha_iso') or 's/f')}: {str(it.get('titulo') or '')[:70]}"
+            for it in pubs_p[:2] if isinstance(it, dict)
+        )
+        resumen_procs.append(
+            f"- {p.get('nombre', 'SIN NOMBRE')} | {p.get('radicado', '')} | {p.get('despacho', '')} "
+            f"| estado={p.get('estado_consulta', 'pendiente')} | rev={p.get('ultima_revision', 'n/a')}"
+            + (f" | ult: {ult_p}" if ult_p else "")
+        )
+    bloque = "\n[DATOS DE VIGILANCIA JUDICIAL (resumen radicados.json):\n" + "\n".join(resumen_procs) + "\n]\n"
+    bloque_excel = _bloque_excels_rama(1400)
     mem_kws = ("memorial", "impulso procesal", "solicitud de impulso", "sustitucion de poder", "sustitución de poder", "renuncia a poder", "acceso al expediente", "expediente digital", "subsanacion", "subsanación", "recurso de reposicion", "recurso de reposición", "configura mis datos", "mis datos de abogado", "perfil abogado")
     bloque_mem = ""
     if permitir_memorial and (any(k in t for k in mem_kws) or (("redacta" in t or "elabora" in t or "genera" in t or "haz" in t or "crea" in t or "prepara" in t) and any(x in t for x in ("solicitud", "escrito", "oficio", "requerimiento", "proceso", "juzgado", "memorial", "impulso")))):
         try:
             out_m = subprocess.check_output([sys.executable, os.path.join(base_dir, "generar_memorial.py"), texto], timeout=25, text=True)
-            bloque_mem = "\n[GENERADOR AUTOMÁTICO DE MEMORIALES DOCX (~/Documentos/Asistente-v1/Memoriales/):\n" + out_m.strip() + "\nInstrucción: PROHIBIDO crear otro archivo .docx o usar plantillas propias; el documento oficial con membrete de la Universidad de San Buenaventura ya fue creado en archivo_docx. Entrega únicamente la ruta exacta de archivo_docx y un breve resumen natural sin escribir encabezados como 'Respuesta al usuario'. Si el firmante aún no tiene cédula/T.P./correo configurados, recuérdale que puede guardarlos diciéndote sus datos una sola vez.]\n"
+            bloque_mem = "\n[GENERADOR AUTOMÁTICO DE MEMORIALES DOCX (~/Documentos/Asistente/Memoriales/):\n" + out_m.strip() + "\nInstrucción: PROHIBIDO crear otro archivo .docx o usar plantillas propias; el documento oficial con membrete de la Universidad de San Buenaventura ya fue creado en archivo_docx. Entrega únicamente la ruta exacta de archivo_docx y un breve resumen natural sin escribir encabezados como 'Respuesta al usuario'. Si el firmante aún no tiene cédula/T.P./correo configurados, recuérdale que puede guardarlos diciéndote sus datos una sola vez.]\n"
         except Exception as e:
             bloque_mem = f"\n[ERROR GENERANDO MEMORIAL: {e}]\n"
-    contexto = bloque + "\n" + bloque_excel + bloque_doc + bloque_mem
-    if len(contexto) > MAX_CONTEXTO_RAMA:
+    # Priorizar documento descargado / memorial antes del resumen de vigilancia para nunca truncar PDFs judiciales
+    contexto = bloque_doc + bloque_mem + bloque + "\n" + bloque_excel
+    limite = 8000 if (bloque_doc or bloque_mem) else max(3200, MAX_CONTEXTO_RAMA)
+    if len(contexto) > limite:
         marcador = "\n[CONTEXTO RAMA RECORTADO]\n"
-        contexto = contexto[:MAX_CONTEXTO_RAMA - len(marcador)] + marcador
+        contexto = contexto[:limite - len(marcador)] + marcador
     return contexto

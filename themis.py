@@ -1,29 +1,50 @@
-"""Themis: capa de derecho colombiano. Busca en la base local y arma el contexto para el motor."""
+"""Themis: motor jurídico de derecho colombiano (CGP, Ley 2213/2022, expediente y base local)."""
+import json
 import math
 import os
 import re
 import unicodedata
 
-BASE_DIR = os.path.join(os.path.expanduser("~"), "Documentos", "Asistente", "Themis", "base")
+import plataforma
+
+BASE_APP = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = plataforma.carpeta_asistente("Themis", "base")
 MARCA = "[THEMIS]"
 TOP = 4
 MAX_CHUNK = 900
-_STOP = set("de la el en y a los las del que se por con para un una al lo su es o como mas sus le ya este esta si no sobre entre".split())
+_STOP = set(
+    "de la el en y a los las del que se por con para un una al lo su es o como mas sus le ya este esta si no sobre entre".split()
+)
 _RE_JUR = re.compile(
     r"\bley(es)?\b|decreto|art[ií]culo|\bart\.|sentencia|\bcorte\b|tutela|derecho|c[oó]digo|jurisprudencia|"
     r"constituci|demanda|contrato|laboral|\bpenal|\bcivil\b|familia|recurso|norma|jur[ií]dic|legal|"
-    r"abogad|\bjuez|fiscal\b|notari|tributari|administrativ|cpaca|\bcgp\b|\bcpc\b|despido|herencia|divorcio|themis",
+    r"abogad|\bjuez|fiscal\b|notari|tributari|administrativ|cpaca|\bcgp\b|\bcpc\b|despido|herencia|divorcio|"
+    r"themis|\bauto\b|providencia|\bestado\b|traslado|ejecutoria|notificaci|t[eé]rmino|vencimiento|"
+    r"apelaci|reposici|nulidad|excepci|embargo|medida\s+cautelar|audiencia|memorial|impulso|subsanaci|"
+    r"radicado|expediente|conciliaci|prescripci|caducidad|desistimiento|sucesi[oó]n|alimentos",
     re.I,
 )
+_CODIGOS_ARCHIVO = (
+    (re.compile(r"\bcgp\b|ley\s*1564|c[oó]digo\s+general\s+del\s+proceso", re.I), "ley_1564_2012"),
+    (re.compile(r"\bcpaca\b|ley\s*1437", re.I), "ley_1437_2011"),
+    (re.compile(r"\bcst\b|c[oó]digo\s+sustantivo\s+del\s+trabajo|laboral|despido|liquidaci", re.I), "codigo_sustantivo_trabajo"),
+    (re.compile(r"c[oó]digo\s+civil|\bcc\b", re.I), "codigo_civil"),
+    (re.compile(r"c[oó]digo\s+de\s+comercio", re.I), "codigo_comercio"),
+    (re.compile(r"c[oó]digo\s+penal|ley\s*599", re.I), "ley_0599_2000"),
+    (re.compile(r"procedimiento\s+penal|ley\s*906", re.I), "ley_0906_2004"),
+    (re.compile(r"conciliaci|ley\s*2220", re.I), "ley_2220_2022"),
+    (re.compile(r"constituci|tutela", re.I), "constitucion_politica_1991"),
+)
+_RE_ART = re.compile(r"\bart(?:[ií]culo|\.)\s*(\d{1,4})\b", re.I)
 _cache = {"firma": None, "chunks": [], "df": {}}
 
 REGLAS = (
-    MARCA + " Actúa como Themis, asistente de derecho colombiano. Responde con esta estructura: "
-    "1) Norma aplicable, 2) Jurisprudencia, 3) Análisis, 4) Conclusión. "
-    "Cita únicamente normas y sentencias que aparezcan en los FRAGMENTOS de abajo. "
-    "Si algo no está en los fragmentos y no puedes verificarlo, escribe «no verificado» en vez de citarlo. "
-    "Nunca inventes artículos, números de sentencia, magistrados ni fechas. "
-    "Indica la fuente (archivo) de cada fragmento que uses."
+    MARCA + " Actúa como Themis, especialista en derecho colombiano (CGP Ley 1564/2012, Ley 2213/2022, CPACA, CC, CST y jurisprudencia colombiana). "
+    "Responde de forma directa, técnica y adaptada a la tarea sin plantillas rígidas ni rodeos:\n"
+    "- Análisis de autos/providencias: indica decisión exacta del despacho, notificación y ejecutoria (CGP arts. 295, 301, 302; Ley 2213/2022 arts. 8-9), recursos procedentes y término hábil.\n"
+    "- Cómputo de términos procesales: cuenta estrictamente días hábiles judiciales de Colombia (excluye sábados, domingos, festivos y vacancia judicial si aplica) y respeta los cálculos deterministas adjuntos.\n"
+    "- Estrategia y memoriales: lee fielmente el expediente/adjuntos sin inventar hechos, folios, radicados, números de sentencia ni magistrados.\n"
+    "- Fuentes: prioriza [FUENTES LOCALES THEMIS] cuando aparezcan; puedes aplicar normas vigentes del ordenamiento colombiano y, si no tienes certeza absoluta del número/año exacto de una sentencia o artículo que no esté en los fragmentos, expón la regla jurídica indicando verificar el número exacto antes de radicar."
 )
 
 
@@ -79,6 +100,7 @@ def _indexar():
                 texto = f.read()
         except OSError:
             continue
+        fuente = os.path.relpath(a, BASE_DIR)
         for c in _partir(texto):
             toks = _tokens(c)
             tf = {}
@@ -86,7 +108,14 @@ def _indexar():
                 tf[t] = tf.get(t, 0) + 1
             for t in tf:
                 df[t] = df.get(t, 0) + 1
-            chunks.append({"fuente": os.path.relpath(a, BASE_DIR), "texto": c, "tf": tf, "n": max(len(toks), 1)})
+            chunks.append({
+                "fuente": fuente,
+                "fuente_norm": _norm(fuente),
+                "texto": c,
+                "texto_norm": _norm(c),
+                "tf": tf,
+                "n": max(len(toks), 1),
+            })
     _cache.update(firma=firma, chunks=chunks, df=df)
 
 
@@ -97,20 +126,109 @@ def buscar(consulta, top=TOP):
         return []
     N = len(chunks)
     q = set(_tokens(consulta))
+    arts = set(_RE_ART.findall(consulta or ""))
+    codigos_preferidos = {slug for rx, slug in _CODIGOS_ARCHIVO if rx.search(consulta or "")}
     res = []
     for c in chunks:
         s = 0.0
         for t in q:
             if t in c["tf"]:
                 s += (c["tf"][t] / (c["n"] ** 0.5)) * math.log(1 + N / (1 + df.get(t, 0)))
+        if s <= 0 and not arts:
+            continue
+        if codigos_preferidos and any(slug in c["fuente_norm"] for slug in codigos_preferidos):
+            s = s * 1.45 + 0.4
+        if arts:
+            for num in arts:
+                if re.search(rf"\bart(?:iculo|\.)\s*{re.escape(num)}\b", c["texto_norm"]):
+                    s += 6.0
         if s > 0:
             res.append((s, c))
     res.sort(key=lambda x: x[0], reverse=True)
-    return [c for _, c in res[:top]]
+    return [{"fuente": c["fuente"], "texto": c["texto"]} for _, c in res[:top]]
+
+
+def contexto_expediente(texto, base_app=None):
+    """Devuelve ficha compacta del expediente vinculado si la consulta refiere un proceso registrado."""
+    base = base_app or BASE_APP
+    ruta_rad = os.path.join(base, "radicados.json")
+    if not os.path.exists(ruta_rad):
+        return ""
+    try:
+        with open(ruta_rad, encoding="utf-8") as f:
+            procesos = json.load(f).get("procesos", [])
+    except Exception:
+        return ""
+    if not procesos:
+        return ""
+
+    t_norm = _norm(texto)
+    digs = re.sub(r"\D", "", texto or "")
+    elegido = None
+    for p in procesos:
+        rad = str(p.get("radicado") or "").strip()
+        rad_d = re.sub(r"\D", "", rad)
+        if len(rad_d) == 23 and rad_d in digs:
+            elegido = p
+            break
+        if len(rad_d) == 23:
+            corto = f"{rad_d[12:16]}-{rad_d[16:21]}"
+            if corto in (texto or "") or f"{rad_d[12:16]}-{int(rad_d[16:21])}" in (texto or ""):
+                elegido = p
+                break
+        nom_toks = [w for w in _tokens(f"{p.get('nombre', '')} {p.get('alias', '')}") if len(w) >= 4]
+        if len(nom_toks) >= 2 and sum(1 for w in nom_toks if w in t_norm) >= 2:
+            elegido = p
+            break
+    if not elegido:
+        return ""
+
+    rad = str(elegido.get("radicado") or "").strip()
+    rad_d = re.sub(r"\D", "", rad)
+    lineas = [
+        "[EXPEDIENTE VINCULADO]",
+        f"- Proceso: {elegido.get('nombre', 'SIN NOMBRE')} | Radicado: {rad} | Despacho: {elegido.get('despacho', 'Sin despacho')}",
+        f"- Estado portal: {elegido.get('estado_consulta', 'sin verificar')} (última revisión: {elegido.get('ultima_revision') or 'n/a'})",
+    ]
+    try:
+        import casos
+        meta = casos.get_meta(rad_d)
+        if any(meta.get(k) for k in ("etapa", "proximo_hito", "notas")):
+            lineas.append(f"- Ficha: etapa={meta.get('etapa') or 'n/a'} | hito={meta.get('proximo_hito') or 'n/a'} | notas={str(meta.get('notas') or '')[:160]}")
+    except Exception:
+        pass
+    pubs = (elegido.get("novedades") or []) + (elegido.get("historial_portal") or [])
+    vistos = set()
+    ult = []
+    for it in pubs:
+        if not isinstance(it, dict):
+            continue
+        clave = (it.get("fecha_iso") or "", it.get("titulo") or "")
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        ult.append(f"{clave[0] or 's/f'}: {clave[1][:90]}")
+        if len(ult) >= 3:
+            break
+    if ult:
+        lineas.append("- Últimas publicaciones: " + " ; ".join(ult))
+    try:
+        ruta_term = os.path.join(base, "terminos.json")
+        if os.path.exists(ruta_term):
+            with open(ruta_term, encoding="utf-8") as ft:
+                terms = json.load(ft)
+            items_t = terms.get("terminos", []) if isinstance(terms, dict) else (terms if isinstance(terms, list) else [])
+            rel_t = [x for x in items_t if isinstance(x, dict) and rad_d and rad_d in re.sub(r"\D", "", str(x.get("radicado", "")))]
+            for tm in rel_t[:2]:
+                lineas.append(f"- Término: {tm.get('actuacion', 'plazo')} ({tm.get('dias_habiles', '?')}d) vence {tm.get('fecha_vencimiento', '?')}")
+    except Exception:
+        pass
+    lineas.append("[FIN EXPEDIENTE VINCULADO]")
+    return "\n".join(lineas)[:950]
 
 
 def contexto(texto, forzar=False):
-    """Texto para anteponer al mensaje. Vacío si la consulta no es jurídica."""
+    """Contexto jurídico limpio para Themis. Vacío si la consulta no es jurídica ni forzada."""
     try:
         calc = ""
         try:
@@ -118,13 +236,18 @@ def contexto(texto, forzar=False):
             calc = themis_calculos.calcular(texto)
         except Exception:
             calc = ""
-        if not forzar and not calc and not _RE_JUR.search(texto or ""):
+        exp = contexto_expediente(texto)
+        if not forzar and not calc and not exp and not _RE_JUR.search(texto or ""):
             return ""
         frags = buscar(texto)
+        partes = ["\n\n" + REGLAS]
+        if exp:
+            partes.append(exp)
         if frags:
             cuerpo = "\n\n".join("(Fuente: %s)\n%s" % (c["fuente"], c["texto"]) for c in frags)
-        else:
-            cuerpo = "(Sin fragmentos en la base local para esta consulta. Todo lo que cites debe marcarse «no verificado».)"
-        return "\n\n" + REGLAS + "\n[FRAGMENTOS]\n" + cuerpo + "\n[FIN DE FRAGMENTOS]\n" + ("\n" + calc + "\n" if calc else "")
+            partes.append("[FUENTES LOCALES THEMIS]\n" + cuerpo + "\n[FIN FUENTES LOCALES]")
+        if calc:
+            partes.append(calc)
+        return "\n".join(partes) + "\n"
     except Exception:
         return ""

@@ -282,7 +282,7 @@ def _ejecutar_ronda(est, entrada_usuario, cerrar=False, rutas=None):
             "excepciones de la contraparte."
         ),
         "tecnico": (
-            "Enfoque técnico (Python / CachyOS / ~/avatar): cuestiona casos borde, concurrencia, persistencia "
+            "Enfoque técnico (Python / CachyOS / ~/GEMMA-OS): cuestiona casos borde, concurrencia, persistencia "
             "de estado y riesgos de regresión en el sistema."
         ),
         "general": (

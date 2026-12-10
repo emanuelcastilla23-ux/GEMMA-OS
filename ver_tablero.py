@@ -7,7 +7,7 @@ import sys
 ruta = sys.argv[1]
 # Solo una ventana de tablero a la vez: si ya hay una abierta, esta sale al instante
 # (la abierta se recarga sola). El candado se libera cuando el proceso termina.
-candado = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tablero.lock"), "w")
+candado = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tablero.lock"), "w", encoding="utf-8")
 try:
     bloquear(candado, True)
 except OSError:

@@ -25,7 +25,9 @@ from datetime import date
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
-BASE_DIR = os.path.join(os.path.expanduser("~"), "Documentos", "Asistente", "Themis", "base")
+import plataforma
+
+BASE_DIR = plataforma.carpeta_asistente("Themis", "base")
 SENADO = "https://www.secretariasenado.gov.co/senado/basedoc/%s.html"
 CORTE = "https://www.corteconstitucional.gov.co/relatoria/%d/%s.htm"
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Themis/1.0"}

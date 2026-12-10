@@ -1,3 +1,4 @@
+import plataforma
 import temperatura
 import estilo_correo
 import motores_api
@@ -24,9 +25,9 @@ import video
 OPENCODE_MODELO = "opencode/deepseek-v4.1-flash-free"
 HOME = os.path.expanduser("~")
 # Carpeta donde Codex puede escribir (el avatar abre los .md nuevos de aqui)
-TRABAJO = os.path.join(HOME, "Documentos", "Asistente")
-PAUSA_ARCHIVO = os.path.join(HOME, ".avatar_codex_pausa")
-MODO_ARCHIVO = os.path.join(HOME, ".avatar_v1_motor")
+TRABAJO = plataforma.carpeta_asistente()
+PAUSA_ARCHIVO = plataforma.ruta_estado(".estado_codex_pausa")
+MODO_ARCHIVO = plataforma.ruta_estado(".estado_motor")
 PAUSA_SEGUNDOS = 3600
 TIEMPO_MAX = 180
 
@@ -270,7 +271,7 @@ def establecer_razonamiento(modo_motor, nivel):
 
 def modo():
     try:
-        with open(MODO_ARCHIVO) as f:
+        with open(MODO_ARCHIVO, encoding="utf-8") as f:
             m = f.read().strip()
         return m if m in MODOS else "auto"
     except Exception:
@@ -281,7 +282,7 @@ def siguiente():
     # Pasa al siguiente modo: auto -> codex -> opencode -> auto
     nuevo = MODOS[(MODOS.index(modo()) + 1) % len(MODOS)]
     try:
-        with open(MODO_ARCHIVO, "w") as f:
+        with open(MODO_ARCHIVO, "w", encoding="utf-8") as f:
             f.write(nuevo)
         if nuevo == "codex":
             os.remove(PAUSA_ARCHIVO)  # al forzar Codex se ignora la pausa
@@ -292,6 +293,39 @@ def siguiente():
 
 def js_estado():
     return "if (window.motorEstado) window.motorEstado(" + json.dumps(ETIQUETAS[modo()]) + ");"
+
+
+_ICONOS_COLOR = {
+    "auto": "#8B8DF8",
+    "codex": "#10B981",
+    "copilot": "#6366F1",
+    "antigravity": "#A855F7",
+    "opencode": "#F59E0B",
+    "claude": "#D97757",
+    "themis": "#E2C285",
+    "gemini": "#38BDF8",
+    "deepseek": "#06B6D4",
+    "llama": "#94A3B8",
+    "stockfish": "#22C55E",
+    "debate": "#EC4899",
+}
+
+
+def icono_svg(modo_motor):
+    clave = str(modo_motor or "auto").strip().lower().replace(" ", "_")
+    if clave == "github_copilot":
+        clave = "copilot"
+    color = _ICONOS_COLOR.get(clave, "#38BDF8")
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+        f'<circle cx="12" cy="12" r="9" stroke="{color}" stroke-width="2"/>'
+        f'<circle cx="12" cy="12" r="3.5" fill="{color}"/>'
+        "</svg>"
+    )
+
+
+def _claude_bin():
+    return shutil.which("claude") or os.path.join(HOME, ".local", "bin", "claude")
 
 
 def _codex_bin():
@@ -364,7 +398,7 @@ def _preparar_browser_skill(texto):
 
 def _pausado():
     try:
-        with open(PAUSA_ARCHIVO) as f:
+        with open(PAUSA_ARCHIVO, encoding="utf-8") as f:
             return time.time() < float(f.read().strip())
     except Exception:
         return False
@@ -372,7 +406,7 @@ def _pausado():
 
 def _pausar():
     try:
-        with open(PAUSA_ARCHIVO, "w") as f:
+        with open(PAUSA_ARCHIVO, "w", encoding="utf-8") as f:
             f.write(str(time.time() + PAUSA_SEGUNDOS))
     except Exception:
         pass
@@ -383,6 +417,8 @@ INSTRUCCION_DEBATE_SILOGISTICO = reglas_permanentes.INSTRUCCION_DEBATE_SILOGISTI
 
 def _es_contexto_debate(texto, modo_forzado=None):
     m = modo_forzado if modo_forzado is not None else globals()['modo']()
+    if str(m).lower() == "themis":
+        return False
     if str(m).lower() == "debate":
         return True
     t = texto or ""
@@ -585,7 +621,7 @@ def _con_copilot(texto, rutas, previo, solo_lectura=False):
     )
 
 
-RUTA_MODELO_AGY = os.path.join(HOME, "Documentos", "Asistente", "modelo_agy.txt")
+RUTA_MODELO_AGY = plataforma.carpeta_asistente("modelo_agy.txt")
 _RE_MODELO_AGY = r"[a-z0-9.\-]+"
 # Respaldo: solo se usa si `agy models` no responde o agy no está instalado.
 MODELOS_AGY_RESPALDO = [
@@ -717,11 +753,8 @@ def _con_antigravity(texto, rutas, previo, solo_lectura=False):
 
 
 def _con_claude(texto, rutas, previo, solo_lectura=False):
+    """Motor Claude: usa la API de Anthropic si hay ANTHROPIC_API_KEY, o el CLI local `claude` si está instalado."""
     texto = temperatura.con_rigor(texto)
-    """Motor Claude por API (solo texto). La clave la pone cada usuario en su .env."""
-    if not motores_api.disponible():
-        print("[avatar] Claude sin clave de API (ANTHROPIC_API_KEY)", file=sys.stderr, flush=True)
-        return _resultado("Claude no tiene clave de API configurada. Agrega ANTHROPIC_API_KEY en el archivo .env.")
     rutas = rutas or []
     otros = [] if solo_lectura else [
         r for r in rutas if not (mimetypes.guess_type(r)[0] or "").startswith("image/")
@@ -730,12 +763,29 @@ def _con_claude(texto, rutas, previo, solo_lectura=False):
     texto_final = texto if solo_lectura else partes[0]["text"]
     base = globals().get("INSTRUCCION_ANTISLOP", "")
     sistema = base if isinstance(base, str) else ""
-    try:
-        salida = motores_api.responder((previo or "") + texto_final, sistema=sistema)
-    except Exception as e:
-        print("[avatar] Claude no respondio: " + str(e)[:200], file=sys.stderr, flush=True)
-        return _resultado("Claude no pudo responder: " + str(e)[:200])
-    return subprocess.CompletedProcess(args=[], returncode=0, stdout=salida, stderr="")
+    if motores_api.disponible():
+        try:
+            salida = motores_api.responder((previo or "") + texto_final, sistema=sistema)
+            return subprocess.CompletedProcess(args=[], returncode=0, stdout=salida, stderr="")
+        except Exception as e:
+            print("[gemma] Claude API falló: " + str(e)[:200], file=sys.stderr, flush=True)
+            bin_c = _claude_bin()
+            if not os.path.isfile(bin_c):
+                return _resultado("Claude API no pudo responder: " + str(e)[:200])
+    bin_c = _claude_bin()
+    if os.path.isfile(bin_c):
+        prompt = (sistema + "\n" + (previo or "") + (INSTRUCCION_SOLO_LECTURA if solo_lectura else "") + texto_final).strip()
+        cmd = [bin_c, "-p", prompt]
+        return subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=TIEMPO_MAX,
+            cwd=DIRECTORIO_SOLO_LECTURA if solo_lectura else TRABAJO,
+        )
+    print("[gemma] Claude sin ANTHROPIC_API_KEY ni CLI disponible", file=sys.stderr, flush=True)
+    return _resultado("Claude no tiene clave de API configurada (.env) ni sesión de Claude CLI activa.")
 
 
 def _con_opencode(texto, rutas, previo, modelo=None, solo_lectura=False):
@@ -1311,7 +1361,8 @@ def ejecutar(texto, rutas=None, previo="", *, modo_forzado=None, solo_lectura=Fa
     if modo_forzado is not None and modo_forzado not in MODOS:
         raise ValueError(f"Modo de motor no válido: {modo_forzado}")
     m = modo_forzado or modo()
-    if m == "themis":
+    es_themis = (m == "themis")
+    if es_themis:
         m = "auto"
 
     def _medir(nombre_m, fn):
@@ -1384,7 +1435,7 @@ def ejecutar(texto, rutas=None, previo="", *, modo_forzado=None, solo_lectura=Fa
             r = _medir("Codex", lambda: _con_codex(texto, rutas_codex, previo, solo_lectura))
             if r.returncode == 0 and (r.stdout or "").strip():
                 print("[avatar] respondio Codex", file=sys.stderr)
-                try: telemetria_motores.registrar_consumo("Auto", texto, r.stdout or "")
+                try: telemetria_motores.registrar_consumo("Themis" if es_themis else "Auto", texto, r.stdout or "")
                 except Exception: pass
                 return r
             error = ((r.stderr or "") + (r.stdout or "")).lower()
@@ -1412,7 +1463,7 @@ def ejecutar(texto, rutas=None, previo="", *, modo_forzado=None, solo_lectura=Fa
         return _resultado("Los motores automáticos no pudieron generar una respuesta. Inténtalo de nuevo en un momento.")
     try:
         _persistir_debate(texto, "opencode", getattr(r, "stdout", "") or "")
-        telemetria_motores.registrar_consumo("Auto", texto, r.stdout or "")
+        telemetria_motores.registrar_consumo("Themis" if es_themis else "Auto", texto, r.stdout or "")
     except Exception:
         pass
     if aviso and (r.stdout or "").strip():

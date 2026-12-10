@@ -10,7 +10,7 @@ import os
 import re
 import sys
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer, QUrl
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -28,10 +28,15 @@ _COLORES = {
     "codex": "#5EEAD4",
     "copilot": "#60A5FA",
     "antigravity": "#FBBF24",
+    "claude": "#D97757",
     "themis": "#E2C285",
     "opencode": "#38BDF8",
 }
 _MESES = ("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
+
+
+class _Aviso(QObject):
+    listo = Signal(str, str)
 
 
 def _fecha_es(iso):
@@ -117,6 +122,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         web.setPage(pagina)
         ajustes = pagina.settings()
         ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+        ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+        ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         pagina.setBackgroundColor(QColor("#0F1117"))
         web.setAcceptDrops(False)
         self._web = web
@@ -129,21 +136,103 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         if viejo is not None:
             viejo.hide()
         self._vista_clasica = viejo  # se mantiene viva: la lógica sigue usando sus widgets
+        self._detener_animaciones_clasicas()
         self.setCentralWidget(web)
         self.setMinimumSize(560, 640)
         self.resize(720, 860)
-        web.load(QUrl.fromLocalFile(ruta))
+        web.load(QUrl.fromLocalFile(os.path.abspath(ruta)))
         self._web_ok = True
 
+        self.system_mode.currentIndexChanged.connect(lambda *_: self._sincronizar())
         self._reloj = QTimer(self)
         self._reloj.timeout.connect(self._sincronizar)
-        self._reloj.start(1200)
+        self._reloj.start(5000)
+
+        from PySide6.QtWidgets import QApplication
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.aboutToQuit.connect(self.cerrar_recursos_web)
+
+    def _detener_animaciones_clasicas(self):
+        """Detiene todos los timers a 60 FPS de la vista clásica oculta."""
+        if hasattr(self, "aura") and hasattr(self.aura, "detener"):
+            try:
+                self.aura.detener()
+            except Exception:
+                pass
+        for attr in ("command_deck", "skeleton", "stepper", "title", "splash", "engine_banner"):
+            widget = getattr(self, attr, None)
+            if widget is None:
+                continue
+            for fn in ("detener", "ocultar"):
+                metodo = getattr(widget, fn, None)
+                if callable(metodo) and attr in ("command_deck", "skeleton", "engine_banner"):
+                    try:
+                        metodo()
+                    except Exception:
+                        pass
+            for tname in ("_timer", "_sweep_timer", "_demo_timer", "_timer_seg", "_timer_dash", "_auto_hide"):
+                timer = getattr(widget, tname, None)
+                if timer is not None and hasattr(timer, "stop"):
+                    try:
+                        timer.stop()
+                    except Exception:
+                        pass
+
+    def cerrar_recursos_web(self):
+        """Libera timers, procesos y QWebEnginePage en orden seguro al salir."""
+        for tname in ("_reloj", "_vig_timer"):
+            timer = getattr(self, tname, None)
+            if timer is not None and hasattr(timer, "stop"):
+                try:
+                    timer.stop()
+                except Exception:
+                    pass
+        proc = getattr(self, "_vig_proc", None)
+        if proc is not None:
+            try:
+                if proc.state() != QProcess.ProcessState.NotRunning:
+                    proc.terminate()
+                    if not proc.waitForFinished(1200):
+                        proc.kill()
+            except Exception:
+                pass
+            self._vig_proc = None
+        self._web_ok = False
+        self._web_listo = False
+        pagina = getattr(self, "_pagina", None)
+        web = getattr(self, "_web", None)
+        self._pagina = None
+        self._web = None
+        if pagina is not None:
+            try:
+                pagina.triggerAction(QWebEnginePage.WebAction.Stop)
+            except Exception:
+                pass
+        if web is not None:
+            try:
+                web.setPage(None)
+            except Exception:
+                pass
+        if pagina is not None:
+            try:
+                pagina.deleteLater()
+            except Exception:
+                pass
 
     def showEvent(self, event):
         if self._web_ok:
             QMainWindow.showEvent(self, event)  # sin la cortina de la ventana clásica
+            if hasattr(self, "_reloj") and not self._reloj.isActive():
+                self._reloj.start(5000)
+            self._sincronizar()
         else:
             super().showEvent(event)
+
+    def hideEvent(self, event):
+        if hasattr(self, "_reloj") and self._reloj.isActive():
+            self._reloj.stop()
+        super().hideEvent(event)
 
     def _foco_web(self):
         if self._web_ok:
@@ -225,7 +314,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             "fuente": self.system_mode.currentData(),
             "mensajes": self._mensajes_js(),
         })
-        for nombre, boton in (("active", self.active_button), ("voice", self.voice_button)):
+        for nombre, boton in (("active", self.active_button), ("voice", self.voice_button), ("companion", self.companion_button)):
             self._js_estado("setControl", nombre, boton.isChecked())
         self._js_estado("setMira", self.mira_button.text())
         self._js_estado("setListening", self.mic_button.isChecked())
@@ -309,6 +398,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._descargar_providencia(str(d.get("rad", "")))
             elif accion == "registrar":
                 self._registrar(d)
+            elif accion == "resumen":
+                self._resumen()
+            elif accion == "compacto":
+                self._aplicar_modo_compacto(bool(d.get("on")))
             elif accion == "agy_modelos":
                 self._agy_modelos_enviar()
             elif accion == "agy_modelo":
@@ -319,7 +412,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     self._js("toast", "Antigravity usará: " + nombre, "accent")
             elif accion in ("caso_get", "caso_set", "tarea_add", "tarea_toggle", "tarea_del",
                             "evento_add", "evento_del", "archivo_abrir", "archivo_clasificar",
-                            "carpeta_abrir", "agenda_get", "ics_exportar", "termino_del", "archivo_eliminar", "archivo_mover"):
+                            "carpeta_abrir", "agenda_get", "ics_exportar", "termino_del", "archivo_eliminar",
+                            "archivo_mover", "caso_activo", "importar_carpeta"):
                 self._caso_accion(accion, d)
             elif accion == "update_info":
                 self._info_actualizacion()
@@ -332,8 +426,21 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
     def _control(self, nombre):
         if nombre == "listen":
             self._call("listen", self.system_mode.currentData())
-        elif nombre in ("active", "voice", "mira", "forget", "copilot", "companion"):
+        elif nombre == "paste":
+            self._call("paste")
+            self._push_adjuntos()
+        elif nombre in ("active", "voice", "mira", "forget", "undo_forget", "copilot", "companion", "prompt"):
             self._call(nombre)
+
+    def _aplicar_modo_compacto(self, activo):
+        if activo:
+            self._geom_expandida = (self.width(), self.height())
+            self.setMinimumSize(520, 138)
+            self.resize(max(620, self.width()), 144)
+        else:
+            self.setMinimumSize(560, 640)
+            ancho, alto = getattr(self, "_geom_expandida", (720, 860))
+            self.resize(max(560, ancho), max(640, alto))
 
     def _ciclar_razonamiento(self):
         modo = self.current_engine_mode()
@@ -374,8 +481,9 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             pass
         for p in registros:
             crudo = str(p.get("radicado", "")).strip()
-            digitos = re.sub(r"\D", "", crudo)
-            self._rad_original[digitos] = crudo
+            digitos = re.sub(r"\D", "", crudo) or crudo
+            clave_rad = digitos if len(digitos) == 23 else crudo
+            self._rad_original[clave_rad] = crudo
             actuacion, fecha = "Sin actuaciones registradas", ""
             if vr is not None:
                 try:
@@ -386,7 +494,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 except Exception:
                     pass
             salida.append({
-                "radicado": digitos,
+                "radicado": clave_rad,
+                "activo": bool(p.get("activo", True)),
                 "despacho": str(p.get("despacho") or p.get("juzgado") or ""),
                 "clase": str(p.get("clase") or p.get("area") or p.get("tipo") or "Proceso"),
                 "partes": str(p.get("nombre") or p.get("cliente") or p.get("partes") or ""),
@@ -431,6 +540,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
         env.insert("PYTHONUTF8", "1")
+        env.insert("AGENTMEMORY_NO_AUTOSTART", "1")
         proc.setProcessEnvironment(env)
         proc.setWorkingDirectory(BASE)
         proc.finished.connect(lambda *_: self._vigilancia_fin(proc))
@@ -441,18 +551,41 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         import json
         from datetime import datetime
         salida = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
+        err_txt = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
+        ok_proc = (proc.exitStatus() == QProcess.ExitStatus.NormalExit and proc.exitCode() == 0)
         hallazgos = []
+        info_vig = None
         for linea in salida.splitlines():
-            if linea.startswith("__HALLAZGOS__"):
+            if linea.startswith("__VIGILANCIA__"):
+                try:
+                    info_vig = json.loads(linea[len("__VIGILANCIA__"):])
+                except Exception:
+                    pass
+            elif linea.startswith("__HALLAZGOS__"):
                 try:
                     hallazgos = json.loads(linea[len("__HALLAZGOS__"):])
                 except Exception:
                     pass
+        if info_vig and not hallazgos:
+            hallazgos = info_vig.get("hallazgos") or []
+        es_manual = getattr(self, "_vig_manual", False)
+        self._vig_manual = False
         if not hallazgos:
-            if getattr(self, "_vig_manual", False):
-                self._vig_manual = False
-                self._js("procesos", self._lista_procesos())
-                self._js("toast", "Revisión terminada: sin novedades nuevas", "accent")
+            self._js("procesos", self._lista_procesos())
+            if info_vig and info_vig.get("en_curso"):
+                if es_manual:
+                    self._js("toast", "Ya hay una revisión de Rama Judicial en curso", "accent")
+                return
+            errores = int((info_vig or {}).get("errores_portal", 0) or 0)
+            ok_portal = bool(ok_proc and info_vig is not None and info_vig.get("ok", False))
+            if not ok_portal or errores > 0:
+                detalle_err = str((info_vig or {}).get("detalle_error") or err_txt or "").strip()
+                if detalle_err:
+                    print("[ui_html] vigilancia error:", detalle_err[:300], flush=True)
+                detalle = f"⚠️ Portal Rama Judicial: {errores} consulta(s) sin confirmar" if errores else "⚠️ No se pudo confirmar la consulta con el portal de Rama Judicial"
+                self._js("toast", detalle, "accent")
+            elif es_manual:
+                self._js("toast", "Revisión terminada: portal verificado sin novedades nuevas", "active")
             return
         nov = self._cargar_novedades()
         ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -464,8 +597,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         except Exception:
             pass
         self._js("procesos", self._lista_procesos())
-        self._js("toast", "Novedad: %s" % hallazgos[0].get("nombre", "proceso"), "accent")
-        self._vig_manual = False
+        self._js("toast", "Novedad: %s" % hallazgos[0].get("nombre", "proceso"), "active")
 
     def _guardar_formatos(self, mapa):
         import json
@@ -556,16 +688,15 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         self._proc_descarga = proceso
 
     def _registrar(self, d):
+        import gestion_radicados as g
+
         radicado = str(d.get("rad", "")).strip()
         despacho = str(d.get("despacho", "")).strip()
-        cliente = str(d.get("partes", "")).strip() or "Sin nombre"
-        consulta = "Registra el radicado %s cliente: %s en el %s" % (radicado, cliente, despacho)
-        turno = self.append_user(consulta, [])
-        self._last_submitted_turn_id = turno
-        self.last_submitted_turn_id = turno
-        self.set_processing(True, self._label_by_mode.get(self._engine_current_mode), turn_id=turno)
-        self.submit_requested.emit(consulta, [])
-        QTimer.singleShot(4000, lambda: self._js("procesos", self._lista_procesos()))
+        clase = str(d.get("clase", "")).strip()
+        cliente = str(d.get("partes", "")).strip() or "EXPEDIENTE EN VIGILANCIA"
+        res = g.registrar_datos(nombre=cliente, radicado=radicado, despacho=despacho, clase=clase)
+        self._js("procesos", self._lista_procesos())
+        self.append_assistant(res, source="Gestión de Procesos")
 
     # ------------------------------------------------------------------ actualización
     def _agy_modelos_enviar(self):
@@ -669,6 +800,17 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             n = c.archivos_mover(rad, d.get("rutas") or [], str(d.get("sub", "")))
             _enviar_caso()
             self._js("toast", "Archivos movidos: %d" % n, "accent")
+        elif accion == "caso_activo":
+            self._caso_activo = rad
+        elif accion == "importar_carpeta":
+            carpeta = QFileDialog.getExistingDirectory(self, "Importar carpeta al caso")
+            if carpeta:
+                res = c.importar_carpeta(rad, carpeta)
+                _enviar_caso()
+                self._js("toast", "Importados: %d · ya existían: %d" % (res["copiados"], res["omitidos"]), "accent")
+                if res["dudosos"]:
+                    self._js("toast", "Clasificando %d archivo(s) con IA…" % len(res["dudosos"]), "accent")
+                    self._clasificar_dudosos(rad, res["dudosos"])
         elif accion == "agenda_get":
             self._js("agenda", c.agenda(dias=int(d.get("dias", 90) or 90)))
         elif accion == "ics_exportar":
@@ -676,13 +818,119 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(ruta)))
             self._js("toast", "Agenda exportada: " + os.path.basename(ruta), "accent")
 
+    def _clasificar_dudosos(self, rad, rutas):
+        import threading
+        if not hasattr(self, "_aviso"):
+            self._aviso = _Aviso(self)
+            self._aviso.listo.connect(self._fin_clasificar)
+
+        def _trabajo():
+            msg = "No pude clasificar con IA; esos archivos quedaron en Otros"
+            try:
+                import acciones_ia
+                msg = "IA clasificó %d archivo(s)" % acciones_ia.clasificar_dudosos(rad, rutas)
+            except Exception as error:
+                print("[ui_html] clasificación IA: %s" % error, flush=True)
+            self._aviso.listo.emit(rad, msg)
+
+        threading.Thread(target=_trabajo, daemon=True).start()
+
+    def _fin_clasificar(self, rad, msg):
+        self.refrescar_casos(rad)
+        self._js("toast", msg, "accent")
+
+    def refrescar_casos(self, rad=""):
+        self._js("casoRefrescar", str(rad or ""))
+
+    def consultar_rama(self, rad):
+        import gestion_radicados as g
+        nombre = ""
+        for p in g.cargar_db().get("procesos", []):
+            if re.sub(r"\D", "", str(p.get("radicado", ""))) == rad:
+                nombre = str(p.get("nombre", ""))
+        self._submit_text("Revisar el proceso de %s (radicado %s) en Rama Judicial y sus últimas actuaciones." % (nombre or "este cliente", rad))
+
+    def _resumen(self):
+        from datetime import datetime
+        import gestion_radicados as g
+
+        out = {"portal_ok": 0, "portal_total": 0, "revision": "", "c7": 0, "c14": 0, "motor": {}}
+        try:
+            ps = [p for p in g.cargar_db().get("procesos", []) if p.get("activo", True) is not False]
+            out["portal_total"] = len(ps)
+            out["portal_ok"] = sum(1 for p in ps if str(p.get("estado_consulta", "")).startswith("ok"))
+            revs = [str(p.get("ultima_revision", "")) for p in ps if p.get("ultima_revision")]
+            out["revision"] = max(revs) if revs else ""
+        except Exception:
+            pass
+        try:
+            ahora = datetime.now()
+            # Contar mensajes del usuario tanto en sesiones de historial/ como en historial_chat.json
+            vistos_ts = set()
+            carpeta_h = os.path.join(BASE, "historial")
+            if os.path.isdir(carpeta_h):
+                for fn in os.listdir(carpeta_h):
+                    if not fn.endswith(".json"):
+                        continue
+                    try:
+                        s = json.load(open(os.path.join(carpeta_h, fn), encoding="utf-8"))
+                        f_str = str(s.get("actualizado") or s.get("creado") or "")[:19]
+                        if not f_str:
+                            continue
+                        fecha = datetime.fromisoformat(f_str)
+                        n_user = sum(1 for m in (s.get("mensajes") or []) if str(m.get("rol", "")).lower() in ("user", "usuario"))
+                        if n_user <= 0:
+                            continue
+                        dias = (ahora - fecha).total_seconds() / 86400
+                        if 0 <= dias <= 7:
+                            out["c7"] += n_user
+                        elif 7 < dias <= 14:
+                            out["c14"] += n_user
+                        vistos_ts.add(fn)
+                    except Exception:
+                        continue
+            if not vistos_ts and os.path.exists(os.path.join(BASE, "historial_chat.json")):
+                with open(os.path.join(BASE, "historial_chat.json"), encoding="utf-8") as f:
+                    data = json.load(f)
+                for m in (data if isinstance(data, list) else []):
+                    if not isinstance(m, dict) or str(m.get("role", "")).lower() not in ("user", "usuario"):
+                        continue
+                    try:
+                        fecha = datetime.fromisoformat(str(m.get("iso", ""))[:19])
+                    except Exception:
+                        continue
+                    dias = (ahora - fecha).total_seconds() / 86400
+                    if 0 <= dias <= 7:
+                        out["c7"] += 1
+                    elif 7 < dias <= 14:
+                        out["c14"] += 1
+        except Exception:
+            pass
+        try:
+            import telemetria_motores as t
+            etiqueta = self._label_by_mode.get(self._engine_current_mode, "")
+            nombre = t.normalizar_motor(etiqueta)
+            st = t.stats(nombre)
+            seg = t.segundos_restantes(nombre)
+            out["motor"] = {
+                "nombre": etiqueta,
+                "tokens": int(st.get("tokens_totales", 0) or 0),
+                "peticiones": int(st.get("peticiones_sesion", 0) or 0),
+                "pausa": t.formatear_tiempo(seg) if seg and seg > 0 else "",
+            }
+        except Exception:
+            out["motor"] = {"nombre": self._label_by_mode.get(self._engine_current_mode, ""), "tokens": 0, "peticiones": 0, "pausa": ""}
+        self._js("resumen", out)
+
     def _info_actualizacion(self):
         local = self._version_local()
+        py_ver = "%d.%d.%d" % sys.version_info[:3]
         self._js("updateInfo", {
             "local": local,
             "titulo": "GEMMA OS " + ("v" + local.lstrip("vV") if local else ""),
             "estado": "Instalada",
             "remoto": "Sin consultar",
+            "runtime": "Python %s · PySide6" % py_ver,
             "notas": ["Pulsa «Buscar actualización» para comparar con GitHub."],
             "nueva": False,
             "boton": "Buscar actualización",
@@ -731,11 +979,15 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
 
     def set_processing(self, active, source=None, turn_id=None):
         super().set_processing(active, source=source, turn_id=turn_id)
+        if self._web_ok:
+            self._detener_animaciones_clasicas()
         etiqueta = source or self._pending_source or self._label_by_mode.get(self._engine_current_mode, "")
         self._js("proceso", bool(self._processing), etiqueta)
 
     def set_engine(self, mode, animated=False):
-        super().set_engine(mode, animated=animated)
+        super().set_engine(mode, animated=False if self._web_ok else animated)
+        if self._web_ok:
+            self._detener_animaciones_clasicas()
         modo = self._engine_current_mode
         if self._web_ok and modo != self._motor_enviado:
             self._motor_enviado = modo

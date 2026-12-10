@@ -19,7 +19,7 @@ from faster_whisper import WhisperModel
 
 load_dotenv()
 TOKEN = os.getenv("DISCORD_TOKEN")
-RUTA_SOCKET = plataforma.tmp("avatar-opencode")   # socket del avatar (NOMBRE en avatar.py)
+RUTA_SOCKET = plataforma.tmp(plataforma.SOCKET_IPC)   # socket IPC de GEMMA OS
 # Solo este usuario puede dar comandos y ser escuchado (opcional, en el .env)
 DUENO_ID = int(os.getenv("DUENO_ID", "0"))
 # 1 = transcribe a todos los del canal; los comandos siguen siendo solo del dueño (en el .env)
