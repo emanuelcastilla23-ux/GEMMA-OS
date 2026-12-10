@@ -116,7 +116,6 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         pagina = _Pagina(self, web)
         web.setPage(pagina)
         ajustes = pagina.settings()
-        ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
         ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
         pagina.setBackgroundColor(QColor("#0F1117"))
         web.setAcceptDrops(False)
