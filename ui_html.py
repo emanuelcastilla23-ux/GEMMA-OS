@@ -689,19 +689,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         })
 
     def _buscar_actualizacion(self):
-        try:
-            import aviso_actualizacion as au
-        except Exception:
-            self._js("toast", "El módulo de actualización no está conectado todavía.", "accent")
-            return
-        for nombre in ("revisar_actualizacion", "buscar_actualizacion",
-                       "verificar_actualizacion", "comprobar_actualizacion"):
-            funcion = getattr(au, nombre, None)
-            if callable(funcion):
-                resultado = funcion()
-                self._js("toast", str(resultado)[:160] if resultado else "Sin cambios.", "active")
-                return
-        self._js("toast", "El módulo de actualización no está conectado todavía.", "accent")
+        import actualizacion as au
+        au.buscar_manual(self)
 
     # ------------------------------------------------------------------ interfaz usada por avatar.py
     def _ask_clear(self):
