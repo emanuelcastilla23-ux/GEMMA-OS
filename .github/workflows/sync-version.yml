@@ -135,6 +135,16 @@ jobs:
               rf"\g<1>v{target}\g<2>",
               new_html,
           )
+          new_html = re.sub(
+              r'(<link\s+rel="stylesheet"\s+href="styles\.css)(?:\?v=[^"]+)?(")',
+              rf"\g<1>?v={target}\g<2>",
+              new_html,
+          )
+          new_html = re.sub(
+              r'(<script\s+src="app\.js)(?:\?v=[^"]+)?("\s+defer></script>)',
+              rf"\g<1>?v={target}\g<2>",
+              new_html,
+          )
           if new_html != html:
               html_path.write_text(new_html, encoding="utf-8")
 

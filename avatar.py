@@ -1206,7 +1206,7 @@ def main():
     _mira_ventana = _VentanaMiraNativa()
     puente.respuesta.connect(lambda *_: sincronizar_botones_modos(True))
 
-    version_local = "1.2.8"
+    version_local = "1.2.9"
     try:
         with open(os.path.join(BASE, "VERSION"), encoding="utf-8") as fv:
             version_local = fv.read().strip() or version_local
@@ -1323,17 +1323,45 @@ def main():
         "texto": _leer_prompt(),
     }
 
-    def reiniciar_avatar():
+    _reiniciando = {"v": False}
+
+    def reiniciar_avatar(pendientes=None):
+        if _reiniciando["v"]:
+            return
+        _reiniciando["v"] = True
+        try:
+            cerrar_escucha()
+        except Exception:
+            pass
+        try:
+            mira.detener()
+        except Exception:
+            pass
         try:
             if server is not None:
                 server.close()
                 QLocalServer.removeServer(NOMBRE)
         except Exception:
             pass
-        QProcess.startDetached(
-            sys.executable, [os.path.abspath(__file__)] + sys.argv[1:], BASE
-        )
+        try:
+            if ui_window is not None and hasattr(ui_window, "cerrar_recursos_web"):
+                ui_window.cerrar_recursos_web()
+        except Exception:
+            pass
+        try:
+            plataforma.programar_reinicio_app(
+                argv_extra=sys.argv[1:],
+                pendientes_reemplazo=pendientes,
+                pid_espera=os.getpid(),
+                raiz=BASE,
+            )
+        except Exception:
+            QProcess.startDetached(
+                sys.executable, [os.path.abspath(__file__)] + sys.argv[1:], BASE
+            )
         app.quit()
+
+    ui_window.reiniciar_app = reiniciar_avatar
 
     def _vigilar_prompt():
         try:

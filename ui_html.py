@@ -419,6 +419,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._info_actualizacion()
             elif accion == "update_check":
                 self._buscar_actualizacion()
+            elif accion == "update_install":
+                self._instalar_actualizacion()
+            elif accion == "update_later":
+                self._posponer_actualizacion()
         except Exception as error:
             print("[ui_html] error en '%s': %s" % (accion, error), flush=True)
             self._js("toast", "No pude completar la acción (%s)" % accion, "accent")
@@ -925,6 +929,28 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
     def _info_actualizacion(self):
         local = self._version_local()
         py_ver = "%d.%d.%d" % sys.version_info[:3]
+        disp = None
+        pospuesta = False
+        try:
+            import actualizacion as au
+            disp = au.ultima_disponible()
+            pospuesta = au.fue_pospuesta_en_sesion()
+        except Exception:
+            pass
+        if disp and disp.get("remota") and not pospuesta:
+            rem = str(disp["remota"]).lstrip("vV")
+            self._js("updateInfo", {
+                "local": local,
+                "remota": rem,
+                "titulo": "v%s (Instalada) → v%s (Disponible)" % (local.lstrip("vV"), rem),
+                "estado": "Nueva versión disponible",
+                "remoto": "v" + rem,
+                "runtime": "Python %s · PySide6" % py_ver,
+                "notas": disp.get("notas") or ["Mejoras y correcciones de GEMMA OS."],
+                "nueva": True,
+                "boton": "Instalar ahora",
+            })
+            return
         self._js("updateInfo", {
             "local": local,
             "titulo": "GEMMA OS " + ("v" + local.lstrip("vV") if local else ""),
@@ -939,6 +965,49 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
     def _buscar_actualizacion(self):
         import actualizacion as au
         au.buscar_manual(self)
+
+    def _instalar_actualizacion(self):
+        import actualizacion as au
+        au.iniciar_instalacion(self)
+
+    def _posponer_actualizacion(self):
+        import actualizacion as au
+        au.posponer_en_sesion()
+        self._js("updateDismissed")
+
+    def mostrar_aviso_actualizacion(self, version_actual, version_nueva, notas=None):
+        self._js("updatePrompt", {
+            "local": str(version_actual or self._version_local()),
+            "remota": str(version_nueva or ""),
+            "notas": list(notas or []),
+        })
+
+    def progreso_actualizacion(self, porcentaje, estado, fase=""):
+        self._js("updateProgress", {
+            "pct": int(porcentaje),
+            "estado": str(estado or ""),
+            "fase": str(fase or ""),
+        })
+
+    def error_actualizacion(self, mensaje):
+        self._js("updateError", {"mensaje": str(mensaje or "")})
+
+    def reiniciar_aplicacion(self, pendientes=None):
+        cb = getattr(self, "reiniciar_app", None)
+        if callable(cb):
+            cb(pendientes)
+            return
+        self.cerrar_recursos_web()
+        import plataforma
+        plataforma.programar_reinicio_app(
+            argv_extra=sys.argv[1:],
+            pendientes_reemplazo=pendientes,
+            pid_espera=os.getpid(),
+        )
+        from PySide6.QtWidgets import QApplication
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.quit()
 
     # ------------------------------------------------------------------ interfaz usada por avatar.py
     def _ask_clear(self):

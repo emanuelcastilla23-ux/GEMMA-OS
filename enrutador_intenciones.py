@@ -56,7 +56,8 @@ _CLAVES_CONCILIACION = (
 _CLAVES_TERMINOS = (
     "termino procesal", "terminos procesales", "computo de termino", "computo de terminos",
     "calculo de termino", "calculo de terminos", "control de terminos",
-    "vencimiento de terminos", "excel de terminos", "cuadro de terminos",
+    "vencimiento de terminos", "vencimiento del proceso", "vencimientos del proceso",
+    "excel de terminos", "cuadro de terminos",
     "informe de terminos", "reporte de terminos", "mis terminos", "estado de terminos",
     "estado de los terminos", "terminos rama", "plazo procesal",
 )

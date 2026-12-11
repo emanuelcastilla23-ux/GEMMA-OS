@@ -1,5 +1,6 @@
 """Funciones que cambian según el sistema operativo (Linux, Windows, macOS)."""
 
+import json
 import os
 import shutil
 import subprocess_compat as subprocess
@@ -31,14 +32,139 @@ def ruta_estado(nombre):
     return os.path.join(RAIZ_APP, nombre)
 
 
-def python_app():
+def python_app(raiz=None):
     """Ejecutable Python del entorno virtual de GEMMA-OS (.venv -> venv -> sys.executable)."""
+    base = os.path.abspath(str(raiz)) if raiz else RAIZ_APP
     sub = ("Scripts", "python.exe") if ES_WIN else ("bin", "python")
     for carpeta in (".venv", "venv"):
-        cand = os.path.join(RAIZ_APP, carpeta, *sub)
+        cand = os.path.join(base, carpeta, *sub)
         if os.path.isfile(cand):
             return cand
     return sys.executable
+
+
+def python_gui_app(raiz=None):
+    """Ejecutable Python sin consola en Windows (pythonw.exe) o python_app en Linux/macOS."""
+    base = os.path.abspath(str(raiz)) if raiz else RAIZ_APP
+    if ES_WIN:
+        for carpeta in (".venv", "venv"):
+            cand = os.path.join(base, carpeta, "Scripts", "pythonw.exe")
+            if os.path.isfile(cand):
+                return cand
+    return python_app(base)
+
+
+def entrada_reinicio(raiz=None):
+    """Script de arranque principal para reiniciar la app (lanzar.pyw en Windows si existe, si no avatar.py)."""
+    base = os.path.abspath(str(raiz)) if raiz else RAIZ_APP
+    if ES_WIN:
+        lanzar = os.path.join(base, "lanzar.pyw")
+        if os.path.isfile(lanzar):
+            return lanzar
+    return os.path.join(base, "avatar.py")
+
+
+_CODIGO_TRAMPOLIN = r"""
+import json, os, subprocess, sys, time
+
+cfg = json.loads(sys.argv[1])
+pid = int(cfg.get("pid") or 0)
+raiz = cfg["raiz"]
+py_gui = cfg["py_gui"]
+entrada = cfg["entrada"]
+argv_extra = list(cfg.get("argv") or [])
+pendientes = list(cfg.get("pendientes") or [])
+
+if pid > 0:
+    fin = time.monotonic() + 8.0
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            SYNCHRONIZE = 0x00100000
+            handle = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+            if handle:
+                try:
+                    while time.monotonic() < fin:
+                        res = ctypes.windll.kernel32.WaitForSingleObject(handle, 120)
+                        if res == 0:
+                            break
+                finally:
+                    ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            time.sleep(1.2)
+    else:
+        while time.monotonic() < fin:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                break
+            except OSError:
+                break
+            time.sleep(0.08)
+
+for par in pendientes:
+    if not isinstance(par, (list, tuple)) or len(par) != 2:
+        continue
+    src, dst = par[0], par[1]
+    if not os.path.exists(src):
+        continue
+    for _ in range(20):
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
+            os.replace(src, dst)
+            break
+        except OSError:
+            time.sleep(0.15)
+    if os.path.exists(src):
+        try:
+            os.remove(src)
+        except OSError:
+            pass
+
+cmd = [py_gui, "-X", "utf8", entrada] + argv_extra
+kw = {
+    "cwd": raiz,
+    "stdin": subprocess.DEVNULL,
+    "stdout": subprocess.DEVNULL,
+    "stderr": subprocess.DEVNULL,
+    "close_fds": True,
+}
+if sys.platform.startswith("win"):
+    kw["creationflags"] = 0x08000000 | 0x00000200 | 0x00000008
+else:
+    kw["start_new_session"] = True
+subprocess.Popen(cmd, **kw)
+""".strip()
+
+
+def programar_reinicio_app(argv_extra=None, pendientes_reemplazo=None, pid_espera=None, raiz=None, entrada_override=None):
+    """Lanza un trampolín Python independiente (sin /bin/sh) que espera el cierre actual, aplica pendientes y relanza."""
+    base = os.path.abspath(str(raiz)) if raiz else RAIZ_APP
+    py_worker = python_app(base)
+    py_gui = python_gui_app(base)
+    entrada = os.path.abspath(str(entrada_override)) if entrada_override else entrada_reinicio(base)
+    payload = {
+        "pid": int(os.getpid() if pid_espera is None else pid_espera),
+        "raiz": base,
+        "py_gui": py_gui,
+        "entrada": entrada,
+        "argv": [str(a) for a in (argv_extra or [])],
+        "pendientes": [[str(a), str(b)] for a, b in (pendientes_reemplazo or [])],
+    }
+    kw = {
+        "cwd": base,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if ES_WIN:
+        kw["creationflags"] = 0x08000000 | 0x00000200 | 0x00000008
+    else:
+        kw["start_new_session"] = True
+    return subprocess.Popen([py_worker, "-X", "utf8", "-c", _CODIGO_TRAMPOLIN, json.dumps(payload)], **kw)
 
 
 def _detectar_chromeos():

@@ -240,7 +240,7 @@ class VentanaAvisoActualizacion(QtWidgets.QDialog):
         lbl_titulo.setObjectName("TituloPrincipal")
 
         lbl_subtitulo = QtWidgets.QLabel(
-            "El paquete se descargará en una carpeta aparte sin alterar tu instalación actual."
+            "La actualización se instalará automáticamente conservando tus datos privados y reiniciará la aplicación."
         )
         lbl_subtitulo.setObjectName("Subtitulo")
         lbl_subtitulo.setWordWrap(True)
@@ -329,7 +329,7 @@ class VentanaAvisoActualizacion(QtWidgets.QDialog):
         lay_nov.addWidget(scroll)
         layout.addWidget(tarjeta_nov)
 
-        self.lbl_estado = QtWidgets.QLabel("Preparando descarga aislada...")
+        self.lbl_estado = QtWidgets.QLabel("Descargando actualización...")
         self.lbl_estado.setObjectName("EstadoProgreso")
         self.lbl_estado.hide()
 
@@ -350,7 +350,7 @@ class VentanaAvisoActualizacion(QtWidgets.QDialog):
         self.btn_posponer.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.btn_posponer.clicked.connect(self._on_posponer)
 
-        self.btn_actualizar = QtWidgets.QPushButton("Descargar en carpeta aparte")
+        self.btn_actualizar = QtWidgets.QPushButton("Instalar ahora")
         self.btn_actualizar.setObjectName("BotonPrimario")
         self.btn_actualizar.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.btn_actualizar.clicked.connect(self._on_actualizar)
@@ -369,14 +369,15 @@ class VentanaAvisoActualizacion(QtWidgets.QDialog):
         self.reject()
 
     def _on_actualizar(self) -> None:
-        os.makedirs(self.carpeta_descarga, exist_ok=True)
+        if self._en_progreso:
+            return
         self._en_progreso = True
         self.btn_actualizar.setEnabled(False)
         self.btn_posponer.setEnabled(False)
-        self.btn_actualizar.setText("Descargando...")
+        self.btn_actualizar.setText("Instalando...")
         self.lbl_estado.show()
         self.barra_progreso.show()
-        self.actualizar_solicitado.emit(self.carpeta_descarga)
+        self.actualizar_solicitado.emit("")
 
     def set_progreso(self, porcentaje: int, mensaje: str) -> None:
         self.barra_progreso.setValue(max(0, min(100, int(porcentaje))))
@@ -387,11 +388,9 @@ class VentanaAvisoActualizacion(QtWidgets.QDialog):
         self.lbl_estado.setText(mensaje)
         if exito:
             self.barra_progreso.setValue(100)
-            self.btn_actualizar.setText("Descargado")
-            self.btn_posponer.setText("Cerrar")
-            self.btn_posponer.setEnabled(True)
+            self.btn_actualizar.setText("Reiniciando...")
         else:
-            self.btn_actualizar.setText("Reintentar")
+            self.btn_actualizar.setText("Instalar ahora")
             self.btn_actualizar.setEnabled(True)
             self.btn_posponer.setEnabled(True)
 

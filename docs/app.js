@@ -2,7 +2,7 @@
   "use strict";
 
   const REPO_SLUG = "emanuelcastilla23-ux/GEMMA-OS";
-  const DEFAULT_VERSION = "1.2.8";
+  const DEFAULT_VERSION = "1.2.9";
   const GITHUB_API_HEADERS = {
     Accept: "application/vnd.github+json"
   };
@@ -770,6 +770,26 @@ return {
     return /^\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$/.test(trimmed) ? trimmed : "";
   }
 
+  function compareVersions(a, b) {
+    const ca = cleanVersion(a);
+    const cb = cleanVersion(b);
+    if (!ca && !cb) return 0;
+    if (!ca) return -1;
+    if (!cb) return 1;
+    const [coreA, preA] = ca.split(/[-+]/, 2);
+    const [coreB, preB] = cb.split(/[-+]/, 2);
+    const partsA = coreA.split(".").map((n) => parseInt(n, 10) || 0);
+    const partsB = coreB.split(".").map((n) => parseInt(n, 10) || 0);
+    const len = Math.max(partsA.length, partsB.length);
+    for (let i = 0; i < len; i += 1) {
+      const diff = (partsA[i] || 0) - (partsB[i] || 0);
+      if (diff !== 0) return diff > 0 ? 1 : -1;
+    }
+    if (!preA && preB) return 1;
+    if (preA && !preB) return -1;
+    return ca.localeCompare(cb);
+  }
+
   function applyVersion(version) {
     const clean = cleanVersion(version) || DEFAULT_VERSION;
     const pillLabel = `v${clean} · OFICIAL`;
@@ -843,52 +863,63 @@ return {
   }
 
   async function syncDynamicVersion() {
+    let bestVer = DEFAULT_VERSION;
+
+    try {
+      const localRes = await fetchWithTimeout(
+        `./version.json?v=${Date.now()}`,
+        { cache: "no-store" },
+        3000
+      );
+      if (localRes.ok) {
+        const localData = await localRes.json();
+        const localVer = cleanVersion(localData && localData.version);
+        if (localVer && compareVersions(localVer, bestVer) >= 0) {
+          bestVer = localVer;
+          applyVersion(bestVer);
+        }
+      }
+    } catch (_err) {
+      // Usa DEFAULT_VERSION si falla la lectura local.
+    }
+
     try {
       const releaseRes = await fetchWithTimeout(
         `https://api.github.com/repos/${REPO_SLUG}/releases/latest`,
-        { headers: GITHUB_API_HEADERS }
+        { headers: GITHUB_API_HEADERS, cache: "no-store" }
       );
 
       if (releaseRes.ok) {
         const release = await releaseRes.json();
-        const ver = cleanVersion(release && release.tag_name);
-        if (ver) {
-          applyVersion(ver);
-          applyReleaseMetadata(release, ver);
-          return;
+        const relVer = cleanVersion(release && release.tag_name);
+        if (relVer && compareVersions(relVer, bestVer) >= 0) {
+          bestVer = relVer;
+          applyVersion(bestVer);
+          applyReleaseMetadata(release, bestVer);
         }
+        return;
       }
 
       if (releaseRes.status === 404) {
         const tagsRes = await fetchWithTimeout(
           `https://api.github.com/repos/${REPO_SLUG}/tags`,
-          { headers: GITHUB_API_HEADERS }
+          { headers: GITHUB_API_HEADERS, cache: "no-store" }
         );
         if (tagsRes.ok) {
           const tags = await tagsRes.json();
-          const firstTagName = Array.isArray(tags) && tags.length > 0 ? tags[0].name : "";
-          const ver = cleanVersion(firstTagName);
-          if (ver) {
-            applyVersion(ver);
-            return;
+          if (Array.isArray(tags)) {
+            for (const t of tags) {
+              const tagVer = cleanVersion(t && t.name);
+              if (tagVer && compareVersions(tagVer, bestVer) > 0) {
+                bestVer = tagVer;
+              }
+            }
+            applyVersion(bestVer);
           }
         }
       }
     } catch (_err) {
-      // Silencio ante límite de API o entorno sin red; usa respaldo local.
-    }
-
-    try {
-      const localRes = await fetchWithTimeout("./version.json", { cache: "no-store" }, 3000);
-      if (localRes.ok) {
-        const localData = await localRes.json();
-        const ver = cleanVersion(localData && localData.version);
-        if (ver) {
-          applyVersion(ver);
-        }
-      }
-    } catch (_err) {
-      // Mantiene el fallback estático de index.html (DEFAULT_VERSION).
+      // Silencio ante límite de API o entorno sin red; conserva bestVer.
     }
   }
 
