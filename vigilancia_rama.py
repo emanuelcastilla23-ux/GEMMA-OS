@@ -259,17 +259,41 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False):
     except Exception:
         pass
 
+    parciales_post = [
+        p for p in procesos_post_rev
+        if p.get("activo", True) is not False and p.get("estado_consulta") == "revision_parcial"
+    ]
+    bloques_alerta = []
     if hallazgos:
         resumen_lineas = [f"• {h['nombre']} ({h['fecha']}): {h['titulo']}" for h in hallazgos]
+        bloques_alerta.append("Novedad detectada en Rama Judicial:\n" + "\n".join(resumen_lineas))
+    if parciales_post:
+        parciales_lineas = [
+            f"• {p.get('nombre', p.get('radicado', 'Proceso'))}: {p.get('detalle_estado') or 'consulta truncada sin corte por fecha'}"
+            for p in parciales_post
+        ]
+        bloques_alerta.append(
+            "⚠️ Revisión parcial/incompleta en Rama Judicial (requiere verificación manual o ajuste de filtro):\n"
+            + "\n".join(parciales_lineas)
+        )
+    if bloques_alerta:
         with open(RUTA_ALERTA, "w", encoding="utf-8") as f:
-            f.write("Novedad detectada en Rama Judicial:\n" + "\n".join(resumen_lineas))
+            f.write("\n\n".join(bloques_alerta))
     if notificar and hallazgos:
         cuerpo = resumen_lineas[:3]
         titulo = "⚖️ Novedad en Rama Judicial"
         if alertas_terminos:
             titulo = "⚖️ Novedad y alerta de términos"
             cuerpo.extend(["", "Términos procesales:", *alertas_terminos[:3]])
+        if parciales_post:
+            cuerpo.append(f"⚠️ Revisión parcial/incompleta en {len(parciales_post)} proceso(s): verificar manualmente.")
         _notificar_escritorio(titulo, "\n".join(cuerpo))
+    elif notificar and parciales_post:
+        _notificar_escritorio(
+            "⚠️ Revisión parcial Rama Judicial",
+            f"{len(parciales_post)} proceso(s) con consulta truncada/incompleta (requiere verificación manual): "
+            + ", ".join(p.get("nombre", p.get("radicado", "")) for p in parciales_post[:3]),
+        )
     elif notificar and alertas_terminos:
         _notificar_escritorio("⏳ Términos Procesales", "\n".join(alertas_terminos[:2]))
     elif notificar and ruta_xlsx:
@@ -377,7 +401,7 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
     procesos = cargar_procesos()
     if not procesos:
         if retornar_meta:
-            return None, 0, 0, {"errores_portal": 0, "con_resultados": 0, "sin_indexar": 0, "pendientes": 0}
+            return None, 0, 0, {"errores_portal": 0, "revisiones_parciales": 0, "con_resultados": 0, "sin_indexar": 0, "pendientes": 0}
         return None, 0, 0
 
     est = {}
@@ -400,6 +424,7 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
     cnt_con_pub = 0
     cnt_sin_indexar = 0
     cnt_error_portal = 0
+    cnt_parciales = 0
     cnt_pendientes = 0
 
     for idx, proc in enumerate(procesos, 1):
@@ -464,6 +489,16 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
                 f"No se pudo confirmar la lectura de Publicaciones Procesales ({detalle_estado or 'sin detalle'}). "
                 f"Se conservan los datos históricos previos; no confirma ausencia de autos hoy."
             )
+        elif estado_consulta == "revision_parcial":
+            estado_lbl = "REVISIÓN PARCIAL / INCOMPLETA (verificar manual)"
+            st_estado = 8  # Ámbar alerta
+            cnt_parciales += 1
+            explicacion = (
+                f"Consulta truncada o incompleta ({detalle_estado or 'resultados excedieron el límite sin corte seguro por fecha'}). "
+                f"NO descarta novedades: requiere verificación manual en el portal o ajuste de filtro/despacho."
+            )
+            if pubs_ord:
+                explicacion += f" Último registro conocido: {pubs_ord[0].get('fecha_iso') or 'previo'}."
         elif estado_consulta == "ok_con_resultados":
             estado_lbl = f"VERIFICADO CON PUBLICACIONES ({len(proc.get('historial_portal') or pubs_ord)})"
             st_estado = 6  # Verde
@@ -592,6 +627,7 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
     sub_banner = (
         f"Corte: {ahora_txt}   |   Expedientes: {len(filas_s1)}   |   "
         f"Con publicaciones: {cnt_con_pub}   |   Sin indexar: {cnt_sin_indexar}   |   "
+        f"Parciales/incompletas: {cnt_parciales}   |   "
         f"Consultas no confirmadas: {cnt_error_portal}   |   Novedades hoy: {con_novedad_hoy}"
     )
     c_r2 = [_celda(1, 2, sub_banner, 2)] + [_celda(c, 2, "", 2) for c in range(2, 11)]
@@ -742,11 +778,12 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
         f'<row r="5" ht="24" customHeight="1">{_celda(1, 5, "Total de expedientes monitoreados", 5)}{_celda(2, 5, len(filas_s1), 5)}</row>',
         f'<row r="6" ht="24" customHeight="1">{_celda(1, 6, "Verificados con publicaciones indexadas", 4)}{_celda(2, 6, cnt_con_pub, 6 if cnt_con_pub else 4)}</row>',
         f'<row r="7" ht="24" customHeight="1">{_celda(1, 7, "Verificados sin resultados indexados", 5)}{_celda(2, 7, cnt_sin_indexar, 7 if cnt_sin_indexar else 5)}</row>',
-        f'<row r="8" ht="24" customHeight="1">{_celda(1, 8, "Consultas no confirmadas", 4)}{_celda(2, 8, cnt_error_portal, 9 if cnt_error_portal else 4)}</row>',
-        f'<row r="9" ht="24" customHeight="1">{_celda(1, 9, "Novedades detectadas hoy", 5)}{_celda(2, 9, con_novedad_hoy, 6 if con_novedad_hoy else 5)}</row>',
-        f'<row r="10" ht="24" customHeight="1">{_celda(1, 10, "Términos vencidos / vencen hoy / alerta ≤2d / en curso", 4)}{_celda(2, 10, resumen_term_txt, 4)}</row>',
-        f'<row r="11" ht="38" customHeight="1">{_celda(1, 11, "Interpretación de '0 resultados'", 5)}{_celda(2, 11, "Cuando el portal muestra 0 resultados indexados, significa que el buscador Liferay no indexó ese radicado en texto; no equivale a garantía de ausencia de autos si el juzgado subió PDF consolidado.", 5)}</row>',
-        f'<row r="12" ht="32" customHeight="1">{_celda(1, 12, "Programación automática", 4)}{_celda(2, 12, "Revisión automática cada día hábil judicial a las 7:00 p. m. (descontando fines de semana, festivos y vacancia judicial).", 4)}</row>',
+        f'<row r="8" ht="24" customHeight="1">{_celda(1, 8, "Revisiones parciales / incompletas (verificar manual)", 4)}{_celda(2, 8, cnt_parciales, 8 if cnt_parciales else 4)}</row>',
+        f'<row r="9" ht="24" customHeight="1">{_celda(1, 9, "Consultas no confirmadas", 5)}{_celda(2, 9, cnt_error_portal, 9 if cnt_error_portal else 5)}</row>',
+        f'<row r="10" ht="24" customHeight="1">{_celda(1, 10, "Novedades detectadas hoy", 4)}{_celda(2, 10, con_novedad_hoy, 6 if con_novedad_hoy else 4)}</row>',
+        f'<row r="11" ht="24" customHeight="1">{_celda(1, 11, "Términos vencidos / vencen hoy / alerta ≤2d / en curso", 5)}{_celda(2, 11, resumen_term_txt, 5)}</row>',
+        f'<row r="12" ht="38" customHeight="1">{_celda(1, 12, "Interpretación de '0 resultados'", 4)}{_celda(2, 12, "Cuando el portal muestra 0 resultados indexados, significa que el buscador Liferay no indexó ese radicado en texto; no equivale a garantía de ausencia de autos si el juzgado subió PDF consolidado.", 4)}</row>',
+        f'<row r="13" ht="32" customHeight="1">{_celda(1, 13, "Programación automática", 5)}{_celda(2, 13, "Revisión automática cada día hábil judicial a las 7:00 p. m. (descontando fines de semana, festivos y vacancia judicial).", 5)}</row>',
     ]
     sheet3_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -810,6 +847,7 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
 
     meta = {
         "errores_portal": cnt_error_portal,
+        "revisiones_parciales": cnt_parciales,
         "con_resultados": cnt_con_pub,
         "sin_indexar": cnt_sin_indexar,
         "pendientes": cnt_pendientes,
@@ -837,6 +875,7 @@ def _abrir_excel_si_escritorio(ruta_xlsx):
 def _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, modo_nota="", forzar_vivo=False):
     procesos = cargar_procesos()
     errores = int((meta or {}).get("errores_portal", 0))
+    parciales = int((meta or {}).get("revisiones_parciales", 0))
     sin_idx = int((meta or {}).get("sin_indexar", 0))
     con_res = int((meta or {}).get("con_resultados", 0))
     term_info = (meta or {}).get("terminos") or {}
@@ -845,7 +884,7 @@ def _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, modo_nota=""
     lineas = [
         f"{encabezado}. Cuadro completo de procesos en Excel generado ({total} expediente(s), {con_nov} novedad(es) hoy):",
         f"- Archivo Excel: {ruta_xlsx}",
-        f"- Estado del portal: {con_res} con publicaciones, {sin_idx} sin indexar en buscador, {errores} consulta(s) no confirmada(s).",
+        f"- Estado del portal: {con_res} con publicaciones, {sin_idx} sin indexar en buscador, {parciales} parcial(es)/incompleta(s), {errores} consulta(s) no confirmada(s).",
     ]
     if any(term_info.get(k, 0) for k in ("vencidos", "hoy", "alerta")):
         lineas.append(
@@ -858,6 +897,11 @@ def _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, modo_nota=""
         ult_txt = f"{pubs[0]['fecha_iso']} ({pubs[0]['titulo']})" if pubs else "sin publicaciones registradas"
         if ec == "error_portal":
             lineas.append(f"  • {nom}: ⚠️ consulta no confirmada (último registro: {ult_txt}).")
+        elif ec == "revision_parcial":
+            det = p.get("detalle_estado") or "requiere verificación manual o ajuste de filtro"
+            lineas.append(f"  • {nom}: ⚠️ REVISIÓN PARCIAL/INCOMPLETA — {det} (último registro: {ult_txt}).")
+        elif ec == "posible_coincidencia":
+            lineas.append(f"  • {nom}: ⚠️ posible coincidencia por nombre (verificar radicado; último registro: {ult_txt}).")
         elif ec == "ok_sin_resultados":
             lineas.append(f"  • {nom}: 0 resultados indexados hoy (no garantiza ausencia de autos; último registro: {ult_txt}).")
         else:
