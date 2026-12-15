@@ -52,3 +52,44 @@ GEMMA-OS-Windows.zip
 cola_*.txt
 sistema_manifiesto.json
 ui_editorial/gemma_dashboard_demo.py
+memoria_agente.db
+memoria_agente.db-wal
+memoria_agente.db-shm
+memoria_agente.db-journal
+
+# R4B: credenciales locales (nunca versionar)
+correo_cuentas.json
+*.env
+.env
+
+# QA.3: bases SQLite locales y caché de pruebas (nunca versionar)
+cpnu_cache.db
+cpnu_cache.db-wal
+cpnu_cache.db-shm
+cpnu_cache.db-journal
+correos_cola.sqlite
+correos_cola.sqlite-wal
+correos_cola.sqlite-shm
+correos_cola.sqlite-journal
+.pytest_cache/
+
+# QA.7: local runtime, credentials, backups and generated data
+runtime/
+qa6-audit/
+*.bak
+*.bak_*
+*.orig
+*.pyc
+__pycache__/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+correo_cuentas.json
+client_secret*.json
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+memoria*.json
+memoria*.json.tmp*
