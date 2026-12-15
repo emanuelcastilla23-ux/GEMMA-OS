@@ -14,6 +14,10 @@ def _normalizar(texto):
     return re.sub(r"\s+", " ", t).strip()
 
 
+_RE_ORDEN_CORREO = re.compile(
+    r"\b(?:envia|enviar|enviame|envie|manda|mandar|mandame|programa|programar|agenda|agendar|redacta|escribe)"
+    r"\s+(?:un|el|este|otro)\s+(?:correo|e-?mail|mail|email)\b"
+)
 _RE_GRILL = re.compile(r"^\s*(?:/grill-me\b|grill\s*:|interr[oó]game\s*:)", re.I)
 _RE_REGLA_NUEVA = re.compile(
     r"\b(?:regla\s+permanente|guarda\s+esta\s+regla|nueva\s+regla|"
@@ -40,14 +44,49 @@ _RE_ACCION = re.compile(
     re.I,
 )
 _RE_EXPLICACION = re.compile(
-    r"^\s*(?:¿?\s*)?(?:que\s+es|que\s+significa|como\s+funciona|como\s+asi|"
-    r"explicame|dime\s+que\s+es|por\s+que|y\s+por\s+que|que\s+dice\s+el\s+articulo)\b",
+    r"^\s*(?:¿?\s*)?(?:que\s+es|que\s+significa|que\s+quiere\s+decir|como\s+funciona|como\s+asi|"
+    r"explicame|explica(?:me)?|puedes\s+explicar\w*|me\s+explicas|cuentame|hablame|"
+    r"dime\s+que\s+es|dime\s+por\s+que|dime\s+que\s+significa|dime\s+que\s+paso|"
+    r"por\s+que|y\s+por\s+que|que\s+dice\s+el\s+articulo|de\s+que\s+trata|"
+    r"que\s+(?:error|fallo|problema)|cual\s+(?:fue|es)\s+el\s+(?:error|fallo|problema))\b",
+    re.I,
+)
+_RE_CONSULTA_ERROR_O_DIAGNOSTICO = re.compile(
+    r"\b(?:error|errores|fallo|fallos|falla|fallas|problema|problemas|"
+    r"revision\s+parcial|consulta\s+no\s+confirmada|incomplet[oa]s?|truncad[oa]s?|"
+    r"timeout|503|caid[oa]|no\s+cargo|no\s+funciono|no\s+aparece|por\s+que\s+dice)\b",
+    re.I,
+)
+_RE_ANALISIS_PROCESO = re.compile(
+    r"\b(?:explica\w*|cuentame|hablame|de\s+que\s+trata|analiza\w*|"
+    r"resume\s+(?:el\s+)?(?:proceso|caso|expediente)|resumen\s+del\s+(?:proceso|caso|expediente)|"
+    r"que\s+debo\s+hacer|que\s+sigue\s+en|estrategia|duda\s+sobre|pregunta\s+sobre)\b",
+    re.I,
+)
+_RE_ORDEN_REVISION_RAMA = re.compile(
+    r"\b(?:revisa|revisar|verifica|verificar|chequea|chequear|consulta|consultar|"
+    r"busca|buscar|actualiza|actualizar|monitorea|monitorear|reanuda|reanudar|retoma|retomar)\b"
+    r".*\b(?:rama\s+judicial|la\s+rama|publicaciones(?:\s+procesales)?|"
+    r"novedades\s+(?:de|en)\s+(?:la\s+)?rama|"
+    r"pendientes\s+de\s+(?:la\s+)?rama|"
+    r"(?:estado\s+de\s+)?(?:mis|los|todos\s+los)\s+(?:procesos|expedientes|radicados)|"
+    r"(?:el\s+)?(?:proceso|expediente|radicado)\b.*\ben\s+(?:la\s+)?rama\s+judicial)\b"
+    r"|\b(?:genera|generar|exporta|exportar|abre|abrir|muestra|muestrame|dame|saca|prepara)\b"
+    r".*\b(?:(?:informe|reporte|cuadro|excel)\s+de\s+(?:publicaciones|procesos|mis\s+procesos|los\s+procesos|rama)|"
+    r"publicaciones\s+procesales)\b",
+    re.I,
+)
+_RE_REINTENTO_EXPLICITO_RAMA = re.compile(
+    r"\b(?:revisa|revisar|verifica|verificar|consulta|consultar|reanuda|reanudar|retoma|retomar)\b"
+    r".*\b(?:en\s+vivo|de\s+nuevo|otra\s+vez|forzar|pendientes)\b",
     re.I,
 )
 
 _OBJETOS_MEMORIAL = (
     "memorial", "impulso procesal", "pronto despacho", "demanda", "recurso",
     "contestacion", "sustitucion de poder", "subsanacion",
+    "derecho de peticion", "peticion respetuosa", "peticion de informacion",
+    "tutela", "accion de tutela",
 )
 _CLAVES_CONCILIACION = (
     "acta de conciliacion", "acta conciliacion", "audiencia de conciliacion",
@@ -82,6 +121,23 @@ _RESPUESTA_SIN_MANEJADOR = {
 }
 
 
+def es_orden_revision_rama(texto):
+    """True solo ante una orden explícita de revisar Rama Judicial o generar el informe.
+
+    Nunca dispara ante preguntas sobre errores, fallos, explicaciones o análisis de un proceso.
+    """
+    original = (texto or "").strip()
+    t = _normalizar(original)
+    if not t or len(t.split()) < 2:
+        return False
+    if _RE_EXPLICACION.match(t) or _RE_ANALISIS_PROCESO.search(t):
+        return False
+    if _RE_CONSULTA_ERROR_O_DIAGNOSTICO.search(t):
+        if "?" in original or "¿" in original or not _RE_REINTENTO_EXPLICITO_RAMA.search(t):
+            return False
+    return bool(_RE_ORDEN_REVISION_RAMA.search(t))
+
+
 def clasificar_intencion(texto):
     """Devuelve el módulo dueño de la consulta, o None para conversación general."""
     original = (texto or "").strip()
@@ -98,6 +154,9 @@ def clasificar_intencion(texto):
     # Las preguntas puramente conceptuales o explicativas van al motor IA general
     if _RE_EXPLICACION.match(t):
         return None
+
+    if _RE_ORDEN_CORREO.search(t) and not re.search(r"[?¿]", original):
+        return "correo_asistido"
 
     tiene_objeto_memorial = any(objeto in t for objeto in _OBJETOS_MEMORIAL)
     if tiene_objeto_memorial and _RE_ACCION.search(t):
@@ -119,12 +178,7 @@ def clasificar_intencion(texto):
     ):
         return "terminos_rama"
 
-    if any(clave in t for clave in _CLAVES_VIGILANCIA):
-        return "vigilancia_rama"
-
-    if re.search(r"\b(?:estado|novedades?|publicaciones?|revisa|revisar|verifica|verificar|consulta|consultar)\b", t) and re.search(
-        r"\b(?:procesos?|expedientes?|radicados?|rama judicial)\b", t
-    ):
+    if es_orden_revision_rama(original):
         return "vigilancia_rama"
     return None
 

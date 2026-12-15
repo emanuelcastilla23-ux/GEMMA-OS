@@ -1,0 +1,1270 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GEMMA-OS · Encuesta de Correo Asistido</title>
+  <link rel="stylesheet" href="assets/web/fonts.css" />
+  <script src="assets/web/tailwind.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            gemma: {
+              bg: '#0c0e14',
+              panel: '#131620',
+              card: '#191d2a',
+              border: '#24293b',
+              accent: '#6366f1',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Scrollbars sutiles para modo oscuro */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #282e42;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #3a425e;
+    }
+
+    /* Animaciones suaves para modal y toast */
+    @keyframes modalIn {
+      from { opacity: 0; transform: translateY(10px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-modal-in {
+      animation: modalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(16px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-toast-in {
+      animation: toastIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* Estilo nativo oscuro para inputs de fecha y hora */
+    input[type="date"]::-webkit-calendar-picker-indicator,
+    input[type="time"]::-webkit-calendar-picker-indicator {
+      filter: invert(0.8);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body class="bg-gemma-bg text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500/30 selection:text-indigo-200">
+
+  <!-- Contenido principal: Chat del asistente + Panel de correos en cola -->
+  <main class="flex-1 max-w-7xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-0 lg:gap-6 p-3 sm:p-6 overflow-hidden">
+
+    <!-- Columna derecha: Panel de Correos en Cola / Programados -->
+    <aside class="lg:col-span-12 mt-0 flex flex-col bg-gemma-panel border border-gemma-border rounded-2xl overflow-hidden lg:h-[calc(100vh-3rem)]">
+      <div class="px-5 py-3.5 border-b border-gemma-border flex items-center justify-between bg-gemma-card/40">
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <h2 class="text-sm font-semibold text-slate-200">Correos en cola / programados</h2>
+        </div>
+        <span id="queueCountBadge" class="text-xs font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">0</span>
+        <button type="button" onclick="openEmailModal()" class="ml-2 text-xs font-medium px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition">Nuevo correo</button>
+      </div>
+
+      <div id="queueList" class="flex-1 overflow-y-auto p-4 space-y-3">
+        <!-- Estado vacío inicial -->
+        <div id="queueEmptyState" class="h-full min-h-[180px] flex flex-col items-center justify-center text-center px-4 py-8 text-slate-400">
+          <div class="w-11 h-11 rounded-2xl bg-gemma-card border border-gemma-border flex items-center justify-center mb-3">
+            <svg class="w-5 h-5 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
+            </svg>
+          </div>
+          <p class="text-sm font-medium text-slate-300">Aún no hay correos confirmados</p>
+          <p class="text-xs text-slate-500 mt-1">Los correos que programes o envíes desde la encuesta aparecerán aquí con su estado.</p>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL / ENCUESTA DE ENVÍO Y PROGRAMACIÓN DE CORREO (ABIERTO POR DEFECTO) -->
+  <!-- ===================================================================== -->
+  <div id="emailModalBackdrop" class="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+    <div id="emailModalDialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle" class="animate-modal-in w-full max-w-2xl bg-gemma-panel border border-gemma-border rounded-2xl shadow-2xl shadow-black/60 flex flex-col max-h-[92vh] overflow-hidden">
+
+      <!-- Encabezado del Modal -->
+      <div class="px-5 sm:px-6 py-4 border-b border-gemma-border flex items-start justify-between gap-4 bg-gemma-card/50 shrink-0">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <h2 id="modalTitle" class="text-base sm:text-lg font-semibold text-white tracking-tight">Nuevo correo asistido</h2>
+            <span id="stepBadge" class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">Paso 1 de 2</span>
+          </div>
+          <p id="modalSubtitle" class="text-xs sm:text-sm text-slate-400 mt-0.5">Revisa y confirma los datos antes de enviar o programar</p>
+        </div>
+        <button id="btnCloseModal" type="button" aria-label="Cerrar" class="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/80 transition">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Cuerpo desplazable del Modal -->
+      <div id="modalBodyScroll" class="flex-1 overflow-y-auto px-5 sm:px-6 py-5">
+
+        <!-- ======================= PASO 1: FORMULARIO ======================= -->
+        <div id="step1Container" class="space-y-5">
+
+          <!-- 1. Cuenta de salida (Proveedor) -->
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2.5">1. Cuenta de salida</label>
+            <div class="flex justify-end gap-2 mb-2">
+              <button id="btnRefreshAccounts" type="button" class="text-xs px-2.5 py-1 rounded-lg bg-gemma-card text-slate-300 border border-gemma-border hover:text-white">Actualizar estado</button>
+              <button id="btnLinkAccounts" type="button" class="text-xs px-2.5 py-1 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500">Vincular cuenta</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <!-- Tarjeta Gmail -->
+              <label id="cardGmail" class="relative flex items-start gap-3.5 p-3.5 rounded-xl border-2 cursor-pointer transition bg-gemma-card/60 border-rose-500/70 ring-2 ring-rose-500/15">
+                <input type="radio" name="provider" value="gmail" checked class="sr-only" />
+                <div class="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+                  <!-- Icono SVG Gmail -->
+                  <svg class="w-5 h-5 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V7a1 1 0 011-1z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 7l9 6 9-6" />
+                  </svg>
+                </div>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-semibold text-white">Gmail</span>
+                    <span class="provider-check w-4 h-4 rounded-full bg-rose-500 flex items-center justify-center">
+                      <svg class="w-2.5 h-2.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                      </svg>
+                    </span>
+                  </div>
+                  <p class="text-[11px] text-slate-400 mt-0.5 leading-snug">Programado vía Borrador + Apps Script</p>
+                  <p id="statusGmail" class="text-[11px] text-slate-500 mt-1">Consultando estado...</p>
+                </div>
+              </label>
+
+              <!-- Tarjeta Outlook -->
+              <label id="cardOutlook" class="relative flex items-start gap-3.5 p-3.5 rounded-xl border-2 cursor-pointer transition bg-gemma-bg/60 border-gemma-border hover:border-slate-700">
+                <input type="radio" name="provider" value="outlook" class="sr-only" />
+                <div class="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0">
+                  <!-- Icono SVG Outlook -->
+                  <svg class="w-5 h-5 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="5" width="18" height="14" rx="2" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M7 9l5 3.5L17 9" />
+                  </svg>
+                </div>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-semibold text-white">Outlook</span>
+                    <span class="provider-check w-4 h-4 rounded-full border border-slate-600 flex items-center justify-center"></span>
+                  </div>
+                  <p class="text-[11px] text-slate-400 mt-0.5 leading-snug">Programado nativo vía Microsoft Graph</p>
+                  <p id="statusOutlook" class="text-[11px] text-slate-500 mt-1">Consultando estado...</p>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- 2. Para (Destinatarios con chips) -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="toInput" class="text-xs font-semibold uppercase tracking-wider text-slate-400">2. Para (Destinatarios) <span class="text-rose-400">*</span></label>
+              <div class="flex items-center gap-2">
+                
+              </div>
+            </div>
+            <div id="toChipsBox" class="min-h-[44px] bg-gemma-bg border border-gemma-border focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 rounded-xl px-2.5 py-2 flex flex-wrap items-center gap-1.5 transition cursor-text">
+              <!-- Chips renderizados por JS -->
+              <input id="toInput" type="text" placeholder="Escribe un correo y presiona Enter o coma..." class="flex-1 min-w-[180px] bg-transparent text-sm text-slate-100 placeholder-slate-500 outline-none px-1 py-0.5" />
+            </div>
+            <p id="errorTo" class="hidden text-xs text-rose-400 mt-1.5 flex items-center gap-1"></p>
+
+            <!-- 3. Botón desplegable CC / CCO -->
+            <div class="mt-2.5">
+              <button id="btnToggleCcBcc" type="button" class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-indigo-300 transition">
+                <svg id="iconCcChevron" class="w-3.5 h-3.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>Agregar CC / CCO</span>
+              </button>
+
+              <!-- Campos CC y CCO expandibles -->
+              <div id="ccBccContainer" class="hidden mt-3 space-y-3 pl-3 border-l-2 border-gemma-border">
+                <div>
+                  <label for="ccInput" class="block text-xs font-medium text-slate-400 mb-1">CC (Con copia)</label>
+                  <div id="ccChipsBox" class="min-h-[40px] bg-gemma-bg border border-gemma-border focus-within:border-indigo-500 rounded-xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 transition cursor-text">
+                    <input id="ccInput" type="text" placeholder="Opcional · Enter o coma para agregar" class="flex-1 min-w-[160px] bg-transparent text-sm text-slate-100 placeholder-slate-500 outline-none px-1 py-0.5" />
+                  </div>
+                  <p id="errorCc" class="hidden text-xs text-rose-400 mt-1"></p>
+                </div>
+
+                <div>
+                  <label for="bccInput" class="block text-xs font-medium text-slate-400 mb-1">CCO (Copia oculta)</label>
+                  <div id="bccChipsBox" class="min-h-[40px] bg-gemma-bg border border-gemma-border focus-within:border-indigo-500 rounded-xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 transition cursor-text">
+                    <input id="bccInput" type="text" placeholder="Opcional · Enter o coma para agregar" class="flex-1 min-w-[160px] bg-transparent text-sm text-slate-100 placeholder-slate-500 outline-none px-1 py-0.5" />
+                  </div>
+                  <p id="errorBcc" class="hidden text-xs text-rose-400 mt-1"></p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Asunto -->
+          <div>
+            <label for="subjectInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">4. Asunto <span class="text-rose-400">*</span></label>
+            <input
+              id="subjectInput"
+              type="text"
+                            placeholder="Ej. Memorial de impulso procesal - Rad. 202412345"
+              class="w-full bg-gemma-bg border border-gemma-border focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 outline-none transition"
+            />
+            <p id="errorSubject" class="hidden text-xs text-rose-400 mt-1.5"></p>
+          </div>
+
+          <!-- 5. Cuerpo del mensaje -->
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <label for="bodyInput" class="text-xs font-semibold uppercase tracking-wider text-slate-400">5. Cuerpo del mensaje <span class="text-rose-400">*</span></label>
+              <div class="flex flex-wrap items-center gap-2">
+              <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer"><input id="chkReadAttachments" type="checkbox" class="accent-violet-500" /> Leer adjuntos como contexto</label>
+              <button id="btnUndoPolish" type="button" class="hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-xs font-medium transition">Deshacer</button>
+              <button id="btnPolishAI" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 border border-violet-500/30 text-xs font-medium transition active:scale-[0.98]">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
+                </svg>
+                <span id="polishBtnText">Pulir redacción con IA</span>
+              </button>
+              </div>
+            </div>
+            <textarea
+              id="bodyInput"
+              rows="5"
+              placeholder="Escribe el contenido del correo..."
+              class="w-full bg-gemma-bg border border-gemma-border focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 outline-none transition resize-y leading-relaxed"
+            ></textarea>
+            <p id="errorBody" class="hidden text-xs text-rose-400 mt-1.5"></p>
+          </div>
+
+          <!-- 6. Documentos adjuntos -->
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <label class="text-xs font-semibold uppercase tracking-wider text-slate-400">6. Documentos adjuntos</label>
+              
+            </div>
+
+            <!-- Zona Drag & Drop -->
+            <div id="dropZone" class="border-2 border-dashed border-gemma-border hover:border-indigo-500/60 bg-gemma-bg/70 rounded-xl p-4 text-center transition cursor-pointer">
+              <input id="fileInput" type="file" multiple class="hidden" />
+              <div class="flex flex-col items-center gap-1.5 pointer-events-none">
+                <svg class="w-6 h-6 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                </svg>
+                <p class="text-xs sm:text-sm text-slate-300">Arrastra archivos aquí o <span class="text-indigo-400 font-medium underline underline-offset-2">selecciona desde tu equipo</span></p>
+                <p class="text-[11px] text-slate-500">Se adjuntan los archivos reales del equipo · Límite total seguro: 20 MB</p>
+              </div>
+            </div>
+
+            <!-- Lista de adjuntos -->
+            <ul id="attachmentsList" class="mt-2.5 space-y-2"></ul>
+
+            <!-- Barra de progreso de peso total -->
+            <div id="attachmentSizeBarWrap" class="hidden mt-3 bg-gemma-card/60 border border-gemma-border rounded-xl p-3">
+              <div class="flex items-center justify-between text-xs mb-1.5">
+                <span class="text-slate-400">Peso total de adjuntos</span>
+                <span id="attachmentSizeText" class="font-mono font-medium text-slate-200">0.0 MB / 20 MB máx.</span>
+              </div>
+              <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div id="attachmentSizeFill" class="h-full bg-indigo-500 rounded-full transition-all duration-300" style="width: 0%"></div>
+              </div>
+              <p id="errorAttachments" class="hidden text-xs text-rose-400 mt-1.5"></p>
+            </div>
+          </div>
+
+          <!-- 7. Cuándo enviar -->
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">7. Cuándo enviar</label>
+            <!-- Selector segmentado -->
+            <div class="grid grid-cols-2 p-1 bg-gemma-bg border border-gemma-border rounded-xl">
+              <button id="btnModeNow" type="button" class="py-2 px-3 rounded-lg text-xs sm:text-sm font-medium text-slate-400 hover:text-slate-200 transition">
+                Enviar ahora
+              </button>
+              <button id="btnModeScheduled" type="button" class="py-2 px-3 rounded-lg text-xs sm:text-sm font-medium bg-indigo-600 text-white shadow transition">
+                Programar envío
+              </button>
+            </div>
+
+            <!-- Panel de programación -->
+            <div id="schedulePanel" class="mt-3 p-4 rounded-xl bg-gemma-card/60 border border-gemma-border space-y-3.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-medium text-slate-300">Fecha y hora exacta de salida</span>
+                <span class="inline-flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                  <svg class="w-3 h-3 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  America/Bogota · UTC-5
+                </span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label for="scheduleDate" class="block text-[11px] text-slate-400 mb-1">Fecha</label>
+                  <input id="scheduleDate" type="date" class="w-full bg-gemma-bg border border-gemma-border focus:border-indigo-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none transition" />
+                </div>
+                <div>
+                  <label for="scheduleTime" class="block text-[11px] text-slate-400 mb-1">Hora</label>
+                  <input id="scheduleTime" type="time" class="w-full bg-gemma-bg border border-gemma-border focus:border-indigo-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none transition" />
+                </div>
+              </div>
+
+              <!-- Botones rápidos -->
+              <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                <span class="text-[11px] text-slate-500">Atajos:</span>
+                <button type="button" data-preset="1h" class="preset-btn text-[11px] font-medium px-2.5 py-1 rounded-lg bg-gemma-bg hover:bg-slate-800 text-slate-300 border border-gemma-border transition">En 1 hora</button>
+                <button type="button" data-preset="tomorrow8" class="preset-btn text-[11px] font-medium px-2.5 py-1 rounded-lg bg-gemma-bg hover:bg-slate-800 text-slate-300 border border-gemma-border transition">Mañana 8:00 AM</button>
+                <button type="button" data-preset="nextMonday8" class="preset-btn text-[11px] font-medium px-2.5 py-1 rounded-lg bg-gemma-bg hover:bg-slate-800 text-slate-300 border border-gemma-border transition">Próximo lunes 8:00 AM</button>
+              </div>
+
+              <p id="errorSchedule" class="hidden text-xs text-rose-400"></p>
+              <div id="gmailScheduleNotice" class="hidden rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
+                <p>Para programar en Gmail, configura la URL y el token de Apps Script. El envío inmediato sigue disponible.</p>
+                <div class="flex flex-wrap gap-2 mt-2">
+                  <button id="btnScheduleImmediate" type="button" class="rounded-md bg-amber-500/20 px-2.5 py-1.5 hover:bg-amber-500/30">Enviar ahora</button>
+                  <button id="btnScheduleLink" type="button" class="rounded-md bg-indigo-500/20 px-2.5 py-1.5 hover:bg-indigo-500/30">Vincular cuenta</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- ======================= PASO 2: CONFIRMACIÓN ======================= -->
+        <div id="step2Container" class="hidden space-y-5">
+          <!-- Aviso de envío en la nube -->
+          <div id="cloudNoticeBanner" class="flex items-start gap-3 p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-200 text-xs sm:text-sm">
+            <svg class="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" />
+            </svg>
+            <p id="cloudNoticeText">Este correo quedará programado en la nube. <strong>Se enviará automáticamente aunque la aplicación esté cerrada o el PC apagado.</strong></p>
+          </div>
+
+          <!-- Tarjeta de resumen -->
+          <div class="bg-gemma-card/70 border border-gemma-border rounded-2xl divide-y divide-gemma-border/80 overflow-hidden text-sm">
+            <div class="px-4 py-3 flex items-center justify-between gap-3">
+              <span class="text-xs text-slate-400">Proveedor</span>
+              <span id="summaryProvider" class="font-medium text-white"></span>
+            </div>
+            <div class="px-4 py-3 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5">
+              <span class="text-xs text-slate-400 shrink-0">Para</span>
+              <div id="summaryTo" class="flex flex-wrap sm:justify-end gap-1.5"></div>
+            </div>
+            <div id="summaryCcRow" class="hidden px-4 py-3 flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5">
+              <span class="text-xs text-slate-400 shrink-0">CC</span>
+              <div id="summaryCc" class="flex flex-wrap sm:justify-end gap-1.5"></div>
+            </div>
+            <div id="summaryBccRow" class="hidden px-4 py-3 flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5">
+              <span class="text-xs text-slate-400 shrink-0">CCO</span>
+              <div id="summaryBcc" class="flex flex-wrap sm:justify-end gap-1.5"></div>
+            </div>
+            <div class="px-4 py-3">
+              <span class="block text-xs text-slate-400 mb-1">Asunto</span>
+              <p id="summarySubject" class="font-medium text-white"></p>
+            </div>
+            <div class="px-4 py-3">
+              <span class="block text-xs text-slate-400 mb-1">Extracto del mensaje</span>
+              <p id="summaryBody" class="text-slate-300 text-xs sm:text-sm whitespace-pre-line line-clamp-4 leading-relaxed"></p>
+            </div>
+            <div class="px-4 py-3 flex items-center justify-between gap-3">
+              <span class="text-xs text-slate-400">Adjuntos</span>
+              <span id="summaryAttachments" class="text-xs sm:text-sm text-slate-200 font-medium"></span>
+            </div>
+            <div class="px-4 py-3 flex items-center justify-between gap-3 bg-indigo-500/5">
+              <span class="text-xs text-slate-400">Programación</span>
+              <span id="summarySchedule" class="text-xs sm:text-sm font-semibold text-indigo-300"></span>
+            </div>
+          </div>
+
+          <!-- Acordeón: Ver payload JSON -->
+          <div class="border border-gemma-border rounded-xl overflow-hidden bg-gemma-bg">
+            <button id="btnToggleJson" type="button" class="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-slate-300 hover:text-white hover:bg-gemma-card/50 transition">
+              <span class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+                </svg>
+                Ver payload JSON
+              </span>
+              <svg id="jsonChevron" class="w-4 h-4 text-slate-400 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+            <div id="jsonAccordionBody" class="hidden border-t border-gemma-border p-3.5 bg-[#090b10]">
+              <pre id="jsonPayloadPreview" class="text-[11px] sm:text-xs font-mono text-emerald-300 overflow-x-auto leading-relaxed"></pre>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Pie del Modal (Botones de acción) -->
+      <div class="px-5 sm:px-6 py-4 border-t border-gemma-border bg-gemma-card/50 flex items-center justify-between gap-3 shrink-0">
+        <!-- Botones Paso 1 -->
+        <div id="footerStep1" class="w-full flex items-center justify-end gap-2.5">
+          <button id="btnCancelModal" type="button" class="px-4 py-2.5 rounded-xl bg-transparent hover:bg-slate-800 text-slate-300 text-sm font-medium border border-gemma-border transition">
+            Cancelar
+          </button>
+          <button id="btnGoToStep2" type="button" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white text-sm font-medium transition shadow-lg shadow-indigo-600/20">
+            <span>Revisar y confirmar</span>
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Botones Paso 2 -->
+        <div id="footerStep2" class="hidden w-full items-center justify-between gap-2.5">
+          <button id="btnBackToStep1" type="button" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-transparent hover:bg-slate-800 text-slate-300 text-sm font-medium border border-gemma-border transition">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+            </svg>
+            <span>Volver a editar</span>
+          </button>
+          <button id="btnFinalConfirm" type="button" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white text-sm font-semibold transition shadow-lg shadow-emerald-600/20">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+            <span id="finalConfirmText">Confirmar y programar</span>
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Contenedor de notificaciones Toast -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2.5rem)] pointer-events-none"></div>
+
+  <!-- ===================================================================== -->
+  <!-- LÓGICA INTERACTIVA DEL PROTOTIPO                                      -->
+  <!-- ===================================================================== -->
+  <script>
+    // Constantes de validación
+    const MAX_TOTAL_BYTES = 20 * 1024 * 1024; // 20 MB
+    const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i;
+
+    // Estado central de la encuesta y la cola
+    const state = {
+      provider: 'gmail', // 'gmail' | 'outlook'
+      accountStatus: {
+        gmail: { conectada: false, email: '', apps_script_configurado: false },
+        outlook: { conectada: false, email: '', apps_script_configurado: false },
+      },
+      to: [],
+      cc: [],
+      bcc: [],
+      attachments: [], // { id, name, size, path }
+      sendMode: 'now', // 'now' | 'scheduled'
+      step: 1,
+      queue: [],
+      mockPdfCounter: 1,
+    };
+    let confirmando = false;
+    let claveIdempotenciaConfirmacion = null;
+
+    // Referencias DOM
+    const PREFIJO = '__GEMMA__';
+    function send(o) { try { console.log(PREFIJO + JSON.stringify(o)); } catch (e) {} }
+    const el = {
+      backdrop: document.getElementById('emailModalBackdrop'),
+      step1: document.getElementById('step1Container'),
+      step2: document.getElementById('step2Container'),
+      footerStep1: document.getElementById('footerStep1'),
+      footerStep2: document.getElementById('footerStep2'),
+      stepBadge: document.getElementById('stepBadge'),
+      modalSubtitle: document.getElementById('modalSubtitle'),
+      modalBodyScroll: document.getElementById('modalBodyScroll'),
+
+      cardGmail: document.getElementById('cardGmail'),
+      cardOutlook: document.getElementById('cardOutlook'),
+      statusGmail: document.getElementById('statusGmail'),
+      statusOutlook: document.getElementById('statusOutlook'),
+      btnRefreshAccounts: document.getElementById('btnRefreshAccounts'),
+      btnLinkAccounts: document.getElementById('btnLinkAccounts'),
+      gmailScheduleNotice: document.getElementById('gmailScheduleNotice'),
+      btnScheduleImmediate: document.getElementById('btnScheduleImmediate'),
+      btnScheduleLink: document.getElementById('btnScheduleLink'),
+
+      toChipsBox: document.getElementById('toChipsBox'),
+      toInput: document.getElementById('toInput'),
+      ccChipsBox: document.getElementById('ccChipsBox'),
+      ccInput: document.getElementById('ccInput'),
+      bccChipsBox: document.getElementById('bccChipsBox'),
+      bccInput: document.getElementById('bccInput'),
+
+      btnToggleCcBcc: document.getElementById('btnToggleCcBcc'),
+      ccBccContainer: document.getElementById('ccBccContainer'),
+      iconCcChevron: document.getElementById('iconCcChevron'),
+
+      subjectInput: document.getElementById('subjectInput'),
+      bodyInput: document.getElementById('bodyInput'),
+      btnPolishAI: document.getElementById('btnPolishAI'),
+      polishBtnText: document.getElementById('polishBtnText'),
+
+      dropZone: document.getElementById('dropZone'),
+      fileInput: document.getElementById('fileInput'),
+      btnUndoPolish: document.getElementById('btnUndoPolish'),
+      chkReadAttachments: document.getElementById('chkReadAttachments'),
+      attachmentsList: document.getElementById('attachmentsList'),
+      attachmentSizeBarWrap: document.getElementById('attachmentSizeBarWrap'),
+      attachmentSizeText: document.getElementById('attachmentSizeText'),
+      attachmentSizeFill: document.getElementById('attachmentSizeFill'),
+
+      btnModeNow: document.getElementById('btnModeNow'),
+      btnModeScheduled: document.getElementById('btnModeScheduled'),
+      schedulePanel: document.getElementById('schedulePanel'),
+      scheduleDate: document.getElementById('scheduleDate'),
+      scheduleTime: document.getElementById('scheduleTime'),
+      btnFinalConfirm: document.getElementById('btnFinalConfirm'),
+
+      // Errores
+      errorTo: document.getElementById('errorTo'),
+      errorCc: document.getElementById('errorCc'),
+      errorBcc: document.getElementById('errorBcc'),
+      errorSubject: document.getElementById('errorSubject'),
+      errorBody: document.getElementById('errorBody'),
+      errorAttachments: document.getElementById('errorAttachments'),
+      errorSchedule: document.getElementById('errorSchedule'),
+
+      // Paso 2
+      cloudNoticeBanner: document.getElementById('cloudNoticeBanner'),
+      cloudNoticeText: document.getElementById('cloudNoticeText'),
+      summaryProvider: document.getElementById('summaryProvider'),
+      summaryTo: document.getElementById('summaryTo'),
+      summaryCcRow: document.getElementById('summaryCcRow'),
+      summaryCc: document.getElementById('summaryCc'),
+      summaryBccRow: document.getElementById('summaryBccRow'),
+      summaryBcc: document.getElementById('summaryBcc'),
+      summarySubject: document.getElementById('summarySubject'),
+      summaryBody: document.getElementById('summaryBody'),
+      summaryAttachments: document.getElementById('summaryAttachments'),
+      summarySchedule: document.getElementById('summarySchedule'),
+      btnToggleJson: document.getElementById('btnToggleJson'),
+      jsonChevron: document.getElementById('jsonChevron'),
+      jsonAccordionBody: document.getElementById('jsonAccordionBody'),
+      jsonPayloadPreview: document.getElementById('jsonPayloadPreview'),
+      finalConfirmText: document.getElementById('finalConfirmText'),
+
+      queueList: document.getElementById('queueList'),
+      queueEmptyState: document.getElementById('queueEmptyState'),
+      queueCountBadge: document.getElementById('queueCountBadge'),
+      toastContainer: document.getElementById('toastContainer'),
+    };
+
+    // Utilidades de formato
+    function formatBytes(bytes) {
+      if (bytes < 1024 * 1024) {
+        return (bytes / 1024).toFixed(0) + ' KB';
+      }
+      return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+    }
+
+    function pad2(n) {
+      return String(n).padStart(2, '0');
+    }
+
+    function setDateTimeInputs(dateObj) {
+      const yyyy = dateObj.getFullYear();
+      const mm = pad2(dateObj.getMonth() + 1);
+      const dd = pad2(dateObj.getDate());
+      const hh = pad2(dateObj.getHours());
+      const min = pad2(dateObj.getMinutes());
+      el.scheduleDate.value = `${yyyy}-${mm}-${dd}`;
+      el.scheduleTime.value = `${hh}:${min}`;
+      hideError(el.errorSchedule);
+    }
+
+    function applySchedulePreset(preset) {
+      const now = new Date();
+      const target = new Date(now);
+      if (preset === '1h') {
+        target.setHours(target.getHours() + 1);
+      } else if (preset === 'tomorrow8') {
+        target.setDate(target.getDate() + 1);
+        target.setHours(8, 0, 0, 0);
+      } else if (preset === 'nextMonday8') {
+        const day = target.getDay();
+        const daysUntilMonday = day === 0 ? 1 : (8 - day);
+        target.setDate(target.getDate() + daysUntilMonday);
+        target.setHours(8, 0, 0, 0);
+      }
+      setDateTimeInputs(target);
+    }
+
+    // Mostrar/ocultar errores inline
+    function showError(elem, msg) {
+      elem.textContent = msg;
+      elem.classList.remove('hidden');
+    }
+    function hideError(elem) {
+      elem.textContent = '';
+      elem.classList.add('hidden');
+    }
+
+    // Notificaciones Toast
+    function showToast(title, subtitle, tone = 'success') {
+      const toast = document.createElement('div');
+      const estilos = {
+        success: { marco: 'border-emerald-500/40 bg-emerald-950/90 text-emerald-100', icono: 'bg-emerald-500/20 text-emerald-400' },
+        error: { marco: 'border-rose-500/40 bg-rose-950/90 text-rose-100', icono: 'bg-rose-500/20 text-rose-400' },
+        info: { marco: 'border-indigo-500/40 bg-slate-900/95 text-slate-100', icono: 'bg-indigo-500/20 text-indigo-400' },
+      };
+      const estilo = estilos[tone] || estilos.info;
+      toast.className = `animate-toast-in pointer-events-auto rounded-xl border ${estilo.marco} backdrop-blur-md px-4 py-3 shadow-xl flex items-start gap-3`;
+      toast.innerHTML = `
+        <div class="w-6 h-6 rounded-full ${estilo.icono} flex items-center justify-center shrink-0 mt-0.5">
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+        </div>
+        <div class="min-w-0 flex-1">
+          <p class="text-sm font-semibold leading-tight">${title}</p>
+          <p class="text-xs opacity-80 mt-0.5">${subtitle}</p>
+        </div>
+      `;
+      el.toastContainer.appendChild(toast);
+      setTimeout(() => {
+        toast.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(8px)';
+        setTimeout(() => toast.remove(), 260);
+      }, 4200);
+    }
+
+    // =====================================================================
+    // 1. PROVEEDOR (GMAIL / OUTLOOK)
+    // =====================================================================
+    function updateProviderUI() {
+      const isGmail = state.provider === 'gmail';
+      if (isGmail) {
+        el.cardGmail.className = 'relative flex items-start gap-3.5 p-3.5 rounded-xl border-2 cursor-pointer transition bg-gemma-card/70 border-rose-500/75 ring-2 ring-rose-500/15';
+        el.cardGmail.querySelector('.provider-check').className = 'provider-check w-4 h-4 rounded-full bg-rose-500 flex items-center justify-center';
+        el.cardGmail.querySelector('.provider-check').innerHTML = '<svg class="w-2.5 h-2.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>';
+
+        el.cardOutlook.className = 'relative flex items-start gap-3.5 p-3.5 rounded-xl border-2 cursor-pointer transition bg-gemma-bg/60 border-gemma-border hover:border-slate-700';
+        el.cardOutlook.querySelector('.provider-check').className = 'provider-check w-4 h-4 rounded-full border border-slate-600 flex items-center justify-center';
+        el.cardOutlook.querySelector('.provider-check').innerHTML = '';
+      } else {
+        el.cardOutlook.className = 'relative flex items-start gap-3.5 p-3.5 rounded-xl border-2 cursor-pointer transition bg-gemma-card/70 border-sky-500/75 ring-2 ring-sky-500/15';
+        el.cardOutlook.querySelector('.provider-check').className = 'provider-check w-4 h-4 rounded-full bg-sky-500 flex items-center justify-center';
+        el.cardOutlook.querySelector('.provider-check').innerHTML = '<svg class="w-2.5 h-2.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>';
+
+        el.cardGmail.className = 'relative flex items-start gap-3.5 p-3.5 rounded-xl border-2 cursor-pointer transition bg-gemma-bg/60 border-gemma-border hover:border-slate-700';
+        el.cardGmail.querySelector('.provider-check').className = 'provider-check w-4 h-4 rounded-full border border-slate-600 flex items-center justify-center';
+        el.cardGmail.querySelector('.provider-check').innerHTML = '';
+      }
+      updateGmailScheduleNotice();
+    }
+
+    function updateGmailScheduleNotice() {
+      const needsAppsScript = state.provider === 'gmail' &&
+        state.sendMode === 'scheduled' &&
+        !state.accountStatus.gmail.apps_script_configurado;
+      el.gmailScheduleNotice.classList.toggle('hidden', !needsAppsScript);
+    }
+
+    function renderAccountStatus(provider, element) {
+      const account = state.accountStatus[provider] || {};
+      element.textContent = account.conectada
+        ? `Conectado (${account.email || 'correo no disponible'})`
+        : 'Sin vincular';
+    }
+
+    document.querySelectorAll('input[name="provider"]').forEach((radio) => {
+      radio.addEventListener('change', (e) => {
+        state.provider = e.target.value;
+        updateProviderUI();
+      });
+    });
+
+    // =====================================================================
+    // 2 y 3. CHIPS DE DESTINATARIOS (PARA / CC / CCO)
+    // =====================================================================
+    function renderChips(field, boxEl, inputEl) {
+      // Eliminar chips anteriores sin borrar el input
+      boxEl.querySelectorAll('.email-chip').forEach((node) => node.remove());
+
+      state[field].forEach((email, idx) => {
+        const isValid = EMAIL_REGEX.test(email);
+        const chip = document.createElement('span');
+        chip.className = `email-chip inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg text-xs font-medium border transition ${
+          isValid
+            ? 'bg-indigo-500/15 text-indigo-200 border-indigo-500/30'
+            : 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+        }`;
+        chip.title = isValid ? email : 'Formato de correo inválido';
+        chip.innerHTML = `
+          ${!isValid ? '<svg class="w-3.5 h-3.5 text-rose-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>' : ''}
+          <span class="max-w-[220px] truncate">${email}</span>
+          <button type="button" aria-label="Eliminar ${email}" class="p-0.5 rounded hover:bg-white/10 transition">
+            <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        `;
+        chip.querySelector('button').addEventListener('click', () => {
+          state[field].splice(idx, 1);
+          renderChips(field, boxEl, inputEl);
+        });
+        boxEl.insertBefore(chip, inputEl);
+      });
+    }
+
+    function setupChipInput(field, boxEl, inputEl, errorEl) {
+      boxEl.addEventListener('click', () => inputEl.focus());
+
+      function commitInput() {
+        const raw = inputEl.value.trim();
+        if (!raw) return;
+        const parts = raw.split(/[,\s;]+/).map((s) => s.trim()).filter(Boolean);
+        parts.forEach((p) => {
+          if (!state[field].includes(p)) {
+            state[field].push(p);
+          }
+        });
+        inputEl.value = '';
+        hideError(errorEl);
+        renderChips(field, boxEl, inputEl);
+      }
+
+      inputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ',') {
+          e.preventDefault();
+          commitInput();
+        } else if (e.key === 'Backspace' && !inputEl.value && state[field].length > 0) {
+          state[field].pop();
+          renderChips(field, boxEl, inputEl);
+        }
+      });
+
+      inputEl.addEventListener('blur', commitInput);
+    }
+
+    setupChipInput('to', el.toChipsBox, el.toInput, el.errorTo);
+    setupChipInput('cc', el.ccChipsBox, el.ccInput, el.errorCc);
+    setupChipInput('bcc', el.bccChipsBox, el.bccInput, el.errorBcc);
+
+    // Desplegable CC / CCO
+    el.btnToggleCcBcc.addEventListener('click', () => {
+      const isHidden = el.ccBccContainer.classList.toggle('hidden');
+      el.iconCcChevron.style.transform = isHidden ? 'rotate(0deg)' : 'rotate(45deg)';
+    });
+
+    // =====================================================================
+    // 5. PULIR REDACCIÓN CON IA
+    // =====================================================================
+    el.btnPolishAI.addEventListener('click', () => {
+      el.polishBtnText.textContent = 'Puliendo...';
+      el.btnPolishAI.disabled = true;
+      send({ a: 'correo_pulir', subject: el.subjectInput.value, body: el.bodyInput.value,
+             leer_adjuntos: el.chkReadAttachments.checked, adjuntos: state.attachments.map((f) => f.path) });
+    });
+    el.btnUndoPolish.addEventListener('click', () => send({ a: 'correo_deshacer' }));
+
+    // =====================================================================
+    // 6. DOCUMENTOS ADJUNTOS (DRAG & DROP + REAL FILE INPUT + PDF PRUEBA)
+    // =====================================================================
+    function getTotalAttachmentBytes() {
+      return state.attachments.reduce((acc, f) => acc + f.size, 0);
+    }
+
+    function renderAttachments() {
+      el.attachmentsList.innerHTML = '';
+      const totalBytes = getTotalAttachmentBytes();
+
+      if (state.attachments.length === 0) {
+        el.attachmentSizeBarWrap.classList.add('hidden');
+        return;
+      }
+
+      el.attachmentSizeBarWrap.classList.remove('hidden');
+
+      state.attachments.forEach((file) => {
+        const li = document.createElement('li');
+        li.className = 'flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-gemma-card border border-gemma-border text-xs';
+        li.innerHTML = `
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-7 h-7 rounded-lg bg-rose-500/15 text-rose-400 flex items-center justify-center shrink-0">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <p class="font-medium text-slate-200 truncate">${file.name}</p>
+              <p class="text-[11px] text-slate-500 font-mono">${formatBytes(file.size)}</p>
+            </div>
+          </div>
+          <button type="button" aria-label="Quitar archivo" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        `;
+        li.querySelector('button').addEventListener('click', () => {
+          state.attachments = state.attachments.filter((f) => f.id !== file.id);
+          renderAttachments();
+        });
+        el.attachmentsList.appendChild(li);
+      });
+
+      const pct = Math.min(100, (totalBytes / MAX_TOTAL_BYTES) * 100);
+      const exceeded = totalBytes > MAX_TOTAL_BYTES;
+      el.attachmentSizeText.textContent = `${(totalBytes / (1024 * 1024)).toFixed(2)} MB / 20 MB máx.`;
+      el.attachmentSizeText.className = `font-mono font-medium ${exceeded ? 'text-rose-400' : 'text-slate-200'}`;
+      el.attachmentSizeFill.style.width = `${pct}%`;
+      el.attachmentSizeFill.className = `h-full rounded-full transition-all duration-300 ${exceeded ? 'bg-rose-500' : 'bg-indigo-500'}`;
+
+      if (exceeded) {
+        showError(el.errorAttachments, 'El peso total supera el límite seguro de 20 MB. Elimina algún archivo para continuar.');
+      } else {
+        hideError(el.errorAttachments);
+      }
+    }
+
+    function addFilesFromList(fileList) {
+      Array.from(fileList).forEach((f) => {
+        state.attachments.push({
+          id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
+          name: f.name,
+          size: f.size,
+          path: `/home/emanuel23/Documentos/${f.name}`,
+        });
+      });
+      renderAttachments();
+    }
+
+    el.dropZone.addEventListener('click', () => send({ a: 'correo_adjuntar' }));
+    el.dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      el.dropZone.classList.add('border-indigo-500', 'bg-indigo-500/5');
+    });
+    el.dropZone.addEventListener('dragleave', () => {
+      el.dropZone.classList.remove('border-indigo-500', 'bg-indigo-500/5');
+    });
+    el.dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      el.dropZone.classList.remove('border-indigo-500', 'bg-indigo-500/5');
+      send({ a: 'correo_adjuntar' });
+    });
+
+    // =====================================================================
+    // 7. CUÁNDO ENVIAR (AHORA vs PROGRAMAR)
+    // =====================================================================
+    function updateSendModeUI() {
+      const isScheduled = state.sendMode === 'scheduled';
+      if (isScheduled) {
+        el.btnModeScheduled.className = 'py-2 px-3 rounded-lg text-xs sm:text-sm font-medium bg-indigo-600 text-white shadow transition';
+        el.btnModeNow.className = 'py-2 px-3 rounded-lg text-xs sm:text-sm font-medium text-slate-400 hover:text-slate-200 transition';
+        el.schedulePanel.classList.remove('hidden');
+      } else {
+        el.btnModeNow.className = 'py-2 px-3 rounded-lg text-xs sm:text-sm font-medium bg-indigo-600 text-white shadow transition';
+        el.btnModeScheduled.className = 'py-2 px-3 rounded-lg text-xs sm:text-sm font-medium text-slate-400 hover:text-slate-200 transition';
+        el.schedulePanel.classList.add('hidden');
+        hideError(el.errorSchedule);
+      }
+      updateGmailScheduleNotice();
+    }
+
+    el.btnModeNow.addEventListener('click', () => {
+      state.sendMode = 'now';
+      updateSendModeUI();
+    });
+    el.btnModeScheduled.addEventListener('click', () => {
+      state.sendMode = 'scheduled';
+      updateSendModeUI();
+    });
+    el.btnScheduleImmediate.addEventListener('click', () => {
+      state.sendMode = 'now';
+      updateSendModeUI();
+    });
+    el.btnScheduleLink.addEventListener('click', () => send({ a: 'correo_vincular' }));
+    el.btnRefreshAccounts.addEventListener('click', () => send({ a: 'correo_actualizar_cuentas' }));
+    el.btnLinkAccounts.addEventListener('click', () => send({ a: 'correo_vincular' }));
+
+    document.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => applySchedulePreset(btn.dataset.preset));
+    });
+
+    // =====================================================================
+    // VALIDACIÓN Y CONSTRUCCIÓN DEL PAYLOAD
+    // =====================================================================
+    function buildPayload() {
+      let scheduledAtIso = null;
+      if (state.sendMode === 'scheduled' && el.scheduleDate.value && el.scheduleTime.value) {
+        scheduledAtIso = `${el.scheduleDate.value}T${el.scheduleTime.value}:00-05:00`;
+      }
+      return {
+        provider: state.provider,
+        to: [...state.to],
+        cc: [...state.cc],
+        bcc: [...state.bcc],
+        subject: el.subjectInput.value.trim(),
+        body: el.bodyInput.value.trim(),
+        attachments: state.attachments.map((f) => f.path),
+        send_mode: state.sendMode,
+        scheduled_at: scheduledAtIso,
+      };
+    }
+
+    function validateStep1() {
+      let valid = true;
+
+      // Validar Para
+      if (state.to.length === 0) {
+        showError(el.errorTo, 'Agrega al menos un correo destinatario.');
+        valid = false;
+      } else if (state.to.some((e) => !EMAIL_REGEX.test(e))) {
+        showError(el.errorTo, 'Hay correos con formato inválido en "Para". Corrígelos o elimínalos.');
+        valid = false;
+      } else {
+        hideError(el.errorTo);
+      }
+
+      // Validar CC / CCO si tienen valores
+      if (state.cc.some((e) => !EMAIL_REGEX.test(e))) {
+        showError(el.errorCc, 'Hay correos inválidos en CC.');
+        valid = false;
+      } else {
+        hideError(el.errorCc);
+      }
+
+      if (state.bcc.some((e) => !EMAIL_REGEX.test(e))) {
+        showError(el.errorBcc, 'Hay correos inválidos en CCO.');
+        valid = false;
+      } else {
+        hideError(el.errorBcc);
+      }
+
+      // Validar Asunto
+      if (!el.subjectInput.value.trim()) {
+        showError(el.errorSubject, 'El asunto es obligatorio.');
+        valid = false;
+      } else {
+        hideError(el.errorSubject);
+      }
+
+      // Validar Cuerpo
+      if (!el.bodyInput.value.trim()) {
+        showError(el.errorBody, 'El cuerpo del mensaje no puede estar vacío.');
+        valid = false;
+      } else {
+        hideError(el.errorBody);
+      }
+
+      // Validar peso adjuntos
+      if (getTotalAttachmentBytes() > MAX_TOTAL_BYTES) {
+        showError(el.errorAttachments, 'El peso total supera los 20 MB permitidos.');
+        valid = false;
+      }
+
+      // Validar programación futura
+      if (state.sendMode === 'scheduled') {
+        const d = el.scheduleDate.value;
+        const t = el.scheduleTime.value;
+        if (!d || !t) {
+          showError(el.errorSchedule, 'Selecciona una fecha y hora válidas.');
+          valid = false;
+        } else {
+          const selected = new Date(`${d}T${t}:00`);
+          if (selected.getTime() <= Date.now()) {
+            showError(el.errorSchedule, 'La fecha y hora programada debe ser estrictamente futura.');
+            valid = false;
+          } else {
+            hideError(el.errorSchedule);
+          }
+        }
+      }
+
+      return valid;
+    }
+
+    // =====================================================================
+    // NAVEGACIÓN ENTRE PASO 1 Y PASO 2
+    // =====================================================================
+    function setStep(step) {
+      state.step = step;
+      el.modalBodyScroll.scrollTop = 0;
+
+      if (step === 1) {
+        el.step1.classList.remove('hidden');
+        el.step2.classList.add('hidden');
+        el.footerStep1.classList.remove('hidden');
+        el.footerStep2.classList.add('hidden');
+        el.footerStep2.classList.remove('flex');
+        el.stepBadge.textContent = 'Paso 1 de 2';
+        el.modalSubtitle.textContent = 'Revisa y confirma los datos antes de enviar o programar';
+      } else {
+        const payload = buildPayload();
+        renderStep2Summary(payload);
+
+        el.step1.classList.add('hidden');
+        el.step2.classList.remove('hidden');
+        el.footerStep1.classList.add('hidden');
+        el.footerStep2.classList.remove('hidden');
+        el.footerStep2.classList.add('flex');
+        el.stepBadge.textContent = 'Paso 2 de 2 · Confirmación';
+        el.modalSubtitle.textContent = 'Verifica el resumen final antes de autorizar la salida';
+      }
+    }
+
+    function renderStep2Summary(payload) {
+      const isGmail = payload.provider === 'gmail';
+      el.summaryProvider.innerHTML = isGmail
+        ? '<span class="inline-flex items-center gap-1.5 text-rose-300"><span class="w-2 h-2 rounded-full bg-rose-400"></span>Gmail (Borrador + Apps Script)</span>'
+        : '<span class="inline-flex items-center gap-1.5 text-sky-300"><span class="w-2 h-2 rounded-full bg-sky-400"></span>Outlook (Microsoft Graph nativo)</span>';
+
+      const pillHtml = (list) => list.map((m) => `<span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-xs text-slate-200">${m}</span>`).join('');
+      el.summaryTo.innerHTML = pillHtml(payload.to);
+
+      if (payload.cc.length > 0) {
+        el.summaryCcRow.classList.remove('hidden');
+        el.summaryCcRow.classList.add('flex');
+        el.summaryCc.innerHTML = pillHtml(payload.cc);
+      } else {
+        el.summaryCcRow.classList.add('hidden');
+        el.summaryCcRow.classList.remove('flex');
+      }
+
+      if (payload.bcc.length > 0) {
+        el.summaryBccRow.classList.remove('hidden');
+        el.summaryBccRow.classList.add('flex');
+        el.summaryBcc.innerHTML = pillHtml(payload.bcc);
+      } else {
+        el.summaryBccRow.classList.add('hidden');
+        el.summaryBccRow.classList.remove('flex');
+      }
+
+      el.summarySubject.textContent = payload.subject;
+      el.summaryBody.textContent = payload.body;
+
+      const totalBytes = getTotalAttachmentBytes();
+      el.summaryAttachments.textContent = state.attachments.length === 0
+        ? 'Sin documentos adjuntos'
+        : `${state.attachments.length} archivo(s) · ${formatBytes(totalBytes)}`;
+
+      if (payload.send_mode === 'scheduled') {
+        const dt = new Date(`${el.scheduleDate.value}T${el.scheduleTime.value}:00`);
+        const formatted = dt.toLocaleString('es-CO', {
+          weekday: 'short', day: '2-digit', month: 'short', year: 'numeric',
+          hour: '2-digit', minute: '2-digit', hour12: true
+        });
+        el.summarySchedule.textContent = `${formatted} (UTC-5)`;
+        el.cloudNoticeText.innerHTML = 'Este correo quedará programado en la nube. <strong>Se enviará automáticamente aunque la aplicación esté cerrada o el PC apagado.</strong>';
+        el.finalConfirmText.textContent = 'Confirmar y programar';
+      } else {
+        el.summarySchedule.textContent = 'Envío inmediato';
+        el.cloudNoticeText.innerHTML = 'Este correo se despachará <strong>de inmediato</strong> usando la cuenta seleccionada.';
+        el.finalConfirmText.textContent = 'Confirmar y enviar ahora';
+      }
+
+      el.jsonPayloadPreview.textContent = JSON.stringify(payload, null, 2);
+    }
+
+    // Acordeón JSON
+    el.btnToggleJson.addEventListener('click', () => {
+      const isHidden = el.jsonAccordionBody.classList.toggle('hidden');
+      el.jsonChevron.style.transform = isHidden ? 'rotate(0deg)' : 'rotate(180deg)';
+    });
+
+    // =====================================================================
+    // APERTURA, CIERRE Y CONFIRMACIÓN FINAL
+    // =====================================================================
+    function openEmailModal() {
+      setStep(1);
+      el.backdrop.classList.remove('hidden');
+    }
+
+    function closeEmailModal() {
+      send({ a: 'correo_cerrar' });
+    }
+
+    document.getElementById('btnCloseModal').addEventListener('click', closeEmailModal);
+    document.getElementById('btnCancelModal').addEventListener('click', closeEmailModal);
+
+    document.getElementById('btnGoToStep2').addEventListener('click', () => {
+      if (validateStep1()) {
+        setStep(2);
+      }
+    });
+
+    document.getElementById('btnBackToStep1').addEventListener('click', () => setStep(1));
+
+    document.getElementById('btnFinalConfirm').addEventListener('click', () => {
+      if (confirmando) return;
+      if (state.provider === 'gmail' && state.sendMode === 'scheduled' &&
+          !state.accountStatus.gmail.apps_script_configurado) {
+        setStep(1);
+        updateGmailScheduleNotice();
+        showToast('Falta Apps Script', 'Vincula la cuenta para programar o cambia a envío inmediato.', 'error');
+        return;
+      }
+      confirmando = true;
+      el.btnFinalConfirm.disabled = true;
+      if (!claveIdempotenciaConfirmacion) claveIdempotenciaConfirmacion = crypto.randomUUID();
+      send({ a: 'correo_confirmar', clave_idempotencia: claveIdempotenciaConfirmacion, payload: buildPayload() });
+    });
+
+    // =====================================================================
+    // RENDERIZADO DE LA COLA EN EL PANEL LATERAL
+    // =====================================================================
+    function renderQueue() {
+      el.queueCountBadge.textContent = state.queue.length;
+      el.queueList.querySelectorAll('.queue-card').forEach((n) => n.remove());
+
+      if (state.queue.length === 0) {
+        el.queueEmptyState.classList.remove('hidden');
+        return;
+      }
+
+      el.queueEmptyState.classList.add('hidden');
+
+      state.queue.forEach((item) => {
+        const p = item.payload;
+        const isScheduled = p.send_mode === 'scheduled';
+        const isGmail = p.provider === 'gmail';
+        const estado = item.estado || 'pendiente';
+        const estadoEstilo = {
+          enviado: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30',
+          programado_en_nube: 'bg-sky-500/15 text-sky-300 border border-sky-500/30',
+          error: 'bg-rose-500/15 text-rose-300 border border-rose-500/30',
+          revision: 'bg-amber-500/15 text-amber-300 border border-amber-500/30',
+          cancelado: 'bg-slate-700/40 text-slate-400 border border-slate-600/60',
+          simulado: 'bg-violet-500/15 text-violet-300 border border-violet-500/30',
+        }[estado] || 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30';
+        const puedeCancelar = item.puedeCancelar !== undefined
+          ? item.puedeCancelar
+          : (estado === 'pendiente' || estado === 'programado_en_nube');
+        const estadoVisible = estado === 'revision' ? 'Revisión necesaria' : estado.replace(/_/g, ' ');
+
+        const card = document.createElement('div');
+        card.className = 'queue-card p-3.5 rounded-xl bg-gemma-card border border-gemma-border space-y-2.5';
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-md ${isGmail ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30' : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'}">${p.provider}</span>
+              <span class="text-[10px] font-medium px-2 py-0.5 rounded-md ${estadoEstilo}">${estadoVisible}</span>
+            </div>
+            ${puedeCancelar ? `<button type="button" title="Cancelar / eliminar" class="text-slate-500 hover:text-rose-400 transition p-1 rounded-lg hover:bg-rose-500/10">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </button>` : ''}
+          </div>
+          <div>
+            <p class="text-xs font-semibold text-white line-clamp-1">${p.subject}</p>
+            <p class="text-[11px] text-slate-400 truncate mt-0.5">Para: ${p.to.join(', ')}</p>
+            ${item.detalle ? `<p class="text-[11px] text-slate-500 mt-1 line-clamp-2">${item.detalle}</p>` : ''}
+          </div>
+          <div class="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-gemma-border/70">
+            <span>${isScheduled ? String(p.scheduled_at || '').replace('T', ' ').slice(0, 16) : 'Inmediato · ' + item.createdAt}</span>
+            <span>${item.attachmentCount} adj.</span>
+          </div>
+        `;
+        const boton = card.querySelector('button');
+        if (boton) boton.addEventListener('click', () => send({ a: 'correo_cancelar', id: item.id }));
+        el.queueList.appendChild(card);
+      });
+    }
+
+    // Inicialización al cargar
+    window.addEventListener('DOMContentLoaded', () => {
+      updateProviderUI();
+      setStep(1);
+      renderChips('to', el.toChipsBox, el.toInput);
+      renderChips('cc', el.ccChipsBox, el.ccInput);
+      renderChips('bcc', el.bccChipsBox, el.bccInput);
+      updateSendModeUI();
+      applySchedulePreset('tomorrow8');
+      send({ a: 'correo_listo' });
+    });
+
+    // API que invoca Python
+    window.gemmaCorreo = {
+      finalizarConfirmacion() {
+        confirmando = false;
+        claveIdempotenciaConfirmacion = null;
+        el.btnFinalConfirm.disabled = false;
+      },
+      init(d) {
+        this.finalizarConfirmacion();
+        d = d || {};
+        if (d.provider === 'gmail' || d.provider === 'outlook') state.provider = d.provider;
+        state.to = (d.to || []).slice(); state.cc = (d.cc || []).slice(); state.bcc = (d.bcc || []).slice();
+        el.subjectInput.value = d.subject || ''; el.bodyInput.value = d.body || '';
+        state.sendMode = d.send_mode === 'scheduled' ? 'scheduled' : 'now';
+        if (d.scheduled_at) { el.scheduleDate.value = d.scheduled_at.slice(0, 10); el.scheduleTime.value = d.scheduled_at.slice(11, 16); }
+        document.querySelectorAll('input[name="provider"]').forEach((r) => { r.checked = r.value === state.provider; });
+        updateProviderUI(); updateSendModeUI();
+        renderChips('to', el.toChipsBox, el.toInput); renderChips('cc', el.ccChipsBox, el.ccInput); renderChips('bcc', el.bccChipsBox, el.bccInput);
+        setStep(1);
+      },
+      adjuntos(lista) {
+        (lista || []).forEach((f) => { if (!state.attachments.some((a) => a.path === f.path)) state.attachments.push({ id: f.path, name: f.name, size: f.size, path: f.path }); });
+        renderAttachments();
+      },
+      pulido(r) {
+        el.btnPolishAI.disabled = false; el.polishBtnText.textContent = 'Pulir redacción con IA';
+        if (!r.ok) { showToast('No se pudo pulir', r.error || '', 'info'); return; }
+        el.subjectInput.value = r.subject; el.bodyInput.value = r.body;
+        el.btnUndoPolish.classList.toggle('hidden', !r.puede_deshacer);
+        showToast('Redacción pulida', r.asunto_sugerido ? 'Se sugirió el asunto. Revísalo antes de continuar.' : 'Revisa el texto; nada se envía sin tu confirmación.');
+      },
+      deshecho(r) {
+        if (!r.ok) { showToast('Deshacer', r.error || '', 'info'); return; }
+        el.subjectInput.value = r.subject; el.bodyInput.value = r.body;
+        el.btnUndoPolish.classList.toggle('hidden', !r.puede_deshacer);
+        showToast('Borrador restaurado', 'Se recuperó la redacción anterior.');
+      },
+      errores(e) {
+        this.finalizarConfirmacion();
+        const mapa = { to: el.errorTo, cc: el.errorCc, bcc: el.errorBcc, subject: el.errorSubject, body: el.errorBody, attachments: el.errorAttachments, scheduled_at: el.errorSchedule };
+        Object.keys(e || {}).forEach((k) => { if (mapa[k]) showError(mapa[k], e[k]); });
+        setStep(1);
+      },
+      confirmado() { this.finalizarConfirmacion(); el.backdrop.classList.add('hidden'); },
+      toast(t, sub, tone) { this.finalizarConfirmacion(); showToast(t, sub || '', tone || 'info'); },
+      cola(items) { state.queue = items || []; renderQueue(); },
+      setAccountStatus(status) {
+        state.accountStatus = status || state.accountStatus;
+        renderAccountStatus('gmail', el.statusGmail);
+        renderAccountStatus('outlook', el.statusOutlook);
+        updateGmailScheduleNotice();
+      },
+      programacionGmailNoDisponible() {
+        this.finalizarConfirmacion();
+        state.accountStatus.gmail.apps_script_configurado = false;
+        setStep(1);
+        updateGmailScheduleNotice();
+        showToast('Falta Apps Script', 'Vincula la cuenta para programar o cambia a envío inmediato.', 'error');
+      },
+    };
+  </script>
+</body>
+</html>
