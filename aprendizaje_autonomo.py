@@ -3,9 +3,9 @@ import subprocess_compat as subprocess
 from datetime import date, datetime
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-RUTA_MEMORIA = os.path.join(BASE, "memoria_aprendizaje.json")
-RUTA_CACHE_IA = os.path.join(BASE, "cache_redaccion_ia.json")
-RUTA_CONOCIMIENTO = os.path.join(BASE, "conocimiento_integral.json")
+RUTA_MEMORIA = os.path.join(os.environ.get("GEMMA_MEMORIA_DIR") or BASE, "memoria_aprendizaje.json")
+RUTA_CACHE_IA = os.path.join(os.environ.get("GEMMA_MEMORIA_DIR") or BASE, "cache_redaccion_ia.json")
+RUTA_CONOCIMIENTO = os.path.join(os.environ.get("GEMMA_MEMORIA_DIR") or BASE, "conocimiento_integral.json")
 RUTA_RADICADOS = os.path.join(BASE, "radicados.json")
 RUTA_TERMINOS = os.path.join(BASE, "terminos.json")
 RUTA_BITACORA = os.path.expanduser("~/Documentos/Asistente/Bitacora/bitacora_gestion.json")
@@ -31,7 +31,7 @@ MODULOS_PERMITIDOS = {
     "modo_estudio",
 }
 
-MODULOS_SIN_VIA_RAPIDA = {"companero_pantalla", "reglas_permanentes", "conciliacion", "enrutador_intenciones"}
+MODULOS_SIN_VIA_RAPIDA = {"companero_pantalla", "reglas_permanentes", "conciliacion", "enrutador_intenciones", "vigilancia_rama"}
 
 _TRIVIALES = {
     "hola", "buenas", "buenos dias", "buenas tardes", "buenas noches",

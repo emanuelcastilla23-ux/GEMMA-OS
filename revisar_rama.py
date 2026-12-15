@@ -1,24 +1,18 @@
+import degradacion_servicios
 import plataforma
 import radicado_flexible
+import resiliencia
 import terminos_rama
 import http.cookiejar
-import io
 import json
 import os
 import re
-import shutil
 import sys
-import tempfile
 import unicodedata
 import urllib.request
 from datetime import datetime
 from html import unescape
 from urllib.parse import quote, urlencode, urljoin
-
-try:
-    import subprocess_compat as subprocess
-except Exception:
-    import subprocess
 
 if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -40,31 +34,69 @@ MESES = {
     "sep": 9, "sept": 9, "set": 9, "oct": 10, "nov": 11, "dic": 12, "dec": 12,
 }
 
-DEPTOS_POR_COD = {
-    "05": "antioquia", "08": "atlantico", "11": "bogota", "13": "bolivar",
-    "15": "boyaca", "17": "caldas", "18": "caqueta", "19": "cauca",
-    "20": "cesar", "23": "cordoba", "25": "cundinamarca", "27": "choco",
-    "41": "huila", "44": "guajira", "47": "magdalena", "50": "meta",
-    "52": "narino", "54": "santander", "63": "quindio", "66": "risaralda",
-    "68": "santander", "70": "sucre", "73": "tolima", "76": "valle",
-}
-MUNICIPIOS_POR_COD = {
-    "13001": "cartagena", "08001": "barranquilla", "11001": "bogota",
-    "05001": "medellin", "76001": "cali", "47001": "santa marta",
-    "70001": "sincelejo", "23001": "monteria", "20001": "valledupar",
-    "68001": "bucaramanga", "54001": "cucuta", "66001": "pereira",
-    "17001": "manizales", "73001": "ibague", "50001": "villavicencio",
-    "52001": "pasto", "41001": "neiva", "63001": "armenia", "19001": "popayan",
-    "15001": "tunja", "44001": "riohacha", "27001": "quibdo",
-    "18001": "florencia", "85001": "yopal",
-}
-ESPECIALIDADES_POR_COD = {
-    "10": "familia", "03": "civil", "05": "laboral",
-    "04": "penal", "09": "promiscuo", "33": "administrativo",
-}
+DEPTOS_POR_COD = dict(radicado_flexible.DEPTOS_COLOMBIA)
+MUNICIPIOS_POR_COD = dict(radicado_flexible.MUNICIPIOS_COLOMBIA)
+ENTIDADES_POR_COD = dict(radicado_flexible.ENTIDADES_JUDICIALES)
+ESPECIALIDADES_POR_COD = dict(radicado_flexible.ESPECIALIDADES_JUDICIALES)
 CIUDADES_COLOMBIA = set(MUNICIPIOS_POR_COD.values())
-ESPECIALIDADES_CONOCIDAS = {"familia", "civil", "laboral", "penal", "administrativo", "promiscuo"}
-MAX_PAGINAS_FASE = {"largo": 3, "corto": 8, "nombre": 4}
+ESPECIALIDADES_CONOCIDAS = set(radicado_flexible.CATEGORIAS_DESPACHO)
+CORPORACIONES_CONOCIDAS = set(radicado_flexible.CORPORACIONES_JUDICIALES)
+MAX_PAGINAS_FASE = {"largo": 3, "nombre": 4}
+# Límite de seguridad de la búsqueda corta (no es un tope funcional): se pagina hasta agotar
+# los resultados que anuncia el portal; solo se corta aquí para evitar bucles infinitos.
+MAX_PAGINAS_SEGURIDAD_CORTO = 60
+ENV_MAX_PAGINAS_CORTO = "GEMMA_RAMA_MAX_PAGINAS_CORTO"
+ENV_RETRY_MS = "GEMMA_RAMA_RETRY_MS"
+
+
+def _espera_reintento_ms(intento=1):
+    try:
+        val = int(os.environ.get(ENV_RETRY_MS, "") or 1500)
+    except ValueError:
+        val = 1500
+    base_s = max(0.02, val / 1000.0)
+    espera_s = resiliencia.calcular_backoff(
+        max(1, int(intento or 1)),
+        base_delay=base_s,
+        factor_backoff=2.0,
+        max_delay=max(base_s, 15.0),
+        jitter=0.0,
+    )
+    return max(20, int(round(espera_s * 1000)))
+
+
+def reiniciar_estado_consulta_query(st):
+    """Reinicia contadores, URLs visitadas y buffer de items de la consulta actual antes de cada intento."""
+    st["pagina"] = 1
+    st["chequeos"] = 0
+    st["url_pagina_actual"] = ""
+    st["urls_fase"] = set()
+    st["urls_contadas_query"] = set()
+    st["raw_leidos_query"] = 0
+    st["fechas_stream_query"] = []
+    st["todas_pags_con_fecha"] = True
+    st["corte_fecha_query"] = False
+    st["total_query"] = None
+    st["tam_pagina_query"] = 0
+    st["items_query_actual"] = []
+
+
+def limite_paginas_fase(fase):
+    """Límite de páginas por fase. Para 'corto' es el límite de seguridad configurable."""
+    if fase == "corto":
+        try:
+            val = int(os.environ.get(ENV_MAX_PAGINAS_CORTO, "") or MAX_PAGINAS_SEGURIDAD_CORTO)
+        except ValueError:
+            val = MAX_PAGINAS_SEGURIDAD_CORTO
+        return max(1, val)
+    return MAX_PAGINAS_FASE.get(fase, 3)
+
+
+def paginas_totales(total, tam_pagina):
+    """Páginas que anuncia el portal: ceil(total / tamaño de página). None si no se puede saber."""
+    if not isinstance(total, int) or total < 0 or not tam_pagina or tam_pagina <= 0:
+        return None
+    return max(1, -(-total // int(tam_pagina)))
 MAX_PAGINAS_INICIO = 12
 MAX_DETALLES_INICIO = 45
 DELTA_BUSQUEDA = 200
@@ -218,11 +250,14 @@ def parsear_fecha_es(texto):
 
 
 def rad_corto(rad):
+    info = radicado_flexible.analizar_radicado(rad)
+    if info and info.get("corto"):
+        return info["corto"]
     s = str(rad or "").strip()
     d = re.sub(r"\D", "", s)
     if len(d) == 23:
         return d[12:16] + "-" + d[16:21]
-    m = re.match(r"^(19\d{2}|20\d{2})\D+(\d{1,5})(?:\D+\d{2})?$", s)
+    m = re.match(r"^(19\d{2}|20\d{2})\D+(\d{1,6})(?:\D+\d{2})?$", s)
     if m:
         return f"{m.group(1)}-{int(m.group(2)):05d}"
     return ""
@@ -254,43 +289,58 @@ def tokens_partes(proc):
 
 
 def perfil_despacho(proc):
-    """Extrae código de 12 dígitos, ciudad/depto, especialidad y número de juzgado."""
+    """Extrae código de 12 dígitos, ciudad/depto, entidad/corporación, especialidad y número de despacho."""
     proc = proc or {}
     desp = _norm(proc.get("despacho") or proc.get("juzgado") or "")
-    rad_d = re.sub(r"\D", "", str(proc.get("radicado") or ""))
+    info_rad = radicado_flexible.analizar_radicado(proc.get("radicado") or "")
+    rad_d = info_rad.get("digitos", "") if info_rad else re.sub(r"\D", "", str(proc.get("radicado") or ""))
     cod12 = rad_d[:12] if len(rad_d) == 23 else ""
     ciudades = set()
     deptos = set()
     especialidades = set()
-    if len(rad_d) == 23:
+    corporaciones = set()
+    if len(rad_d) in (21, 23):
         if rad_d[:5] in MUNICIPIOS_POR_COD:
             ciudades.add(MUNICIPIOS_POR_COD[rad_d[:5]])
         if rad_d[:2] in DEPTOS_POR_COD:
             deptos.add(DEPTOS_POR_COD[rad_d[:2]])
-        if rad_d[7:9] in ESPECIALIDADES_POR_COD:
-            especialidades.add(ESPECIALIDADES_POR_COD[rad_d[7:9]])
+        if rad_d[5:7] in ENTIDADES_POR_COD:
+            corporaciones.add(ENTIDADES_POR_COD[rad_d[5:7]])
+        if len(rad_d) == 23 and rad_d[7:9] in ESPECIALIDADES_POR_COD:
+            esp_cod = ESPECIALIDADES_POR_COD[rad_d[7:9]]
+            if esp_cod != "general":
+                especialidades.add(esp_cod)
+    if info_rad and info_rad.get("tipo") == "constitucional":
+        corporaciones.add("corte constitucional")
+        especialidades.add("constitucional")
+    elif info_rad and info_rad.get("tipo") == "spoa_21":
+        especialidades.add("penal")
     for c in CIUDADES_COLOMBIA:
-        if c in desp:
+        if re.search(rf"\b{re.escape(c)}\b", desp):
             ciudades.add(c)
     for d in DEPTOS_POR_COD.values():
-        if d in desp:
+        if re.search(rf"\b{re.escape(d)}\b", desp):
             deptos.add(d)
+    for corp in CORPORACIONES_CONOCIDAS:
+        if corp in desp:
+            corporaciones.add(corp)
     for e in ESPECIALIDADES_CONOCIDAS:
         if e in desp:
             especialidades.add(e)
-    m_num = re.search(r"juzgado\s+0*(\d{1,3})\b", desp)
+    m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", desp)
     num_juzgado = int(m_num.group(1)) if m_num else None
     return {
         "cod12": cod12,
         "ciudades": ciudades,
         "deptos": deptos,
         "especialidades": especialidades,
+        "corporaciones": corporaciones,
         "num_juzgado": num_juzgado,
     }
 
 
 def _tiene_conflicto_despacho(txt_norm, txt_dig, perfil):
-    """Barrera anti-falsos-positivos: descarta estados de otros juzgados/ciudades/especialidades."""
+    """Barrera anti-falsos-positivos: descarta estados de otros juzgados/ciudades/especialidades/corporaciones."""
     cod12 = perfil["cod12"]
     if cod12:
         for m23 in re.findall(r"(?<!\d)(?:\d[\s\-]?){23}(?!\d)", txt_norm):
@@ -310,7 +360,7 @@ def _tiene_conflicto_despacho(txt_norm, txt_dig, perfil):
         if not menciona_esp_propia:
             otras_esp = (ESPECIALIDADES_CONOCIDAS - esp_propias) - {"promiscuo"}
             for oe in otras_esp:
-                if re.search(rf"\bjuzgado\b[^.\n]{{0,45}}\b{re.escape(oe)}\b", txt_norm):
+                if re.search(rf"\b(?:juzgado|tribunal|sala|seccion|corte|consejo)\b[^.\n]{{0,55}}\b{re.escape(oe)}\b", txt_norm):
                     return True
     return False
 
@@ -318,11 +368,18 @@ def _tiene_conflicto_despacho(txt_norm, txt_dig, perfil):
 def _coincide_despacho(txt_norm, txt_dig, perfil):
     if perfil["cod12"] and perfil["cod12"] in txt_dig:
         return True
+    corp_ok = any(c in txt_norm for c in perfil.get("corporaciones") or ())
     ciudad_ok = any(c in txt_norm for c in perfil["ciudades"]) or any(d in txt_norm for d in perfil["deptos"])
     esp_ok = any(e in txt_norm for e in perfil["especialidades"])
+    if corp_ok and (esp_ok or not perfil["especialidades"]):
+        if perfil["num_juzgado"] is not None:
+            m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", txt_norm)
+            if m_num and int(m_num.group(1)) != perfil["num_juzgado"]:
+                return False
+        return True
     if ciudad_ok and esp_ok:
         if perfil["num_juzgado"] is not None:
-            m_num = re.search(r"juzgado\s+0*(\d{1,3})\b", txt_norm)
+            m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", txt_norm)
             if m_num and int(m_num.group(1)) != perfil["num_juzgado"]:
                 return False
         return True
@@ -386,20 +443,22 @@ def filtrar_por_nombre(items, proc):
 
 
 def planificar_fases(proc):
-    """Determina los niveles de búsqueda activos para un proceso: largo (23d), corto y nombre."""
+    """Determina los niveles de búsqueda activos para radicados estándar y complejos/atípicos."""
     rad = str(proc.get("radicado") or "").strip()
-    rad_dig = re.sub(r"\D", "", rad)
+    info = radicado_flexible.analizar_radicado(rad)
+    rad_dig = info.get("digitos", "") if info else re.sub(r"\D", "", rad)
     fmt = str(proc.get("formato", "auto")).lower().strip()
     corto = rad_corto(rad)
     toks = tokens_partes(proc)
+    es_largo = len(rad_dig) in (21, 23) or (info is not None and info.get("tipo") in ("constitucional", "alta_corte"))
     if fmt == "largo":
-        return ["largo"] if len(rad_dig) == 23 else (["corto"] if corto else [])
+        return ["largo"] if es_largo else (["corto"] if corto else [])
     if fmt == "corto":
         return ["corto"] if corto else (["nombre"] if len(toks) >= 2 else [])
     fases = []
-    if len(rad_dig) == 23:
+    if es_largo:
         fases.append("largo")
-    if corto:
+    if corto and (not info or info.get("tipo") not in ("constitucional", "alta_corte")):
         fases.append("corto")
     if len(toks) >= 2:
         fases.append("nombre")
@@ -546,68 +605,23 @@ def _crear_opener_portal():
 
 
 def _http_get_bytes(opener, url, timeout=30, reintentos=2):
-    ultimo_err = None
-    for intento in range(reintentos + 1):
-        try:
-            with opener.open(url, timeout=timeout) as resp:
-                status = getattr(resp, "status", 200)
-                if status and int(status) >= 500:
-                    raise OSError(f"HTTP {status}")
-                return resp.read()
-        except Exception as exc:
-            ultimo_err = exc
-            if intento == reintentos:
-                raise ultimo_err
-    raise ultimo_err
+    t_eff = resiliencia.validar_timeout(timeout, defecto=resiliencia.TIMEOUT_DEFECTO_PORTAL)
+    max_int = max(1, int(reintentos or 0) + 1)
+    return resiliencia.http_get_bytes(
+        url,
+        opener=opener,
+        timeout=t_eff,
+        servicio="rama_portal",
+        operacion="portal_publicaciones_get",
+        max_intentos=max_int,
+    )
 
 
 def _extraer_texto_pdf_bytes(raw_bytes):
     if not raw_bytes:
         return ""
-    for mod_name in ("pymupdf", "fitz"):
-        try:
-            mod = __import__(mod_name)
-            doc = mod.open(stream=raw_bytes, filetype="pdf")
-            try:
-                txt = "\n".join(pg.get_text("text") or "" for pg in doc)
-            finally:
-                doc.close()
-            if txt.strip():
-                return txt
-        except Exception:
-            pass
-    if shutil.which("pdftotext"):
-        tmp_path = ""
-        try:
-            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
-                tf.write(raw_bytes)
-                tmp_path = tf.name
-            txt = subprocess.check_output(
-                ["pdftotext", "-layout", tmp_path, "-"],
-                timeout=25,
-                text=True,
-                errors="ignore",
-            )
-            if txt.strip():
-                return txt
-        except Exception:
-            pass
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except Exception:
-                    pass
-    for mod_name in ("pypdf", "PyPDF2"):
-        try:
-            mod = __import__(mod_name)
-            reader = mod.PdfReader(io.BytesIO(raw_bytes))
-            txt = "\n".join(pg.extract_text() or "" for pg in reader.pages)
-            if txt.strip():
-                return txt
-        except Exception:
-            pass
-    return ""
+    import ocr_pdf_rama
+    return ocr_pdf_rama.leer_texto_pdf(raw_bytes)
 
 
 def _extraer_ventana_coincidencia(texto, rad, nombre=""):
@@ -872,6 +886,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
     posibles = []
     docs_revisados = 0
     pdfs_estado_leidos = 0
+    pdfs_ocr_aplicados = 0
     pdfs_escaneados_sin_texto = 0
     cache_pdfs = cache_portal.setdefault("pdfs", {})
 
@@ -883,20 +898,9 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
             motivos_trunc.append(f"no se pudo abrir detalle {tj['titulo']}: {exc}")
             continue
 
-        docs = []
-        vistos_doc = set()
-        for href_raw, n_raw in re.findall(r"<a[^>]+href=[\"']([^\"']*(?:get_file|/documents/)[^\"']*)[\"'][^>]*>(.*?)</a>", html_det, re.S | re.I):
-            nombre_doc = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", unescape(n_raw))).strip()
-            href_abs = urljoin(tj["detail_url"], unescape(href_raw))
-            low_h = href_abs.lower()
-            low_n = _norm(nombre_doc)
-            if not nombre_doc or "infografia+publicaciones" in low_h or "utdi_portales_abc" in low_h:
-                continue
-            if low_n in ("ver instructivo", "ver abc"):
-                continue
-            if (href_abs, nombre_doc) not in vistos_doc:
-                vistos_doc.add((href_abs, nombre_doc))
-                docs.append((href_abs, nombre_doc))
+        import adjuntos_actuaciones
+        adjuntos_tarjeta = adjuntos_actuaciones.extraer_adjuntos_html(html_det, tj["detail_url"])
+        docs = [(a["enlace"], a["nombre"]) for a in adjuntos_tarjeta]
 
         hallado_en_tarjeta = False
         for href_abs, nombre_doc in docs:
@@ -914,6 +918,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                     "tiene_rad": True,
                     "hits": sum(1 for t in toks if t in _norm(nombre_doc)),
                     "fecha_iso": tj["fecha"],
+                    "adjuntos": [{"nombre": nombre_doc, "enlace": href_abs}],
                     "texto": f"{nombre_doc} · {tj['titulo']} · {tj['despacho']} · el día {tj['fecha']}",
                 }
                 if es_despacho_exacto or elegir_por_corto([cand], len(toks), proc.get("formato", "auto"), proc=proc):
@@ -936,8 +941,12 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                     txt_pdf = cache_pdfs[href_abs]
                 else:
                     try:
+                        import ocr_pdf_rama
                         raw_pdf = _http_get_bytes(opener, href_abs, timeout=35, reintentos=2)
-                        txt_pdf = _extraer_texto_pdf_bytes(raw_pdf)
+                        info_pdf = ocr_pdf_rama.extraer_texto_pdf(raw_pdf)
+                        txt_pdf = info_pdf.get("texto") or ""
+                        if info_pdf.get("ocr_aplicado"):
+                            pdfs_ocr_aplicados += 1
                     except Exception:
                         txt_pdf = ""
                     cache_pdfs[href_abs] = txt_pdf
@@ -992,6 +1001,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
         "publicaciones_revisadas": len(tarjetas_a_revisar),
         "docs_revisados": docs_revisados,
         "pdfs_estado_leidos": pdfs_estado_leidos,
+        "pdfs_ocr_aplicados": pdfs_ocr_aplicados,
         "pdfs_escaneados_sin_texto": pdfs_escaneados_sin_texto,
         "paginas": paginas_leidas,
         "corte_fecha_seguro": corte_fecha_seguro,
@@ -1011,13 +1021,13 @@ def consultar_todos(procesos, fecha_inicio_global=""):
     page = QWebEnginePage(profile)
     st = {
         "idx": 0, "intento": 0, "chequeos": 0, "token": 0, "res": {}, "listo": False,
-        "fases_plan": [], "fase_pos": 0, "pagina": 1, "items_fase": [], "urls_fase": set(),
+        "fases_plan": [], "fase_pos": 0, "pagina": 1, "items_fase": [], "items_query_actual": [], "urls_fase": set(),
         "confirmados": [], "posibles": [], "fases_verificadas": [], "fases_error": [],
         "fases_truncadas": [], "metricas_fases": {},
         "query_actual": "", "es_rescate": False, "queries_pendientes": [], "rescate_encolado": False,
         "raw_leidos_query": 0, "fechas_stream_query": [], "todas_pags_con_fecha": True,
-        "corte_fecha_query": False, "total_query": None, "primaria_truncada_info": None,
-        "url_pagina_actual": "", "urls_contadas_query": set(),
+        "corte_fecha_query": False, "total_query": None, "tam_pagina_query": 0, "primaria_truncada_info": None,
+        "url_pagina_actual": "", "urls_contadas_query": set(), "errores_rescate_fase": [],
     }
 
     def terminar():
@@ -1056,6 +1066,20 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         fases_err = list(st["fases_error"])
         fases_trunc = list(st["fases_truncadas"])
 
+        # Si alguna fase falló pero otras sí produjeron verificación/resultados, jamás marcar como completo
+        if fases_err and (fases_ok or confirmados or posibles):
+            fases_en_trunc = {t.get("fase") for t in fases_trunc}
+            for fase_e, mot_e in fases_err:
+                if fase_e not in fases_en_trunc:
+                    fases_trunc.append({
+                        "fase": fase_e,
+                        "leidos": 0,
+                        "candidatos": 0,
+                        "total": None,
+                        "paginas": 0,
+                        "motivo": mot_e,
+                    })
+
         if fases_trunc:
             estado = "revision_parcial"
             resumen_trunc = "; ".join(
@@ -1083,7 +1107,8 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         else:
             estado = "error_portal"
             motivo = fases_err[-1][1] if fases_err else "Sin respuesta confirmada del portal."
-            detalle = f"{motivo}"
+            diag_err = degradacion_servicios.diagnosticar_fallo_externo(motivo, servicio="rama_portal")
+            detalle = f"{diag_err['causa_real']} ({motivo})"
 
         st["res"][rad] = {
             "estado": estado,
@@ -1091,6 +1116,7 @@ def consultar_todos(procesos, fecha_inicio_global=""):
             "items": confirmados,
             "posibles": posibles,
             "fases_verificadas": fases_ok,
+            "fases_error": [{"fase": f, "motivo": m} for f, m in fases_err],
             "fases_truncadas": fases_trunc,
             "metricas_fases": dict(st["metricas_fases"]),
         }
@@ -1120,27 +1146,20 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         if st["listo"] or st["idx"] >= len(procesos):
             terminar()
             return
+        reiniciar_estado_consulta_query(st)
         st["intento"] += 1
         fase = fase_actual()
         q = st["query_actual"]
         url = _url_busqueda(url_base, q, delta=DELTA_BUSQUEDA)
         st["urls_fase"].add(url)
         etq = f"{fase}:rescate" if st["es_rescate"] else fase
-        print(f"[rama] fase={etq} pag={st['pagina']} -> {q}", file=sys.stderr)
+        print(f"[rama] fase={etq} intento={st['intento']} pag={st['pagina']} -> {q}", file=sys.stderr)
         cargar_url(url)
 
     def iniciar_consulta_search(q, es_rescate=False):
         st["intento"] = 0
-        st["pagina"] = 1
         st["query_actual"] = q
         st["es_rescate"] = es_rescate
-        st["urls_fase"] = set()
-        st["raw_leidos_query"] = 0
-        st["fechas_stream_query"] = []
-        st["todas_pags_con_fecha"] = True
-        st["corte_fecha_query"] = False
-        st["total_query"] = None
-        st["urls_contadas_query"] = set()
         lanzar_intento()
 
     def iniciar_fase():
@@ -1152,9 +1171,11 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         fase = fase_actual()
         desde_proc = _desde_proceso(proc_actual, fecha_inicio_global)
         st["items_fase"] = []
+        st["items_query_actual"] = []
         st["queries_pendientes"] = []
         st["rescate_encolado"] = False
         st["primaria_truncada_info"] = None
+        st["errores_rescate_fase"] = []
 
         if fase == "corto":
             res_acotado = consultar_corto_portal_acotado(proc_actual, desde_proc, url_inicio, cache_portal)
@@ -1227,13 +1248,18 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         if st["intento"] < 3:
             st["token"] += 1
             tok = st["token"]
-            QTimer.singleShot(1500, lambda: lanzar_intento() if st.get("token") == tok and not st.get("listo") else None)
+            QTimer.singleShot(
+                _espera_reintento_ms(st["intento"]),
+                lambda: lanzar_intento() if st.get("token") == tok and not st.get("listo") else None,
+            )
         else:
-            if st["es_rescate"] and st["queries_pendientes"]:
-                sig_q = st["queries_pendientes"].pop(0)
-                iniciar_consulta_search(sig_q, es_rescate=True)
-                return
+            st["items_query_actual"] = []
             if st["es_rescate"]:
+                st.setdefault("errores_rescate_fase", []).append(f"{st['query_actual']}: {motivo} tras 3 intentos.")
+                if st["queries_pendientes"]:
+                    sig_q = st["queries_pendientes"].pop(0)
+                    iniciar_consulta_search(sig_q, es_rescate=True)
+                    return
                 finalizar_fase_actual()
                 return
             st["fases_error"].append((fase_actual(), f"{motivo} tras 3 intentos."))
@@ -1286,7 +1312,12 @@ def consultar_todos(procesos, fecha_inicio_global=""):
     def cerrar_consulta_actual(next_url, total, cero):
         proc_actual = procesos[st["idx"]]
         fase = fase_actual()
+        if st.get("items_query_actual"):
+            st["items_fase"] = _fusionar_items(st["items_fase"], st["items_query_actual"])
+            st["items_query_actual"] = []
         quedan_paginas = bool(next_url and next_url not in st["urls_fase"] and not cero)
+        if fase == "corto" and isinstance(total, int) and st["raw_leidos_query"] >= total:
+            quedan_paginas = False
         faltan_resultados = isinstance(total, int) and total > st["raw_leidos_query"] and not cero
         query_truncada = (quedan_paginas or faltan_resultados) and not st["corte_fecha_query"]
 
@@ -1298,6 +1329,8 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                 "revisados": st["raw_leidos_query"],
                 "candidatos": len(st["items_fase"]),
                 "paginas": st["pagina"],
+                "paginas_portal": paginas_totales(total, st.get("tam_pagina_query", 0)),
+                "limite_paginas": limite_paginas_fase(fase),
                 "corte_fecha_seguro": bool(st["corte_fecha_query"]),
                 "truncada": bool(query_truncada),
             }
@@ -1309,7 +1342,11 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                     "candidatos": len(st["items_fase"]),
                     "total": total,
                     "paginas": st["pagina"],
-                    "motivo": "excedió límite de páginas sin corte seguro por fecha",
+                    "motivo": (
+                        f"alcanzó el límite de seguridad de {limite_paginas_fase(fase)} páginas sin agotar los resultados"
+                        if st["pagina"] >= limite_paginas_fase(fase)
+                        else "excedió límite de páginas sin corte seguro por fecha"
+                    ),
                 }
                 if not st["rescate_encolado"] and fase in ("corto", "nombre"):
                     st["rescate_encolado"] = True
@@ -1349,10 +1386,15 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         cero = bool(info.get("cero_resultados"))
 
         if items:
-            st["items_fase"] = _fusionar_items(st["items_fase"], items)
+            st["items_query_actual"] = _fusionar_items(st["items_query_actual"], items)
 
-        max_pags = MAX_PAGINAS_FASE.get(fase, 3)
-        puede_paginar = bool(next_url and next_url not in st["urls_fase"] and st["pagina"] < max_pags)
+        if raw_items_count > st.get("tam_pagina_query", 0):
+            st["tam_pagina_query"] = raw_items_count
+        max_pags = limite_paginas_fase(fase)
+        _clave_actual = st["url_pagina_actual"] or f"p:{st['pagina']}"
+        leidos_previstos = st["raw_leidos_query"] + (raw_items_count if _clave_actual not in st["urls_contadas_query"] else 0)
+        agotado = fase == "corto" and isinstance(total, int) and total >= 0 and leidos_previstos >= total
+        puede_paginar = bool(next_url and next_url not in st["urls_fase"] and st["pagina"] < max_pags and not agotado)
 
         pagina_lista = bool(items or raw_items_count > 0 or (tiene_ui and (cero or total == 0)) or (tiene_ui and puede_paginar))
         if pagina_lista:
@@ -1441,7 +1483,116 @@ def consultar_todos(procesos, fecha_inicio_global=""):
     return res
 
 
-def main():
+def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_consultados=None):
+    """Relee radicados.json bajo bloqueo, aplica resultados de Rama sin pisar altas concurrentes y guarda atómicamente."""
+    import gestion_radicados
+
+    objetivo = ruta or RUTA_JSON
+    consultados = set(radicados_consultados) if radicados_consultados is not None else set((resultados or {}).keys())
+    nuevos_totales = 0
+    errores_portal = []
+    parciales = []
+    posibles = []
+    verificados = 0
+
+    with gestion_radicados.bloqueo_radicados(objetivo) as ruta_segura:
+        if not os.path.exists(ruta_segura):
+            return nuevos_totales, errores_portal, parciales, posibles, verificados
+        with open(ruta_segura, encoding="utf-8") as f_db:
+            datos = json.load(f_db)
+
+        for p in datos.get("procesos", []):
+            rad = str(p.get("radicado", "")).strip()
+            if not rad or rad not in consultados:
+                continue
+            desde = p.get("desde") or datos.get("fecha_inicio_global") or hoy
+            res = (resultados or {}).get(
+                rad,
+                {"estado": "error_portal", "detalle": "Sin respuesta.", "items": [], "fases_verificadas": [], "fases_truncadas": []},
+            )
+            estado = res["estado"]
+            p["ultima_revision"] = hora
+            p["estado_consulta"] = estado
+            p["detalle_estado"] = res["detalle"]
+            p["fases_verificadas"] = res.get("fases_verificadas") or []
+            fases_trunc = res.get("fases_truncadas") or []
+            if fases_trunc:
+                p["fases_truncadas"] = fases_trunc
+            else:
+                p.pop("fases_truncadas", None)
+            hallados = res["items"]
+
+            if estado == "error_portal":
+                errores_portal.append(p.get("nombre", rad))
+                p["degradado"] = True
+                p["causa_degradacion"] = res.get("detalle") or "Sin respuesta confirmada del portal."
+                continue
+            p.pop("degradado", None)
+            p.pop("causa_degradacion", None)
+
+            if estado == "posible_coincidencia":
+                posibles.append(p.get("nombre", rad))
+                p["posibles_coincidencias"] = hallados[:5] if hallados else (res.get("posibles") or [])[:5]
+                continue
+            p.pop("posibles_coincidencias", None)
+            if res.get("posibles"):
+                posibles.append(p.get("nombre", rad))
+                p["posibles_coincidencias"] = res["posibles"][:5]
+
+            if estado == "revision_parcial":
+                parciales.append(f"{p.get('nombre', rad)} ({res['detalle']})")
+            else:
+                verificados += 1
+
+            p["historial_portal"] = hallados[:8]
+            if hallados:
+                visibles = p.get("ultimas_publicaciones_visibles") or []
+                claves_visibles = {(v.get("fecha"), v.get("archivo")) for v in visibles if isinstance(v, dict)}
+                nuevos_visibles = []
+                for item in hallados[:5]:
+                    fecha_item = item.get("fecha_iso") or ""
+                    titulo_item = item.get("titulo") or ""
+                    if (fecha_item, titulo_item) not in claves_visibles:
+                        nuevos_visibles.append({
+                            "fecha": fecha_item,
+                            "descripcion": (item.get("texto") or titulo_item)[:160],
+                            "archivo": titulo_item,
+                        })
+                if nuevos_visibles:
+                    p["ultimas_publicaciones_visibles"] = (nuevos_visibles + visibles)[:6]
+
+            recientes = [item for item in hallados if item.get("fecha_iso") and item["fecha_iso"] >= desde]
+            ya_registradas = {(n.get("titulo"), n.get("fecha_iso")) for n in p.get("novedades", [])}
+            for item in recientes:
+                if (item["titulo"], item["fecha_iso"]) not in ya_registradas:
+                    p.setdefault("novedades", []).append(item)
+                    nuevos_totales += 1
+
+        gestion_radicados.guardar_db(datos, ruta=ruta_segura, _ya_bloqueado=True)
+
+    return nuevos_totales, errores_portal, parciales, posibles, verificados
+
+
+def _parsear_filtro_radicados_cli(argv):
+    solo_pendientes = "--solo-pendientes" in argv or "--reanudar" in argv
+    radicados_explicitos = set()
+    for i, arg in enumerate(argv):
+        if arg == "--radicados" and i + 1 < len(argv):
+            for trozo in str(argv[i + 1]).split(","):
+                t = trozo.strip()
+                if t:
+                    radicados_explicitos.add(t)
+        elif arg.startswith("--radicados="):
+            for trozo in arg.split("=", 1)[1].split(","):
+                t = trozo.strip()
+                if t:
+                    radicados_explicitos.add(t)
+    return solo_pendientes, radicados_explicitos
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    solo_pendientes, radicados_explicitos = _parsear_filtro_radicados_cli(args)
     hoy = datetime.now().strftime("%Y-%m-%d")
     hora = datetime.now().strftime("%Y-%m-%d %H:%M")
     if not os.path.exists(RUTA_JSON):
@@ -1452,81 +1603,44 @@ def main():
         p for p in datos.get("procesos", [])
         if str(p.get("radicado", "")).strip() and p.get("activo", True) is not False
     ]
+    if radicados_explicitos:
+        procesos = [p for p in procesos if str(p.get("radicado", "")).strip() in radicados_explicitos]
+    elif solo_pendientes:
+        chk = degradacion_servicios.obtener_checkpoint("vigilancia_rama:revision")
+        pend_chk = set((chk or {}).get("pendientes") or [])
+        procesos = [
+            p for p in procesos
+            if str(p.get("radicado", "")).strip() in pend_chk
+            or p.get("estado_consulta") in ("error_portal", "revision_parcial")
+        ]
     if not procesos:
         return
 
     resultados = consultar_todos(procesos, fecha_inicio_global=datos.get("fecha_inicio_global") or "")
-    nuevos_totales = 0
-    errores_portal = []
-    parciales = []
-    posibles = []
-    verificados = 0
+    radicados_consultados = [str(p["radicado"]).strip() for p in procesos]
+    nuevos_totales, errores_portal, parciales, posibles, verificados = aplicar_resultados_a_radicados(
+        resultados, hoy, hora, ruta=RUTA_JSON, radicados_consultados=radicados_consultados
+    )
 
-    for p in procesos:
-        rad = str(p["radicado"]).strip()
-        desde = p.get("desde") or datos.get("fecha_inicio_global") or hoy
-        res = resultados.get(
-            rad,
-            {"estado": "error_portal", "detalle": "Sin respuesta.", "items": [], "fases_verificadas": [], "fases_truncadas": []},
+    rad_fallidos = [
+        rad for rad in radicados_consultados
+        if (resultados.get(rad) or {}).get("estado") in ("error_portal", "revision_parcial")
+    ]
+    rad_ok = [rad for rad in radicados_consultados if rad not in set(rad_fallidos)]
+    if rad_fallidos:
+        primer_det = (resultados.get(rad_fallidos[0]) or {}).get("detalle") or "Fallo consultando portal de Rama Judicial"
+        diag = degradacion_servicios.diagnosticar_fallo_externo(primer_det, servicio="rama_portal")
+        degradacion_servicios.guardar_checkpoint(
+            "vigilancia_rama:revision",
+            servicio="rama_portal",
+            pendientes=rad_fallidos,
+            completados=rad_ok,
+            resultados_parciales={r: (resultados.get(r) or {}).get("estado") for r in rad_ok},
+            diagnostico=diag,
+            contexto={"hora": hora, "total_consultados": len(radicados_consultados)},
         )
-        estado = res["estado"]
-        p["ultima_revision"] = hora
-        p["estado_consulta"] = estado
-        p["detalle_estado"] = res["detalle"]
-        p["fases_verificadas"] = res.get("fases_verificadas") or []
-        fases_trunc = res.get("fases_truncadas") or []
-        if fases_trunc:
-            p["fases_truncadas"] = fases_trunc
-        else:
-            p.pop("fases_truncadas", None)
-        hallados = res["items"]
-
-        if estado == "error_portal":
-            errores_portal.append(p.get("nombre", rad))
-            continue
-
-        if estado == "posible_coincidencia":
-            posibles.append(p.get("nombre", rad))
-            p["posibles_coincidencias"] = hallados[:5] if hallados else (res.get("posibles") or [])[:5]
-            continue
-        p.pop("posibles_coincidencias", None)
-        if res.get("posibles"):
-            posibles.append(p.get("nombre", rad))
-            p["posibles_coincidencias"] = res["posibles"][:5]
-
-        if estado == "revision_parcial":
-            parciales.append(f"{p.get('nombre', rad)} ({res['detalle']})")
-        else:
-            verificados += 1
-
-        p["historial_portal"] = hallados[:8]
-        if hallados:
-            visibles = p.get("ultimas_publicaciones_visibles") or []
-            claves_visibles = {(v.get("fecha"), v.get("archivo")) for v in visibles if isinstance(v, dict)}
-            nuevos_visibles = []
-            for item in hallados[:5]:
-                fecha_item = item.get("fecha_iso") or ""
-                titulo_item = item.get("titulo") or ""
-                if (fecha_item, titulo_item) not in claves_visibles:
-                    nuevos_visibles.append({
-                        "fecha": fecha_item,
-                        "descripcion": (item.get("texto") or titulo_item)[:160],
-                        "archivo": titulo_item,
-                    })
-            if nuevos_visibles:
-                p["ultimas_publicaciones_visibles"] = (nuevos_visibles + visibles)[:6]
-
-        recientes = [item for item in hallados if item.get("fecha_iso") and item["fecha_iso"] >= desde]
-        ya_registradas = {(n.get("titulo"), n.get("fecha_iso")) for n in p.get("novedades", [])}
-        for item in recientes:
-            if (item["titulo"], item["fecha_iso"]) not in ya_registradas:
-                p.setdefault("novedades", []).append(item)
-                nuevos_totales += 1
-
-    tmp_json = RUTA_JSON + ".tmp"
-    with open(tmp_json, "w", encoding="utf-8") as archivo:
-        json.dump(datos, archivo, ensure_ascii=False, indent=2)
-    os.replace(tmp_json, RUTA_JSON)
+    else:
+        degradacion_servicios.limpiar_checkpoint("vigilancia_rama:revision")
 
     if len(errores_portal) == len(procesos):
         resumen = f"Alerta Rama Judicial ({hora}): No se pudo confirmar la consulta del portal para ninguno de los {len(procesos)} procesos."

@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import tempfile
+import threading
 import time
 import urllib.request
 import zipfile
@@ -27,6 +28,7 @@ except ImportError:
     from PyQt6 import QtCore
 
 import plataforma
+import resiliencia
 
 Signal = getattr(QtCore, "Signal", None) or getattr(QtCore, "pyqtSignal")
 
@@ -39,7 +41,30 @@ PRIMERA_REVISION_MS = 5000
 _vivos = []  # evita que Python recolecte hilos y diálogos activos
 _pospuesta_sesion = False
 _instalando = False
+_buscando = False
+_lock_busqueda = threading.Lock()
 _ultima_disponible = None
+
+
+def busqueda_en_curso() -> bool:
+    """Indica si hay una búsqueda de actualizaciones (manual o automática) en curso."""
+    with _lock_busqueda:
+        return bool(_buscando)
+
+
+def _adquirir_busqueda() -> bool:
+    global _buscando
+    with _lock_busqueda:
+        if _buscando or _instalando:
+            return False
+        _buscando = True
+        return True
+
+
+def _liberar_busqueda() -> None:
+    global _buscando
+    with _lock_busqueda:
+        _buscando = False
 
 _DIRS_BLINDADOS = {
     ".git", ".venv", "venv", "runtime", "__pycache__",
@@ -69,6 +94,16 @@ _ARCHIVOS_BLINDADOS = {
     "sistema_manifiesto.json",
     "gemma-os-windows.zip",
     "ultimo_debate.json",
+    "memoria_agente.db",
+    "memoria_agente.db-wal",
+    "memoria_agente.db-shm",
+    "memoria_agente.db-journal",
+    "cpnu_cache.db",
+    "cpnu_cache.db-wal",
+    "cpnu_cache.db-shm",
+    "cpnu_cache.db-journal",
+    "bitacora_ejecucion.jsonl",
+    "estado_degradado.json",
 }
 
 _PREFS_RASTREADAS = {
@@ -96,7 +131,7 @@ def es_ruta_blindada(rel) -> bool:
         if nombre.startswith("estado_") and not nombre.endswith(".json"):
             return False
         return True
-    if nombre.endswith((".log", ".lock", ".gemma_pend")) or ".bak" in nombre:
+    if nombre.endswith((".log", ".jsonl", ".lock", ".gemma_pend", ".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3")) or ".bak" in nombre or nombre.startswith(("memoria_agente.db", "bitacora_ejecucion")):
         return True
     return False
 
@@ -159,7 +194,13 @@ def _pedir(url, aceptar="application/vnd.github+json", timeout=25):
     tok = _token()
     if tok:
         cab["Authorization"] = "Bearer " + tok
-    return urllib.request.urlopen(urllib.request.Request(url, headers=cab), timeout=timeout)
+    t_eff = resiliencia.validar_timeout(timeout, defecto=25.0)
+    return resiliencia.http_abrir(
+        urllib.request.Request(url, headers=cab),
+        timeout=t_eff,
+        servicio="actualizacion",
+        operacion="github_actualizacion",
+    )
 
 
 def _respaldar_datos_blindados(raiz: Path) -> dict:
@@ -364,20 +405,25 @@ def _actualizar_por_zip(raiz: Path, rama: str, emit, url_zip_override=None) -> d
         zip_path = tmpdir / "update.zip"
         try:
             resp = _pedir(url, "*/*", timeout=45)
-            total = int(resp.headers.get("Content-Length") or 0)
-            leido = 0
-            with open(zip_path, "wb") as out:
-                while True:
-                    bloque = resp.read(64 * 1024)
-                    if not bloque:
-                        break
-                    out.write(bloque)
-                    leido += len(bloque)
-                    if total > 0:
-                        pct = 10 + int(48 * min(1.0, leido / total))
-                        emit(pct, "Descargando actualización...", "descargando")
-                    else:
-                        emit(35, "Descargando actualización...", "descargando")
+            try:
+                total = int(resp.headers.get("Content-Length") or 0)
+                leido = 0
+                with open(zip_path, "wb") as out:
+                    while True:
+                        bloque = resp.read(64 * 1024)
+                        if not bloque:
+                            break
+                        out.write(bloque)
+                        leido += len(bloque)
+                        if total > 0:
+                            pct = 10 + int(48 * min(1.0, leido / total))
+                            emit(pct, "Descargando actualización...", "descargando")
+                        else:
+                            emit(35, "Descargando actualización...", "descargando")
+            finally:
+                cerrar = getattr(resp, "close", None)
+                if callable(cerrar):
+                    cerrar()
         except Exception as exc:
             return {"ok": False, "modo": "zip", "error": f"Error de red al descargar la actualización: {exc}"}
 
@@ -678,7 +724,8 @@ def iniciar_instalacion(padre=None, url_zip_override=None, dialogo_clasico=None)
             if padre is not None and hasattr(padre, "reiniciar_aplicacion"):
                 padre.reiniciar_aplicacion(pendientes)
             else:
-                plataforma.programar_reinicio_app(pendientes_reemplazo=pendientes, pid_espera=os.getpid())
+                if hasattr(plataforma, "programar_reinicio_app"):
+                    plataforma.programar_reinicio_app(pendientes_reemplazo=pendientes, pid_espera=os.getpid())
                 app_qt = QtCore.QCoreApplication.instance()
                 if app_qt is not None:
                     app_qt.quit()
@@ -695,22 +742,39 @@ def iniciar_instalacion(padre=None, url_zip_override=None, dialogo_clasico=None)
 
 
 def verificar(padre=None):
-    """Chequeo automático en segundo plano: respeta 'Más tarde' durante la misma sesión."""
-    if _pospuesta_sesion or _instalando:
+    """Chequeo automático en segundo plano: respeta 'Más tarde' y evita ejecución simultánea."""
+    if _pospuesta_sesion or _instalando or not _adquirir_busqueda():
         return None
-    r = Revisor(parent=padre)
+    try:
+        r = Revisor(parent=padre)
+    except Exception:
+        _liberar_busqueda()
+        raise
     _vivos.append(r)
+    liberado = {"v": False}
+
+    def _fin_busqueda():
+        if not liberado["v"]:
+            liberado["v"] = True
+            _liberar_busqueda()
+        _limpiar_hilo(r)
 
     def _al_encontrar(ver, notas):
-        _limpiar_hilo(r)
+        _fin_busqueda()
         if _pospuesta_sesion or _instalando:
             return
         _mostrar_aviso(padre, ver, notas)
 
     r.hay_nueva.connect(_al_encontrar)
-    r.sin_novedad.connect(lambda: _limpiar_hilo(r))
-    r.fallo.connect(lambda e: (_limpiar_hilo(r), print("[actualizacion] no pude revisar:", e, flush=True)))
-    r.start()
+    r.sin_novedad.connect(_fin_busqueda)
+    r.fallo.connect(lambda e: (_fin_busqueda(), print("[actualizacion] no pude revisar:", e, flush=True)))
+    if hasattr(r, "finished"):
+        r.finished.connect(_fin_busqueda)
+    try:
+        r.start()
+    except Exception:
+        _fin_busqueda()
+        raise
     return r
 
 
@@ -724,10 +788,14 @@ def iniciar(padre=None):
 
 
 def buscar_manual(padre=None):
-    """Búsqueda disparada por el usuario desde la pestaña Actualización."""
+    """Búsqueda disparada por el usuario desde la pestaña Actualización (sin solapar con automática)."""
+    usa_html = padre is not None and getattr(padre, "_web_ok", False) and hasattr(padre, "_js")
     if _instalando:
         return None
-    usa_html = padre is not None and getattr(padre, "_web_ok", False) and hasattr(padre, "_js")
+    if not _adquirir_busqueda():
+        if usa_html:
+            padre._js("toast", "Ya hay una búsqueda de actualizaciones en curso…", "accent")
+        return None
     if usa_html:
         padre._js("toast", "Buscando actualizaciones en GitHub…", "accent")
 
@@ -738,15 +806,26 @@ def buscar_manual(padre=None):
         _vivos.append(m)
         m.show()
 
-    r = Revisor(parent=padre)
+    try:
+        r = Revisor(parent=padre)
+    except Exception:
+        _liberar_busqueda()
+        raise
     _vivos.append(r)
+    liberado = {"v": False}
+
+    def _fin_busqueda():
+        if not liberado["v"]:
+            liberado["v"] = True
+            _liberar_busqueda()
+        _limpiar_hilo(r)
 
     def _si_nueva(ver, notas):
-        _limpiar_hilo(r)
+        _fin_busqueda()
         _mostrar_aviso(padre, ver, notas)
 
     def _sin_novedad():
-        _limpiar_hilo(r)
+        _fin_busqueda()
         actual = version_local()
         if usa_html:
             py_ver = "%d.%d.%d" % os.sys.version_info[:3] if hasattr(os, "sys") else ""
@@ -764,7 +843,7 @@ def buscar_manual(padre=None):
             _aviso_clasico("Ya tienes la última versión (%s)." % actual)
 
     def _fallo(err):
-        _limpiar_hilo(r)
+        _fin_busqueda()
         msg = f"No pude consultar GitHub: {err}"
         if usa_html:
             padre._js("toast", msg, "accent")
@@ -784,5 +863,11 @@ def buscar_manual(padre=None):
     r.hay_nueva.connect(_si_nueva)
     r.sin_novedad.connect(_sin_novedad)
     r.fallo.connect(_fallo)
-    r.start()
+    if hasattr(r, "finished"):
+        r.finished.connect(_fin_busqueda)
+    try:
+        r.start()
+    except Exception:
+        _fin_busqueda()
+        raise
     return r

@@ -1,8 +1,34 @@
 import plataforma
-import json, math, os, re, sys, unicodedata, zipfile
-import subprocess_compat as subprocess
+import json, math, os, re, sys, tempfile, unicodedata, zipfile
 from datetime import date, datetime, timedelta
 from xml.sax.saxutils import escape
+
+from calendario_judicial import (
+    CalendarioJudicial,
+    DEFAULT_CONFIG_VACANCIA,
+    DEFAULT_UMBRALES_SEMAFORO,
+    NIVELES_SEMAFORO,
+    PRIORIDAD_SEMAFORO,
+    a_fecha,
+    ajustar_si_inhabil,
+    calcular_semaforo_urgencia,
+    calcular_vencimiento,
+    calcular_vencimiento_detallado,
+    calcular_vencimiento_meses_anios,
+    cargar_config_vacancia,
+    dias_habiles_restantes,
+    es_dia_habil,
+    festivos_colombia,
+    festivos_colombia_detallados,
+    guardar_config_vacancia,
+    lunes_emiliani as _lunes_emiliani,
+    motivo_inhabil,
+    normalizar_config_vacancia,
+    pascua as _pascua,
+    resumir_semaforos,
+    siguiente_dia_habil,
+    sumar_dias_habiles,
+)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
@@ -27,100 +53,6 @@ def _norm(txt):
     s = unicodedata.normalize("NFD", (txt or "").lower())
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
     return re.sub(r"\s+", " ", s).strip()
-
-def _pascua(anio):
-    a = anio % 19
-    b, c = anio // 100, anio % 100
-    d, e = b // 4, b % 4
-    f = (b + 8) // 25
-    g = (b - f + 1) // 3
-    h = (19 * a + b - d - g + 15) % 30
-    i, k = c // 4, c % 4
-    l = (32 + 2 * e + 2 * i - h - k) % 7
-    m = (a + 11 * h + 22 * l) // 451
-    mes = (h + l - 7 * m + 114) // 31
-    dia = ((h + l - 7 * m + 114) % 31) + 1
-    return date(anio, mes, dia)
-
-def _lunes_emiliani(d):
-    return d if d.weekday() == 0 else d + timedelta(days=(7 - d.weekday()))
-
-def festivos_colombia(anio):
-    p = _pascua(anio)
-    fijos = {
-        date(anio, 1, 1),   # Año Nuevo
-        date(anio, 5, 1),   # Día del Trabajo
-        date(anio, 7, 20),  # Independencia
-        date(anio, 8, 7),   # Batalla de Boyacá
-        date(anio, 12, 8),  # Inmaculada Concepción
-        date(anio, 12, 25), # Navidad
-    }
-    emiliani = {
-        _lunes_emiliani(date(anio, 1, 6)),   # Reyes Magos
-        _lunes_emiliani(date(anio, 3, 19)),  # San José
-        _lunes_emiliani(date(anio, 6, 29)),  # San Pedro y San Pablo
-        _lunes_emiliani(date(anio, 8, 15)),  # Asunción
-        _lunes_emiliani(date(anio, 10, 12)), # Raza / Diversidad
-        _lunes_emiliani(date(anio, 11, 1)),  # Todos los Santos
-        _lunes_emiliani(date(anio, 11, 11)), # Independencia de Cartagena
-    }
-    moviles = {
-        p - timedelta(days=3),  # Jueves Santo
-        p - timedelta(days=2),  # Viernes Santo
-        p + timedelta(days=43), # Ascensión (lunes)
-        p + timedelta(days=64), # Corpus Christi (lunes)
-        p + timedelta(days=71), # Sagrado Corazón (lunes)
-    }
-    return fijos | emiliani | moviles
-
-def es_dia_habil(d, incluir_vacancia=True):
-    if d.weekday() >= 5:
-        return False
-    if d in festivos_colombia(d.year):
-        return False
-    if incluir_vacancia:
-        if (d.month == 12 and d.day >= 20) or (d.month == 1 and d.day <= 10):
-            return False
-    return True
-
-def siguiente_dia_habil(d, incluir_vacancia=True):
-    cur = d + timedelta(days=1)
-    while not es_dia_habil(cur, incluir_vacancia=incluir_vacancia):
-        cur += timedelta(days=1)
-    return cur
-
-def calcular_vencimiento(fecha_notificacion_iso, dias_habiles, incluir_vacancia=True):
-    f_notif = date.fromisoformat(fecha_notificacion_iso)
-    if dias_habiles <= 0:
-        return f_notif.isoformat(), f_notif.isoformat()
-    primer_dia = siguiente_dia_habil(f_notif, incluir_vacancia=incluir_vacancia)
-    cur = primer_dia
-    contados = 1
-    while contados < dias_habiles:
-        cur = siguiente_dia_habil(cur, incluir_vacancia=incluir_vacancia)
-        contados += 1
-    return primer_dia.isoformat(), cur.isoformat()
-
-def dias_habiles_restantes(fecha_vencimiento_iso, hoy=None, incluir_vacancia=True):
-    hoy = hoy or date.today()
-    venc = date.fromisoformat(fecha_vencimiento_iso)
-    if hoy == venc:
-        return 0
-    if hoy < venc:
-        cur = hoy
-        cuenta = 0
-        while cur < venc:
-            cur += timedelta(days=1)
-            if es_dia_habil(cur, incluir_vacancia=incluir_vacancia):
-                cuenta += 1
-        return cuenta
-    cur = venc
-    cuenta = 0
-    while cur < hoy:
-        cur += timedelta(days=1)
-        if es_dia_habil(cur, incluir_vacancia=incluir_vacancia):
-            cuenta -= 1
-    return cuenta
 
 def _parsear_fecha(txt):
     t = _norm(txt)
@@ -173,7 +105,8 @@ def cargar_terminos():
     if not os.path.exists(RUTA_TERMINOS):
         return {"terminos": []}
     try:
-        return json.load(open(RUTA_TERMINOS, encoding="utf-8"))
+        with open(RUTA_TERMINOS, encoding="utf-8") as f:
+            return json.load(f)
     except Exception:
         return {"terminos": []}
 
@@ -183,12 +116,77 @@ def _limpiar_archivos_legacy_terminos():
 
 
 def guardar_terminos(data):
-    os.makedirs(CARPETA_SALIDA, exist_ok=True)
-    tmp_json = RUTA_TERMINOS + ".tmp"
-    with open(tmp_json, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_json, RUTA_TERMINOS)
+    import gestion_radicados
+
+    with gestion_radicados.bloqueo_radicados(gestion_radicados.RUTA_JSON):
+        if isinstance(data, dict):
+            clave = "terminos" if "terminos" in data or "items" not in data else "items"
+            terminos = data.get(clave)
+            if isinstance(terminos, list):
+                activos = gestion_radicados.radicados_activos()
+                data[clave] = [
+                    termino for termino in terminos
+                    if not re.sub(r"\D", "", str(termino.get("radicado") or ""))
+                    or re.sub(r"\D", "", str(termino.get("radicado") or "")) in activos
+                ]
+        os.makedirs(CARPETA_SALIDA, exist_ok=True)
+        carpeta = os.path.dirname(os.path.abspath(RUTA_TERMINOS))
+        fd, temporal = tempfile.mkstemp(prefix=".terminos_", suffix=".tmp", dir=carpeta)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as archivo:
+                json.dump(data, archivo, ensure_ascii=False, indent=2)
+                archivo.flush()
+                os.fsync(archivo.fileno())
+            os.replace(temporal, RUTA_TERMINOS)
+        finally:
+            if os.path.exists(temporal):
+                os.remove(temporal)
+        exportar_excel_terminos(data)
+    return data
+
+
+def eliminar_terminos_radicado(radicado):
+    import gestion_radicados
+
+    with gestion_radicados.bloqueo_radicados(gestion_radicados.RUTA_JSON):
+        return _eliminar_terminos_radicado_bloqueado(radicado)
+
+
+def _eliminar_terminos_radicado_bloqueado(radicado):
+    """Elimina atómicamente los términos de un radicado y actualiza su exportación."""
+    objetivo = re.sub(r"\D", "", str(radicado or ""))
+    if not objetivo:
+        raise ValueError("Radicado inválido para eliminar términos.")
+    if os.path.exists(RUTA_TERMINOS):
+        with open(RUTA_TERMINOS, encoding="utf-8") as archivo:
+            data = json.load(archivo)
+    else:
+        data = {"terminos": []}
+    if not isinstance(data, dict):
+        raise ValueError("terminos.json debe contener un objeto JSON.")
+    terminos = data.get("terminos", data.get("items", []))
+    if not isinstance(terminos, list) or not all(isinstance(item, dict) for item in terminos):
+        raise ValueError("terminos.json debe contener una lista de términos.")
+    clave = "terminos" if "terminos" in data or "items" not in data else "items"
+    data[clave] = [
+        item for item in terminos
+        if re.sub(r"\D", "", str(item.get("radicado", ""))) != objetivo
+    ]
+    carpeta = os.path.dirname(os.path.abspath(RUTA_TERMINOS)) or "."
+    os.makedirs(carpeta, exist_ok=True)
+    fd, temporal = tempfile.mkstemp(prefix=".terminos_", suffix=".tmp", dir=carpeta)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as archivo:
+            json.dump(data, archivo, ensure_ascii=False, indent=2)
+            archivo.flush()
+            os.fsync(archivo.fileno())
+        os.replace(temporal, RUTA_TERMINOS)
+    except Exception:
+        if os.path.exists(temporal):
+            os.remove(temporal)
+        raise
     exportar_excel_terminos(data)
+
 
 def renderizar_markdown(data=None):
     """Mantenido por compatibilidad: ya no genera .md ni .docx; todo sale en Excel."""
@@ -200,43 +198,69 @@ def _col_letra(idx):
         s = chr(65 + rem) + s
     return s
 
-def exportar_excel_terminos(data=None):
+def enriquecer_termino_semaforo(termino, hoy=None, umbrales=None):
+    """Calcula y adjunta el semáforo de urgencia (vencido, rojo, amarillo, verde) al término."""
+    rest = dias_habiles_restantes(
+        termino["fecha_vencimiento"],
+        hoy=hoy,
+        incluir_vacancia=termino.get("incluir_vacancia", True),
+    )
+    sem = calcular_semaforo_urgencia(dias_restantes=rest, umbrales=umbrales)
+    termino["dias_restantes"] = rest
+    termino["semaforo"] = sem["nivel"]
+    termino["etiqueta_semaforo"] = sem["etiqueta"]
+    termino["semaforo_detalle"] = sem
+    return sem
+
+
+def exportar_excel_terminos(data=None, hoy=None):
     """Genera el cuadro de cómputo de términos procesales en Excel corporativo decorado."""
     os.makedirs(CARPETA_SALIDA, exist_ok=True)
     data = data or cargar_terminos()
-    hoy = date.today()
+    hoy = a_fecha(hoy) if hoy is not None else date.today()
     ahora_txt = datetime.now().strftime("%Y-%m-%d %H:%M")
 
     # Mapa de despachos desde radicados.json por si algún término antiguo no lo tiene
     despachos_rad = {}
     if os.path.exists(RUTA_JSON):
         try:
-            for p in json.load(open(RUTA_JSON, encoding="utf-8")).get("procesos", []):
+            with open(RUTA_JSON, encoding="utf-8") as f:
+                procesos_raw = json.load(f).get("procesos", [])
+            for p in procesos_raw:
                 despachos_rad[str(p.get("radicado", "")).strip()] = (p.get("despacho") or "").strip().upper()
         except Exception:
             pass
 
     activos = [t for t in data.get("terminos", []) if t.get("estado", "activo") == "activo"]
-    # Ordenar: primero los que vencen hoy o en <=2 días, luego en curso, luego vencidos más recientes
+    # Ordenar por urgencia del semáforo: rojo (vence hoy y 1-2d), vencido, amarillo (3-5d), verde (>5d)
     def _clave_orden(item):
-        r = dias_habiles_restantes(item["fecha_vencimiento"], hoy)
-        if r == 0:
-            return (0, 0)
-        if r > 0:
-            return (1, r)
-        return (2, abs(r))
+        sem = calcular_semaforo_urgencia(
+            fecha_vencimiento_iso=item["fecha_vencimiento"],
+            hoy=hoy,
+            incluir_vacancia=item.get("incluir_vacancia", True),
+        )
+        r = sem["dias_restantes"]
+        niv = sem["nivel"]
+        if niv == "rojo":
+            return (0, r)
+        if niv == "vencido":
+            return (1, abs(r))
+        if niv == "amarillo":
+            return (2, r)
+        return (3, r)
 
     activos.sort(key=_clave_orden)
 
     cnt_vencidos = 0
+    cnt_rojo = 0
     cnt_hoy = 0
-    cnt_alerta = 0
-    cnt_curso = 0
+    cnt_amarillo = 0
+    cnt_verde = 0
     filas_excel = []
+    estilos_nivel = {"vencido": 7, "rojo": 8, "amarillo": 9, "verde": 10}
 
     for idx, t in enumerate(activos, 1):
-        rest = dias_habiles_restantes(t["fecha_vencimiento"], hoy)
-        t["dias_restantes"] = rest
+        sem = enriquecer_termino_semaforo(t, hoy=hoy)
         rad = str(t.get("radicado") or "SIN RADICADO").strip()
         proceso = (t.get("proceso") or "PROCESO SIN NOMBRE").strip().upper()
         despacho = (t.get("despacho") or despachos_rad.get(rad) or "JUZGADO NO ESPECIFICADO").strip().upper()
@@ -246,22 +270,19 @@ def exportar_excel_terminos(data=None):
         plazo = f"{t.get('dias_habiles', 0)} día(s) hábil(es)"
         f_venc = f"{t.get('fecha_vencimiento', '')} (5:00 p. m.)"
 
-        if rest < 0:
-            etiqueta = f"VENCIDO (hace {abs(rest)} día(s) hábil(es))"
-            estilo_semaforo = 7  # Rojo suave + texto carmesí
+        nivel = sem["nivel"]
+        etiqueta = sem["etiqueta"]
+        estilo_semaforo = estilos_nivel[nivel]
+        if nivel == "vencido":
             cnt_vencidos += 1
-        elif rest == 0:
-            etiqueta = "¡VENCE HOY! (antes de las 5:00 p. m.)"
-            estilo_semaforo = 8  # Coral intenso + texto rojo oscuro
-            cnt_hoy += 1
-        elif rest <= 2:
-            etiqueta = f"¡ALERTA! Faltan {rest} día(s) hábil(es)"
-            estilo_semaforo = 9  # Ámbar + texto ocre oscuro
-            cnt_alerta += 1
+        elif nivel == "rojo":
+            cnt_rojo += 1
+            if sem["vence_hoy"]:
+                cnt_hoy += 1
+        elif nivel == "amarillo":
+            cnt_amarillo += 1
         else:
-            etiqueta = f"EN CURSO ({rest} días hábiles restantes)"
-            estilo_semaforo = 10  # Verde menta + texto verde bosque
-            cnt_curso += 1
+            cnt_verde += 1
 
         filas_excel.append((
             idx, etiqueta, proceso, rad, despacho, concepto,
@@ -345,15 +366,15 @@ def exportar_excel_terminos(data=None):
 
     sub = (
         f"Actualizado: {ahora_txt}   |   Activos: {len(filas_excel)}   |   "
-        f"Vencidos: {cnt_vencidos}   |   Vencen hoy: {cnt_hoy}   |   "
-        f"Alerta (≤ 2 días): {cnt_alerta}   |   En curso: {cnt_curso}"
+        f"Vencido: {cnt_vencidos}   |   Rojo (0-2d, hoy: {cnt_hoy}): {cnt_rojo}   |   "
+        f"Amarillo (3-5d): {cnt_amarillo}   |   Verde (>5d): {cnt_verde}"
     )
     rows_s1.append(f'<row r="2" ht="22" customHeight="1">{"".join([_celda(1, 2, sub, 2)] + [_celda(c, 2, "", 2) for c in range(2, 11)])}</row>')
     rows_s1.append('<row r="3" ht="8" customHeight="1"/>')
 
     headers = [
         "N°",
-        "Estado del Término",
+        "Semáforo / Estado del Término",
         "Parte / Proceso",
         "Radicado Número",
         "Juzgado / Despacho",
@@ -426,12 +447,12 @@ def exportar_excel_terminos(data=None):
         '<row r="2" ht="8" customHeight="1"/>',
         f'<row r="3" ht="24" customHeight="1">{_celda(1, 3, "Indicador / Regla Procesal", 3)}{_celda(2, 3, "Valor / Criterio Aplicado", 3)}</row>',
         f'<row r="4" ht="24" customHeight="1">{_celda(1, 4, "Fecha y hora de corte", 4)}{_celda(2, 4, ahora_txt, 4)}</row>',
-        f'<row r="5" ht="24" customHeight="1">{_celda(1, 5, "Términos vencidos", 5)}{_celda(2, 5, cnt_vencidos, 7 if cnt_vencidos else 5)}</row>',
-        f'<row r="6" ht="24" customHeight="1">{_celda(1, 6, "Términos que vencen hoy", 4)}{_celda(2, 6, cnt_hoy, 8 if cnt_hoy else 4)}</row>',
-        f'<row r="7" ht="24" customHeight="1">{_celda(1, 7, "Términos en alerta (1 a 2 días hábiles)", 5)}{_celda(2, 7, cnt_alerta, 9 if cnt_alerta else 5)}</row>',
-        f'<row r="8" ht="24" customHeight="1">{_celda(1, 8, "Términos en curso (> 2 días hábiles)", 4)}{_celda(2, 8, cnt_curso, 10 if cnt_curso else 4)}</row>',
+        f'<row r="5" ht="24" customHeight="1">{_celda(1, 5, "Semáforo VENCIDO (< 0 días hábiles)", 5)}{_celda(2, 5, cnt_vencidos, 7 if cnt_vencidos else 5)}</row>',
+        f'<row r="6" ht="24" customHeight="1">{_celda(1, 6, "Semáforo ROJO (0 a 2 días hábiles; hoy: " + str(cnt_hoy) + ")", 4)}{_celda(2, 6, cnt_rojo, 8 if cnt_rojo else 4)}</row>',
+        f'<row r="7" ht="24" customHeight="1">{_celda(1, 7, "Semáforo AMARILLO (3 a 5 días hábiles)", 5)}{_celda(2, 7, cnt_amarillo, 9 if cnt_amarillo else 5)}</row>',
+        f'<row r="8" ht="24" customHeight="1">{_celda(1, 8, "Semáforo VERDE (> 5 días hábiles)", 4)}{_celda(2, 8, cnt_verde, 10 if cnt_verde else 4)}</row>',
         f'<row r="9" ht="34" customHeight="1">{_celda(1, 9, "Inicio del cómputo (Art. 118 CGP)", 5)}{_celda(2, 9, "El término empieza a correr a partir del día hábil siguiente al de la notificación por estado o traslado.", 5)}</row>',
-        f'<row r="10" ht="34" customHeight="1">{_celda(1, 10, "Días inhábiles descontados", 4)}{_celda(2, 10, "Sábados, domingos, festivos nacionales/Emiliani de Colombia y vacancia judicial (20 de diciembre a 10 de enero).", 4)}</row>',
+        f'<row r="10" ht="34" customHeight="1">{_celda(1, 10, "Días inhábiles descontados", 4)}{_celda(2, 10, "Sábados, domingos, festivos nacionales/Emiliani de Colombia y vacancia judicial configurable (20 dic - 10 ene y Semana Santa).", 4)}</row>',
         f'<row r="11" ht="26" customHeight="1">{_celda(1, 11, "Hora límite de radicación", 5)}{_celda(2, 11, "5:00 p. m. del día de vencimiento (cierre de despacho judicial).", 5)}</row>',
     ]
     sheet2_xml = (
@@ -492,10 +513,34 @@ def exportar_excel_terminos(data=None):
 
     return RUTA_XLSX
 
-def registrar_termino(proceso, radicado, despacho, fecha_notif_iso, dias_habiles, concepto, origen="manual"):
+def registrar_termino(
+    proceso,
+    radicado,
+    despacho,
+    fecha_notif_iso,
+    dias_habiles,
+    concepto,
+    origen="manual",
+    incluir_vacancia=True,
+    tipo_notificacion="estado",
+    dias_gracia_notificacion=0,
+    config_vacancia=None,
+):
     data = cargar_terminos()
-    inicio_iso, venc_iso = calcular_vencimiento(fecha_notif_iso, dias_habiles)
-    rest = dias_habiles_restantes(venc_iso)
+    inicio_iso, venc_iso = calcular_vencimiento(
+        fecha_notif_iso,
+        dias_habiles,
+        incluir_vacancia=incluir_vacancia,
+        config=config_vacancia,
+        dias_gracia_notificacion=dias_gracia_notificacion,
+        tipo_notificacion=tipo_notificacion,
+    )
+    rest = dias_habiles_restantes(
+        venc_iso,
+        incluir_vacancia=incluir_vacancia,
+        config=config_vacancia,
+    )
+    sem = calcular_semaforo_urgencia(dias_restantes=rest)
     nuevo = {
         "id": f"{radicado}_{fecha_notif_iso}_{dias_habiles}_{abs(hash(concepto)) % 10000}",
         "proceso": proceso,
@@ -506,18 +551,27 @@ def registrar_termino(proceso, radicado, despacho, fecha_notif_iso, dias_habiles
         "dias_habiles": dias_habiles,
         "fecha_vencimiento": venc_iso,
         "dias_restantes": rest,
+        "semaforo": sem["nivel"],
+        "etiqueta_semaforo": sem["etiqueta"],
+        "semaforo_detalle": sem,
         "concepto": concepto,
         "origen": origen,
+        "incluir_vacancia": bool(incluir_vacancia),
+        "tipo_notificacion": tipo_notificacion,
         "estado": "activo",
     }
     lista = data.setdefault("terminos", [])
     for i, ex in enumerate(lista):
         if ex.get("radicado") == radicado and ex.get("fecha_notificacion") == fecha_notif_iso and ex.get("dias_habiles") == dias_habiles:
             lista[i] = nuevo
-            guardar_terminos(data)
+            guardados = guardar_terminos(data)
+            if not any(item.get("id") == nuevo["id"] for item in guardados.get("terminos", [])):
+                raise ValueError("No se puede registrar un término para un proceso inactivo o eliminado.")
             return nuevo
     lista.append(nuevo)
-    guardar_terminos(data)
+    guardados = guardar_terminos(data)
+    if not any(item.get("id") == nuevo["id"] for item in guardados.get("terminos", [])):
+        raise ValueError("No se puede registrar un término para un proceso inactivo o eliminado.")
     return nuevo
 
 def registrar_desde_pdf(proceso, radicado, despacho, fecha_publicacion, texto_pdf, nombre_doc=""):
@@ -532,20 +586,110 @@ def registrar_desde_pdf(proceso, radicado, despacho, fecha_publicacion, texto_pd
         registrados.append(reg)
     return registrados
 
-def evaluar_alertas(umbral_dias=2):
+def evaluar_alertas(umbral_dias=2, hoy=None, persistir=True):
     data = cargar_terminos()
-    hoy = date.today()
+    hoy_d = a_fecha(hoy) if hoy is not None else date.today()
+    import gestion_radicados
+    activos = gestion_radicados.radicados_activos()
     proximos, todos = [], []
     for t in data.get("terminos", []):
         if t.get("estado", "activo") != "activo":
             continue
-        rest = dias_habiles_restantes(t["fecha_vencimiento"], hoy)
-        t["dias_restantes"] = rest
+        if re.sub(r"\D", "", str(t.get("radicado", ""))) not in activos:
+            continue
+        sem = enriquecer_termino_semaforo(t, hoy=hoy_d)
+        rest = sem["dias_restantes"]
         todos.append(t)
         if 0 <= rest <= umbral_dias:
             proximos.append(t)
-    guardar_terminos(data)
+    if persistir:
+        guardar_terminos(data)
     return proximos, todos
+
+
+def _coincide_radicado_alerta(rad_a, rad_b):
+    sa = str(rad_a or "").strip()
+    sb = str(rad_b or "").strip()
+    if not sa or not sb:
+        return False
+    if sa.casefold() == sb.casefold():
+        return True
+    da = re.sub(r"\D", "", sa)
+    db = re.sub(r"\D", "", sb)
+    return bool(da and db and da == db)
+
+
+def _resumen_carpeta_seguro(radicado, crear=False, raiz_casos=None):
+    if not str(radicado or "").strip():
+        return None
+    try:
+        import carpeta_probatoria
+        return carpeta_probatoria.resumen_carpeta_probatoria(radicado, crear=crear, raiz_casos=raiz_casos)
+    except Exception:
+        return None
+
+
+def alertas_terminos_radicado(radicado=None, hoy=None, incluir_amarillo=True, raiz_casos=None):
+    """Retorna alertas activas de términos próximos/vencidos enriquecidas con vínculo a carpeta probatoria."""
+    data = cargar_terminos()
+    hoy_d = a_fecha(hoy) if hoy is not None else date.today()
+    import gestion_radicados
+    activos = gestion_radicados.radicados_activos()
+    niveles = ("vencido", "rojo", "amarillo") if incluir_amarillo else ("vencido", "rojo")
+    alertas = []
+    for t in data.get("terminos", []):
+        if not isinstance(t, dict) or t.get("estado", "activo") != "activo":
+            continue
+        rad_t = str(t.get("radicado") or "").strip()
+        if re.sub(r"\D", "", rad_t) not in activos:
+            continue
+        if radicado is not None and not _coincide_radicado_alerta(rad_t, radicado):
+            continue
+        copia = dict(t)
+        sem = enriquecer_termino_semaforo(copia, hoy=hoy_d)
+        if sem["nivel"] not in niveles:
+            continue
+        copia["carpeta_probatoria"] = _resumen_carpeta_seguro(rad_t, crear=False, raiz_casos=raiz_casos)
+        alertas.append(copia)
+    alertas.sort(key=lambda x: (
+        PRIORIDAD_SEMAFORO.get(x.get("semaforo") or "verde", 3),
+        abs(int(x.get("dias_restantes", 0))),
+    ))
+    return alertas
+
+
+def estado_alerta_y_carpeta_proceso(radicado, hoy=None, crear_carpeta=False, raiz_casos=None):
+    """Estado consolidado de semáforo, alertas próximas y carpeta probatoria para un radicado."""
+    import gestion_radicados
+    if re.sub(r"\D", "", str(radicado or "")) not in gestion_radicados.radicados_activos():
+        return {
+            "radicado": str(radicado or "").strip(),
+            "semaforo": None,
+            "resumen_semaforo": resumir_semaforos([], hoy=hoy),
+            "alertas_terminos": [],
+            "carpeta_probatoria": None,
+        }
+    data = cargar_terminos()
+    hoy_d = a_fecha(hoy) if hoy is not None else date.today()
+    activos = []
+    for t in data.get("terminos", []):
+        if not isinstance(t, dict) or t.get("estado", "activo") != "activo":
+            continue
+        if not _coincide_radicado_alerta(t.get("radicado"), radicado):
+            continue
+        copia = dict(t)
+        enriquecer_termino_semaforo(copia, hoy=hoy_d)
+        activos.append(copia)
+    resumen_sem = resumir_semaforos(activos, hoy=hoy_d)
+    alertas = alertas_terminos_radicado(radicado, hoy=hoy_d, incluir_amarillo=True, raiz_casos=raiz_casos)
+    carpeta = _resumen_carpeta_seguro(radicado, crear=crear_carpeta, raiz_casos=raiz_casos)
+    return {
+        "radicado": str(radicado or "").strip(),
+        "semaforo": resumen_sem.get("peor_semaforo"),
+        "resumen_semaforo": resumen_sem,
+        "alertas_terminos": alertas,
+        "carpeta_probatoria": carpeta,
+    }
 
 def procesar_consulta_chat(texto):
     t = _norm(texto)
@@ -563,7 +707,8 @@ def procesar_consulta_chat(texto):
 
     proc_match = None
     if os.path.exists(RUTA_JSON):
-        procs = json.load(open(RUTA_JSON, encoding="utf-8")).get("procesos", [])
+        with open(RUTA_JSON, encoding="utf-8") as f:
+            procs = json.load(f).get("procesos", [])
         for p in procs:
             tokens = [w for w in _norm(p.get("nombre", "")).split() if len(w) >= 4]
             if any(w in t for w in tokens) or p.get("radicado", "") in t:
@@ -579,7 +724,8 @@ def procesar_consulta_chat(texto):
                 proc_match["nombre"], proc_match["radicado"], proc_match.get("despacho", ""),
                 f_base, m_dias, texto.strip(), origen="chat"
             )
-            return json.dumps({"accion": "termino_registrado", "termino": reg, "excel": RUTA_XLSX}, ensure_ascii=False)
+            return json.dumps({"accion": "termino_registrado", "termino": reg, "semaforo": reg.get("semaforo_detalle"), "excel": RUTA_XLSX}, ensure_ascii=False)
+        sem = calcular_semaforo_urgencia(dias_restantes=rest)
         return json.dumps({
             "accion": "calculo_rapido",
             "fecha_notificacion": f_base,
@@ -587,14 +733,19 @@ def procesar_consulta_chat(texto):
             "inicio_computo_cgp": ini_iso,
             "fecha_vencimiento": venc_iso,
             "dias_habiles_restantes_hoy": rest,
-            "alerta_proxima": 0 <= rest <= 2,
+            "semaforo": sem,
+            "alerta_proxima": sem["es_alerta"],
         }, ensure_ascii=False)
 
     proximos, todos = evaluar_alertas(umbral_dias=2)
+    resumen_sem = resumir_semaforos(todos)
+    alertas_prox = alertas_terminos_radicado(incluir_amarillo=True)
     return json.dumps({
         "accion": "estado_terminos",
         "hoy": date.today().isoformat(),
+        "resumen_semaforo": resumen_sem,
         "alertas_2_dias_o_menos": proximos,
+        "alertas_proximas": alertas_prox,
         "todos_los_terminos_activos": todos,
         "excel": RUTA_XLSX,
     }, ensure_ascii=False)
@@ -637,14 +788,11 @@ def interceptar_chat(texto):
 
     if accion == "calculo_rapido":
         rest = res_json["dias_habiles_restantes_hoy"]
-        estado_txt = (
-            f"vencido hace {abs(rest)} día(s) hábil(es)" if rest < 0
-            else ("vence HOY a las 5:00 p. m." if rest == 0 else f"quedan {rest} día(s) hábil(es)")
-        )
+        sem = res_json.get("semaforo") or calcular_semaforo_urgencia(dias_restantes=rest)
         msg = (
             f"Cómputo Art. 118 CGP ({res_json['dias_habiles']} días hábiles desde {res_json['fecha_notificacion']}):\n"
             f"- Inicio del término: {res_json['inicio_computo_cgp']}\n"
-            f"- Vencimiento exacto: {res_json['fecha_vencimiento']} (5:00 p. m.) — {estado_txt}."
+            f"- Vencimiento exacto: {res_json['fecha_vencimiento']} (5:00 p. m.) — [{sem['etiqueta_corta']}] {sem['etiqueta']}."
         )
         if any(k in t for k in ("excel", "cuadro", "informe", "reporte")):
             ruta_xlsx = exportar_excel_terminos()
@@ -665,24 +813,37 @@ def interceptar_chat(texto):
 
     if accion == "termino_registrado":
         reg = res_json["termino"]
+        sem = reg.get("semaforo_detalle") or calcular_semaforo_urgencia(dias_restantes=reg.get("dias_restantes", 0))
         return (
             f"Término registrado y cuadro en Excel actualizado:\n"
-            f"- Proceso: {reg['proceso']} | Vence: {reg['fecha_vencimiento']} (5:00 p. m.)\n"
+            f"- Proceso: {reg['proceso']} | Vence: {reg['fecha_vencimiento']} (5:00 p. m.) | [{sem['etiqueta_corta']}] {sem['etiqueta']}\n"
             f"- Archivo Excel: {ruta_xlsx}"
         )
 
     todos = res_json.get("todos_los_terminos_activos") or []
-    proximos = res_json.get("alertas_2_dias_o_menos") or []
-    vencidos = [x for x in todos if isinstance(x.get("dias_restantes"), (int, float)) and x["dias_restantes"] < 0]
+    resumen_sem = res_json.get("resumen_semaforo") or resumir_semaforos(todos)
+    alertados = [
+        x for x in todos
+        if (x.get("semaforo") or (x.get("semaforo_detalle") or {}).get("nivel")) in ("vencido", "rojo", "amarillo")
+    ]
+    alertados.sort(key=lambda x: (
+        PRIORIDAD_SEMAFORO.get(x.get("semaforo") or "verde", 3),
+        abs(int(x.get("dias_restantes", 0))),
+    ))
 
     lineas = [
-        f"Cuadro de cómputo de términos generado en Excel ({len(todos)} activo(s), {len(proximos)} urgente(s), {len(vencidos)} vencido(s)):",
+        (
+            f"Cuadro de cómputo de términos generado en Excel ({len(todos)} activo(s) — "
+            f"Vencido: {resumen_sem.get('vencido', 0)}, Rojo: {resumen_sem.get('rojo', 0)}, "
+            f"Amarillo: {resumen_sem.get('amarillo', 0)}, Verde: {resumen_sem.get('verde', 0)}):"
+        ),
         f"- Archivo Excel: {ruta_xlsx}",
     ]
-    for item in (proximos + vencidos)[:5]:
-        r = item.get("dias_restantes", 0)
-        etq = f"VENCIDO hace {abs(int(r))}d" if r < 0 else ("VENCE HOY" if r == 0 else f"Faltan {r}d")
-        lineas.append(f"  • {item.get('proceso', 'Proceso')}: {etq} ({item.get('fecha_vencimiento', '')})")
+    for item in alertados[:6]:
+        sem_it = item.get("semaforo_detalle") or calcular_semaforo_urgencia(dias_restantes=item.get("dias_restantes", 0))
+        carp_it = item.get("carpeta_probatoria") or _resumen_carpeta_seguro(item.get("radicado"), crear=False)
+        suf_carp = f" | Carpeta probatoria: {carp_it['ruta']}" if carp_it and carp_it.get("ruta") else ""
+        lineas.append(f"  • [{sem_it['etiqueta_corta']}] {item.get('proceso', 'Proceso')}: {sem_it['etiqueta']} ({item.get('fecha_vencimiento', '')}){suf_carp}")
     return "\n".join(lineas)
 
 if __name__ == "__main__":

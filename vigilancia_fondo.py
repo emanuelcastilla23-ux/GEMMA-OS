@@ -39,6 +39,9 @@ def main():
     payload = {
         "ok": bool(est.get("revisar_ok", False)),
         "en_curso": bool(est.get("en_curso", False)),
+        "degradado": bool(est.get("degradado", False)),
+        "reanudable": bool(est.get("reanudable", False)),
+        "causa_real": str(est.get("causa_real") or "")[:320],
         "errores_portal": errores,
         "procesos_activos": int(est.get("procesos_activos", 0) or 0),
         "hallazgos": h,

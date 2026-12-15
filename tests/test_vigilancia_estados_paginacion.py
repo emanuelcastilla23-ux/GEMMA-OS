@@ -1,3 +1,6 @@
+import ast
+import contextlib
+import hashlib
 import json
 import os
 import stat
@@ -7,6 +10,7 @@ import tempfile
 import threading
 import unittest
 import zipfile
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -17,10 +21,87 @@ if str(ROOT) not in sys.path:
 
 import descargar_rama
 import revisar_rama
+import terminos_rama
 import vigilancia_rama
 
 
 RAD_23 = "13001311000720230041100"
+
+# Archivos con datos vivos del consultorio: ningún test debe leerlos ni escribirlos.
+ARCHIVOS_VIVOS = (
+    "radicados.json",
+    "terminos.json",
+    "perfil_abogado.json",
+    "memoria.json",
+    "memoria_aprendizaje.json",
+    "estado_vigilancia.json",
+    "correo_cuentas.json",
+    "alerta_rama_pendiente.txt",
+)
+
+# Fixtures mínimos para el sandbox: nunca se copian los datos vivos.
+_FIXTURES = {
+    "radicados.json": '{"fecha_inicio_global": "", "procesos": []}',
+    "terminos.json": '{"terminos": []}',
+    "perfil_abogado.json": "{}",
+}
+
+_ATRIBUTOS_RUTA = ("RUTA_", "CARPETA_", "RAIZ_")
+
+# Preludio que se ejecuta dentro de cada subproceso del test: importa los
+# módulos de Rama, redirige todas sus rutas a un sandbox temporal y siembra
+# fixtures mínimos (ningún archivo vivo del proyecto se abre).
+_PRELUDE_AISLAMIENTO = """
+import json, os, pathlib, sys
+import descargar_rama, revisar_rama, terminos_rama, vigilancia_rama  # noqa: F401
+_arena = pathlib.Path(os.environ["GEMMA_TEST_SANDBOX"])
+_arena.mkdir(parents=True, exist_ok=True)
+for _nombre, _contenido in json.loads(os.environ["GEMMA_TEST_FIXTURES"]).items():
+    (_arena / _nombre).write_text(_contenido, encoding="utf-8")
+_raiz = pathlib.Path(os.environ["GEMMA_TEST_RAIZ"]).resolve()
+for _mod in list(sys.modules.values()):
+    _archivo = getattr(_mod, "__file__", None)
+    if not _archivo:
+        continue
+    try:
+        _ruta_mod = pathlib.Path(_archivo).resolve()
+    except OSError:
+        continue
+    if _raiz not in _ruta_mod.parents:
+        continue
+    for _attr, _valor in list(vars(_mod).items()):
+        if not _attr.startswith(("RUTA_", "CARPETA_", "RAIZ_")):
+            continue
+        if isinstance(_valor, str) and os.path.isabs(_valor):
+            setattr(_mod, _attr, str(_arena / os.path.basename(_valor)))
+"""
+
+
+@contextlib.contextmanager
+def _rutas_aisladas(directorio):
+    """Redirige en proceso todas las rutas de datos a un directorio temporal."""
+    arena = Path(directorio)
+    arena.mkdir(parents=True, exist_ok=True)
+    for nombre, contenido in _FIXTURES.items():
+        ruta = arena / nombre
+        if not ruta.exists():
+            ruta.write_text(contenido, encoding="utf-8")
+    parches = []
+    for modulo in (descargar_rama, revisar_rama, terminos_rama, vigilancia_rama):
+        for atributo, valor in list(vars(modulo).items()):
+            if not atributo.startswith(_ATRIBUTOS_RUTA):
+                continue
+            if not isinstance(valor, str) or not os.path.isabs(valor):
+                continue
+            parche = mock.patch.object(modulo, atributo, str(arena / os.path.basename(valor)))
+            parche.start()
+            parches.append(parche)
+    try:
+        yield arena
+    finally:
+        for parche in reversed(parches):
+            parche.stop()
+
 
 
 def _aislar_qt(entorno, directorio):
@@ -162,6 +243,31 @@ class _MockPortalHandler(BaseHTTPRequestHandler):
             self.wfile.write(html.encode("utf-8"))
             return
 
+        if self.modo == "corto_paginas":
+            if "2023-00411" in q:
+                nxt = f"{base}?q=%222023-00411%22&cur={cur + 1}"
+                if cur <= 11:
+                    items = (
+                        f'<li class="list-group-item"><a href="{base}#cp{cur}">ESTADO {cur:03d} BOGOTA</a>'
+                        f' Proceso 2023-00411 PEDRO PEREZ JUZGADO 01 CIVIL DE BOGOTA el día 09 Dic 2026</li>'
+                    )
+                    html = _pagina_html("Publicaciones", items, 12, next_href=nxt)
+                elif cur == 12:
+                    items = (
+                        f'<li class="list-group-item"><a href="{base}#cp{cur}">ESTADO 912 CARTAGENA</a>'
+                        f' Proceso 2023-00411 JORGE QUINTANA JUZGADO 07 DE FAMILIA DE CARTAGENA el día 09 Dic 2026</li>'
+                    )
+                    html = _pagina_html("Publicaciones", items, 12, next_href=nxt)
+                else:
+                    html = _pagina_html("Publicaciones", "", 12)
+            else:
+                html = _pagina_html("Publicaciones", "", 0)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(html.encode("utf-8"))
+            return
+
         if RAD_23 in q:
             items = (
                 f'<li class="list-group-item"><a href="{base}#old">AUTO ADMISORIO</a>'
@@ -205,7 +311,7 @@ class _MockPortalHandler(BaseHTTPRequestHandler):
 
 
 class VigilanciaEstadosPaginacionTests(unittest.TestCase):
-    def _correr_con_portal(self, modo, codigo, devolver_handler=False):
+    def _correr_con_portal(self, modo, codigo, devolver_handler=False, env_extra=None):
         class Handler(_MockPortalHandler):
             pass
 
@@ -217,10 +323,15 @@ class VigilanciaEstadosPaginacionTests(unittest.TestCase):
         try:
             url_test = f"http://127.0.0.1:{server.server_port}/search?q="
             with tempfile.TemporaryDirectory() as d:
+                sandbox = Path(d) / "sandbox"
                 entorno = _aislar_qt(os.environ.copy(), d)
                 entorno["RAMA_URL_TEST"] = url_test
+                entorno["GEMMA_TEST_SANDBOX"] = str(sandbox)
+                entorno["GEMMA_TEST_RAIZ"] = str(ROOT)
+                entorno["GEMMA_TEST_FIXTURES"] = json.dumps(_FIXTURES)
+                entorno.update(env_extra or {})
                 proc = subprocess.run(
-                    [sys.executable, "-c", codigo],
+                    [sys.executable, "-c", _PRELUDE_AISLAMIENTO + codigo],
                     cwd=ROOT,
                     env=entorno,
                     capture_output=True,
@@ -259,6 +370,61 @@ print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
         self.assertNotIn("ESTADO 015 BOGOTA", titulos)
         self.assertNotIn("ESTADO 016 CALI", titulos)
         self.assertNotIn("ESTADO 017 MEDELLIN", titulos)
+
+    _CODIGO_CORTO_PAGINAS = f"""
+import json, revisar_rama
+proc = {{
+    "radicado": "{RAD_23}",
+    "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
+    "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
+    "formato": "corto",
+}}
+res = revisar_rama.consultar_todos([proc])
+print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
+"""
+
+    def test_corto_pagina_mas_alla_de_8_hasta_agotar_total(self):
+        salida = self._correr_con_portal("corto_paginas", self._CODIGO_CORTO_PAGINAS)
+        datos = json.loads(salida.splitlines()[-1])
+        m = datos["metricas_fases"]["corto"]
+        self.assertEqual(12, m["paginas"])
+        self.assertEqual(12, m["paginas_portal"])
+        self.assertFalse(m["truncada"])
+        self.assertNotEqual("revision_parcial", datos["estado"])
+        self.assertEqual([], datos["fases_truncadas"])
+        titulos = [it["titulo"] for it in datos.get("items", [])]
+        self.assertIn("ESTADO 912 CARTAGENA", titulos)
+
+    def test_corto_limite_seguridad_configurable(self):
+        salida = self._correr_con_portal(
+            "corto_paginas", self._CODIGO_CORTO_PAGINAS,
+            env_extra={"GEMMA_RAMA_MAX_PAGINAS_CORTO": "5"},
+        )
+        datos = json.loads(salida.splitlines()[-1])
+        self.assertEqual("revision_parcial", datos["estado"])
+        self.assertTrue(datos["fases_truncadas"])
+        self.assertEqual("corto", datos["fases_truncadas"][0]["fase"])
+        self.assertEqual(12, datos["fases_truncadas"][0]["total"])
+        m = datos["metricas_fases"]["corto"]
+        self.assertEqual(5, m["limite_paginas"])
+        self.assertEqual(5, m["paginas"])
+        self.assertTrue(m["truncada"])
+
+    def test_limite_y_paginas_totales(self):
+        self.assertEqual(12, revisar_rama.paginas_totales(12, 1))
+        self.assertEqual(343, revisar_rama.paginas_totales(1028, 3))
+        self.assertEqual(1, revisar_rama.paginas_totales(0, 3))
+        self.assertIsNone(revisar_rama.paginas_totales(None, 3))
+        self.assertIsNone(revisar_rama.paginas_totales(10, 0))
+        var = revisar_rama.ENV_MAX_PAGINAS_CORTO
+        with mock.patch.dict(os.environ, {var: "7"}):
+            self.assertEqual(7, revisar_rama.limite_paginas_fase("corto"))
+        with mock.patch.dict(os.environ, {var: "abc"}):
+            self.assertEqual(60, revisar_rama.limite_paginas_fase("corto"))
+        with mock.patch.dict(os.environ):
+            os.environ.pop(var, None)
+            self.assertEqual(60, revisar_rama.limite_paginas_fase("corto"))
+        self.assertEqual(3, revisar_rama.limite_paginas_fase("largo"))
 
     def test_error_portal_no_se_oculta(self):
         codigo = f"""
@@ -330,7 +496,7 @@ proc = {{
 res = revisar_rama.consultar_todos([proc], fecha_inicio_global="2026-11-23")
 print(json.dumps(res["{rad_prob}"], ensure_ascii=False))
 """
-        salida = self._correr_con_portal("truncado", codigo)
+        salida = self._correr_con_portal("truncado", codigo, env_extra={"GEMMA_RAMA_MAX_PAGINAS_CORTO": "8"})
         datos = json.loads(salida.splitlines()[-1])
         self.assertEqual("revision_parcial", datos["estado"])
         self.assertNotEqual("ok_sin_resultados", datos["estado"])
@@ -342,9 +508,8 @@ print(json.dumps(res["{rad_prob}"], ensure_ascii=False))
         self.assertIn("parcial", datos["detalle"].lower())
 
         # Verifica visibilidad en el reporte Excel de vigilancia_rama sin tocar archivos vivos
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, _rutas_aisladas(d):
             tmp_json = os.path.join(d, "radicados.json")
-            tmp_inf = os.path.join(d, "Informes")
             with open(tmp_json, "w", encoding="utf-8") as f:
                 json.dump({
                     "fecha_inicio_global": "2026-11-23",
@@ -360,23 +525,13 @@ print(json.dumps(res["{rad_prob}"], ensure_ascii=False))
                         "historial_portal": [],
                     }],
                 }, f, ensure_ascii=False)
-            orig_json = vigilancia_rama.RUTA_JSON
-            orig_inf = vigilancia_rama.CARPETA_INFORMES
-            orig_est = vigilancia_rama.RUTA_ESTADO
-            try:
-                vigilancia_rama.RUTA_JSON = tmp_json
-                vigilancia_rama.CARPETA_INFORMES = tmp_inf
-                vigilancia_rama.RUTA_ESTADO = os.path.join(d, "estado_vigilancia.json")
-                ruta_xlsx, total, _, meta = vigilancia_rama.exportar_excel_publicaciones([], retornar_meta=True)
-                self.assertEqual(1, total)
-                self.assertEqual(1, meta["revisiones_parciales"])
-                with zipfile.ZipFile(ruta_xlsx, "r") as zf:
-                    sheet1 = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
-                self.assertIn("REVISIÓN PARCIAL / INCOMPLETA", sheet1)
-            finally:
-                vigilancia_rama.RUTA_JSON = orig_json
-                vigilancia_rama.CARPETA_INFORMES = orig_inf
-                vigilancia_rama.RUTA_ESTADO = orig_est
+            ruta_xlsx, total, _, meta = vigilancia_rama.exportar_excel_publicaciones([], retornar_meta=True)
+            self.assertEqual(1, total)
+            self.assertEqual(1, meta["revisiones_parciales"])
+            self.assertTrue(str(ruta_xlsx).startswith(d))
+            with zipfile.ZipFile(ruta_xlsx, "r") as zf:
+                sheet1 = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            self.assertIn("REVISIÓN PARCIAL / INCOMPLETA", sheet1)
 
     def test_acotacion_nativa_despacho_fecha_y_corte_seguro_por_fecha(self):
         # Subcaso A: /inicio filtrado por idDespacho + desde corta en cur=2 al bajar de 2026-11-23
@@ -436,6 +591,75 @@ print(json.dumps(res["{rad_prob}"], ensure_ascii=False))
         self.assertFalse(pw.incluir_en_paquete(Path("historial_chat.json"), {"historial_chat.json"}))
         self.assertFalse(pw.incluir_en_paquete(Path("perfil_abogado.json"), {"perfil_abogado.json"}))
         self.assertFalse(pw.incluir_en_paquete(Path("radicados.json"), {"radicados.json"}))
+
+    def test_subproceso_usa_rutas_aisladas_y_no_archivos_vivos(self):
+        codigo = """
+import os, terminos_rama, vigilancia_rama
+print(terminos_rama.RUTA_TERMINOS)
+print(terminos_rama.RUTA_JSON)
+print(vigilancia_rama.RUTA_ESTADO)
+print(vigilancia_rama.CARPETA_INFORMES)
+"""
+        salida = self._correr_con_portal("normal", codigo)
+        rutas = [linea.strip() for linea in salida.splitlines() if linea.strip()]
+        self.assertEqual(4, len(rutas), salida)
+        for ruta in rutas:
+            self.assertNotEqual(os.path.abspath(str(ROOT)), os.path.dirname(ruta))
+            self.assertFalse(ruta.startswith(str(ROOT) + os.sep), f"ruta viva usada: {ruta}")
+            self.assertIn(os.sep + "sandbox", ruta)
+
+    def test_ningun_test_abre_archivos_vivos_por_nombre_relativo(self):
+        infracciones = []
+        for archivo in sorted((ROOT / "tests").glob("test_*.py")):
+            arbol = ast.parse(archivo.read_text(encoding="utf-8"))
+            for nodo in ast.walk(arbol):
+                if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "open":
+                    for arg in nodo.args[:1]:
+                        if isinstance(arg, ast.Constant) and arg.value in ARCHIVOS_VIVOS:
+                            infracciones.append(f"{archivo.name}:{nodo.lineno} open({arg.value!r})")
+                if isinstance(nodo, ast.BinOp) and isinstance(nodo.op, ast.Div):
+                    if isinstance(nodo.left, ast.Name) and nodo.left.id == "ROOT":
+                        ruta_viva_literal = (
+                            isinstance(nodo.right, ast.Constant)
+                            and nodo.right.value in ARCHIVOS_VIVOS
+                        )
+                        ruta_viva_dinamica = (
+                            archivo.name == "test_vigilancia_estados_paginacion.py"
+                            and isinstance(nodo.right, ast.Name)
+                        )
+                        if ruta_viva_literal or ruta_viva_dinamica:
+                            infracciones.append(
+                                f"{archivo.name}:{nodo.lineno} ROOT / {ast.unparse(nodo.right)!r}"
+                            )
+        self.assertEqual([], infracciones)
+
+    def test_datos_vivos_intactos_tras_operaciones_del_modulo(self):
+        def _huellas(arena):
+            salida = {}
+            for nombre in ARCHIVOS_VIVOS:
+                ruta = arena / nombre
+                datos = ruta.read_bytes()
+                salida[nombre] = (len(datos), hashlib.sha256(datos).hexdigest())
+            return salida
+
+        with tempfile.TemporaryDirectory() as d:
+            arena = Path(d) / "sandbox"
+            arena.mkdir()
+            for nombre in ARCHIVOS_VIVOS:
+                ruta = arena / nombre
+                ruta.write_text(
+                    _FIXTURES.get(nombre, '{"synthetic": true}\n'),
+                    encoding="utf-8",
+                )
+            antes = _huellas(arena)
+            self._correr_con_portal("normal", """
+import json, revisar_rama
+proc = {"radicado": "13001311000720230041100", "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
+        "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA", "formato": "auto"}
+res = revisar_rama.consultar_todos([proc])
+print(json.dumps(res["13001311000720230041100"], ensure_ascii=False))
+""", env_extra={"GEMMA_TEST_SANDBOX": str(arena)})
+            self.assertEqual(antes, _huellas(arena))
 
 
 if __name__ == "__main__":

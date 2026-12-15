@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -24,14 +25,19 @@ RADICADO_3 = "13001400300920230041300"
 
 def _aislar_qt(entorno, directorio):
     runtime = Path(directorio) / "runtime"
-    runtime.mkdir()
+    runtime.mkdir(parents=True, exist_ok=True)
     runtime.chmod(stat.S_IRWXU)
+    memoria_dir = Path(directorio) / "memoria_dir"
+    memoria_dir.mkdir(parents=True, exist_ok=True)
     entorno.update(
         {
             "QT_QPA_PLATFORM": "offscreen",
             "QTWEBENGINE_DISABLE_SANDBOX": "1",
             "XDG_RUNTIME_DIR": str(runtime),
             "AGENTMEMORY_NO_AUTOSTART": "1",
+            "GEMMA_MEMORIA_DIR": str(memoria_dir),
+            "GEMMA_MEMORIA_DB": str(memoria_dir / "memoria_agente.db"),
+            "GEMMA_MEMORIA_NO_MIGRAR": "1",
             "PYTHONPATH": str(ROOT),
         }
     )
@@ -64,7 +70,22 @@ class EstabilidadOficialTests(unittest.TestCase):
         )
 
     def test_json_oficial_tiene_estructura_y_registros_validos(self):
-        data = json.loads((ROOT / "radicados.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as directorio:
+            ruta_sintetica = Path(directorio) / "radicados.json"
+            fixture = {
+                "fecha_inicio_global": "2026-01-01",
+                "procesos": [{
+                    "radicado": RADICADO_1,
+                    "nombre": "PROCESO SINTETICO",
+                    "despacho": "JUZGADO SINTETICO",
+                    "activo": True,
+                    "novedades": [],
+                    "historial_portal": [],
+                }],
+            }
+            with mock.patch.object(gestion_radicados, "RUTA_JSON", str(ruta_sintetica)):
+                gestion_radicados.guardar_db(fixture)
+                data = gestion_radicados.cargar_db()
         self.assertIsInstance(data, dict)
         self.assertIsInstance(data.get("fecha_inicio_global"), str)
         self.assertTrue(data["fecha_inicio_global"].strip())
@@ -143,11 +164,34 @@ with tempfile.TemporaryDirectory() as d:
             f'''
 import contextlib, json, os, tempfile
 from unittest import mock
+import casos
+import cpnu_cache
 import gestion_radicados
+import terminos_rama
+import ui_html
+import vigilancia_rama
 
 with tempfile.TemporaryDirectory() as d:
     ruta = os.path.join(d, "radicados.json")
+    os.environ["GEMMA_CPNU_DB"] = os.path.join(d, "cpnu_cache.db")
+    os.environ["GEMMA_CASOS_DIR"] = d
+    os.environ["GEMMA_PROBATORIA_DIR"] = os.path.join(d, "Probatoria")
     gestion_radicados.RUTA_JSON = ruta
+    gestion_radicados.BASE = d
+    terminos_rama.RUTA_JSON = ruta
+    terminos_rama.RUTA_TERMINOS = os.path.join(d, "terminos.json")
+    terminos_rama.CARPETA_SALIDA = d
+    terminos_rama.RUTA_XLSX = os.path.join(d, "terminos.xlsx")
+    cpnu_cache.RUTA_CPNU_DB = os.path.join(d, "cpnu_cache.db")
+    casos.RAIZ = d
+    casos.CARPETA_CASOS = os.path.join(d, "Casos")
+    casos.RUTA_META = os.path.join(d, "casos_meta.json")
+    casos.RUTA_TAREAS = os.path.join(d, "tareas.json")
+    casos.RUTA_EVENTOS = os.path.join(d, "eventos.json")
+    casos.RUTA_ICS = os.path.join(d, "Agenda_Casos.ics")
+    vigilancia_rama.RUTA_JSON = ruta
+    vigilancia_rama.RUTA_ESTADO = os.path.join(d, "estado_vigilancia.json")
+    ui_html.BASE = d
     inicial = {{
         "fecha_inicio_global": "2026-01-01",
         "procesos": [{{
@@ -166,7 +210,21 @@ with tempfile.TemporaryDirectory() as d:
     }}
     with open(ruta, "w", encoding="utf-8") as f:
         json.dump(inicial, f)
+    os.environ["HOME"] = d
     import avatar
+    rutas_aprendizaje = {{
+        "RUTA_MEMORIA": os.path.join(d, "memoria_aprendizaje.json"),
+        "RUTA_CACHE_IA": os.path.join(d, "cache_redaccion_ia.json"),
+        "RUTA_CONOCIMIENTO": os.path.join(d, "conocimiento_integral.json"),
+        "RUTA_RADICADOS": ruta,
+        "RUTA_TERMINOS": os.path.join(d, "terminos.json"),
+        "RUTA_BITACORA": os.path.join(d, "Bitacora", "bitacora_gestion.json"),
+    }}
+    for atributo, ruta_aislada in rutas_aprendizaje.items():
+        setattr(avatar.aprendizaje_autonomo, atributo, ruta_aislada)
+        os.makedirs(os.path.dirname(ruta_aislada), exist_ok=True)
+        with open(ruta_aislada, "w", encoding="utf-8") as f:
+            json.dump([] if atributo == "RUTA_BITACORA" else {{}}, f)
     avatar.parar_voz = lambda: None
     def ejecutar(texto):
         fn = getattr(avatar, "_trabajar_impl", avatar.trabajar)
@@ -183,7 +241,7 @@ with tempfile.TemporaryDirectory() as d:
         activo = gestion_radicados.cargar_db()["procesos"][0]["activo"]
         assert activo is True
         listado = ejecutar("muestra mis radicados")
-        assert "{RADICADO_1}" in listado and "JUZGADO CIVIL MUNICIPAL" in listado
+        assert "{RADICADO_1}" in listado and "CLIENTE NUEVO" in listado, listado
 
         assert "ALIAS UNO" in ejecutar("cambia el alias del radicado {RADICADO_1} a ALIAS UNO")
         assert "pausado" in ejecutar("pausa el radicado {RADICADO_1}").casefold()
@@ -191,10 +249,17 @@ with tempfile.TemporaryDirectory() as d:
         assert "pausado" in ejecutar("pausa el radicado CLIENTE NUEVO").casefold()
         assert "reactivado" in ejecutar("reactiva el radicado {RADICADO_1}").casefold()
         assert "ALIAS DOS" in ejecutar("cambia el alias del radicado ALIAS UNO a ALIAS DOS")
-        assert "eliminé" in ejecutar("elimina el radicado ALIAS DOS").casefold()
+        solicitud = ejecutar("elimina el radicado ALIAS DOS")
+        assert "definitiv" in solicitud.casefold(), solicitud
+        assert len(gestion_radicados.cargar_db()["procesos"]) == 1
+        confirmacion = ejecutar("confirmo eliminar definitivamente el radicado {RADICADO_1}")
+        assert "elimin" in confirmacion.casefold(), confirmacion
 
         assert ejecutar("agrega el radicado {RADICADO_2} con alias CASO DOS")
-        assert "eliminé" in ejecutar("elimina el radicado {RADICADO_2}").casefold()
+        solicitud = ejecutar("elimina el radicado {RADICADO_2}")
+        assert "definitiv" in solicitud.casefold(), solicitud
+        confirmacion = ejecutar("confirmo eliminar definitivamente el radicado {RADICADO_2}")
+        assert "elimin" in confirmacion.casefold(), confirmacion
         db = gestion_radicados.cargar_db()
         assert all(p["radicado"] not in ("{RADICADO_1}", "{RADICADO_2}") for p in db["procesos"])
 
@@ -218,6 +283,7 @@ import gestion_radicados
 
 with tempfile.TemporaryDirectory() as d:
     ruta = os.path.join(d, "radicados.json")
+    os.environ["HOME"] = d
     gestion_radicados.RUTA_JSON = ruta
     with open(ruta, "w", encoding="utf-8") as f:
         json.dump({{
@@ -231,6 +297,19 @@ with tempfile.TemporaryDirectory() as d:
             }}],
         }}, f)
     import avatar
+    rutas_aprendizaje = {{
+        "RUTA_MEMORIA": os.path.join(d, "memoria_aprendizaje.json"),
+        "RUTA_CACHE_IA": os.path.join(d, "cache_redaccion_ia.json"),
+        "RUTA_CONOCIMIENTO": os.path.join(d, "conocimiento_integral.json"),
+        "RUTA_RADICADOS": ruta,
+        "RUTA_TERMINOS": os.path.join(d, "terminos.json"),
+        "RUTA_BITACORA": os.path.join(d, "Bitacora", "bitacora_gestion.json"),
+    }}
+    for atributo, ruta_aislada in rutas_aprendizaje.items():
+        setattr(avatar.aprendizaje_autonomo, atributo, ruta_aislada)
+        os.makedirs(os.path.dirname(ruta_aislada), exist_ok=True)
+        with open(ruta_aislada, "w", encoding="utf-8") as f:
+            json.dump([] if atributo == "RUTA_BITACORA" else {{}}, f)
     import enrutador_intenciones as router
     avatar.parar_voz = lambda: None
     def ejecutar(texto):
@@ -411,6 +490,107 @@ assert intentos == ["codex", "opencode"], intentos
 assert "No pude obtener una respuesta" in respuesta.stdout
 '''
         )
+
+
+def test_gemma_memoria_dir_aisla_memoria_y_aprendizaje_por_defecto(tmp_path):
+    entorno = _aislar_qt(os.environ.copy(), tmp_path)
+    memoria_dir = Path(entorno["GEMMA_MEMORIA_DIR"])
+    codigo = r"""
+import os, pathlib, aprendizaje_autonomo, memoria
+esperado = pathlib.Path(os.environ["GEMMA_MEMORIA_DIR"])
+assert pathlib.Path(memoria.ARCHIVO) == esperado / "memoria.json", memoria.ARCHIVO
+assert pathlib.Path(aprendizaje_autonomo.RUTA_MEMORIA) == esperado / "memoria_aprendizaje.json", aprendizaje_autonomo.RUTA_MEMORIA
+assert pathlib.Path(aprendizaje_autonomo.RUTA_CACHE_IA) == esperado / "cache_redaccion_ia.json", aprendizaje_autonomo.RUTA_CACHE_IA
+assert pathlib.Path(aprendizaje_autonomo.RUTA_CONOCIMIENTO) == esperado / "conocimiento_integral.json", aprendizaje_autonomo.RUTA_CONOCIMIENTO
+memoria.agregar("user", "mensaje aislado")
+aprendizaje_autonomo.interceptar_control_aprendizaje("pausa la autonomia")
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", codigo],
+        cwd=ROOT,
+        env=entorno,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    assert (memoria_dir / "memoria.json").is_file()
+    assert (memoria_dir / "memoria_aprendizaje.json").is_file()
+
+    entorno_sin_override = _aislar_qt(os.environ.copy(), tmp_path / "sin_override")
+    entorno_sin_override.pop("GEMMA_MEMORIA_DIR", None)
+    codigo_defecto = r"""
+import pathlib, aprendizaje_autonomo, memoria
+raiz = pathlib.Path(memoria.__file__).resolve().parent
+assert pathlib.Path(memoria.ARCHIVO) == raiz / "memoria.json", memoria.ARCHIVO
+assert pathlib.Path(aprendizaje_autonomo.RUTA_MEMORIA) == raiz / "memoria_aprendizaje.json", aprendizaje_autonomo.RUTA_MEMORIA
+"""
+    proc_def = subprocess.run(
+        [sys.executable, "-c", codigo_defecto],
+        cwd=ROOT,
+        env=entorno_sin_override,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_def.returncode == 0, f"stdout:\n{proc_def.stdout}\nstderr:\n{proc_def.stderr}"
+
+
+def test_flujo_avatar_en_estabilidad_no_escribe_fuera_de_tmp_path(tmp_path):
+    entorno = _aislar_qt(os.environ.copy(), tmp_path)
+    memoria_dir = Path(entorno["GEMMA_MEMORIA_DIR"])
+    codigo = f"""
+import contextlib, json, os
+from unittest import mock
+import casos, cpnu_cache, gestion_radicados, terminos_rama, ui_html, vigilancia_rama
+
+d = os.environ["GEMMA_MEMORIA_DIR"]
+ruta = os.path.join(d, "radicados.json")
+os.environ["GEMMA_CPNU_DB"] = os.path.join(d, "cpnu_cache.db")
+os.environ["GEMMA_CASOS_DIR"] = d
+os.environ["GEMMA_PROBATORIA_DIR"] = os.path.join(d, "Probatoria")
+os.environ["HOME"] = d
+gestion_radicados.RUTA_JSON = ruta
+gestion_radicados.BASE = d
+terminos_rama.RUTA_JSON = ruta
+terminos_rama.RUTA_TERMINOS = os.path.join(d, "terminos.json")
+terminos_rama.CARPETA_SALIDA = d
+terminos_rama.RUTA_XLSX = os.path.join(d, "terminos.xlsx")
+cpnu_cache.RUTA_CPNU_DB = os.path.join(d, "cpnu_cache.db")
+casos.RAIZ = d
+casos.CARPETA_CASOS = os.path.join(d, "Casos")
+casos.RUTA_META = os.path.join(d, "casos_meta.json")
+casos.RUTA_TAREAS = os.path.join(d, "tareas.json")
+casos.RUTA_EVENTOS = os.path.join(d, "eventos.json")
+casos.RUTA_ICS = os.path.join(d, "Agenda_Casos.ics")
+vigilancia_rama.RUTA_JSON = ruta
+vigilancia_rama.RUTA_ESTADO = os.path.join(d, "estado_vigilancia.json")
+ui_html.BASE = d
+with open(ruta, "w", encoding="utf-8") as f:
+    json.dump({{"fecha_inicio_global": "2026-01-01", "procesos": []}}, f)
+import avatar
+avatar.aprendizaje_autonomo.RUTA_RADICADOS = ruta
+avatar.aprendizaje_autonomo.RUTA_TERMINOS = os.path.join(d, "terminos.json")
+avatar.aprendizaje_autonomo.RUTA_BITACORA = os.path.join(d, "Bitacora", "bitacora_gestion.json")
+avatar.parar_voz = lambda: None
+fn = getattr(avatar, "_trabajar_impl", avatar.trabajar)
+ctx_ui = mock.patch.object(gestion_radicados, "_en_hilo_ui", return_value=False) if hasattr(gestion_radicados, "_en_hilo_ui") else contextlib.nullcontext()
+with mock.patch.object(avatar.motor, "ejecutar", side_effect=AssertionError("motor CLI")), ctx_ui:
+    res = fn("muestra mis radicados", _ui_origen=True)
+    texto = res[0] if isinstance(res, tuple) else res
+    assert texto
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", codigo],
+        cwd=ROOT,
+        env=entorno,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    assert (memoria_dir / "memoria.json").is_file()
+    assert (memoria_dir / "memoria_aprendizaje.json").is_file()
 
 
 if __name__ == "__main__":

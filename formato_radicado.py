@@ -31,17 +31,19 @@ def main(a):
         return
     q = _n(" ".join(a[1:])).strip()
     qd = re.sub(r"\D", "", q)
-    hit = [p for p in procs if (qd and qd in re.sub(r"\D", "", str(p.get("radicado", "")))) or (q and q in _n(p.get("nombre", "")))]
-    if len(hit) != 1:
-        print("Coinciden %d procesos; sé más específico." % len(hit))
-        for p in hit:
-            print("  -", p.get("nombre", ""))
-        return
-    hit[0]["formato"] = fmt
-    tmp = RUTA + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(datos, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, RUTA)
+    import gestion_radicados as g
+    with g.bloqueo_radicados(RUTA) as ruta_segura:
+        with open(ruta_segura, encoding="utf-8") as f_in:
+            datos = json.load(f_in)
+        procs = datos.get("procesos", [])
+        hit = [p for p in procs if (qd and qd in re.sub(r"\D", "", str(p.get("radicado", "")))) or (q and q in _n(p.get("nombre", "")))]
+        if len(hit) != 1:
+            print("Coinciden %d procesos; sé más específico." % len(hit))
+            for p in hit:
+                print("  -", p.get("nombre", ""))
+            return
+        hit[0]["formato"] = fmt
+        g.guardar_db(datos, ruta=ruta_segura, _ya_bloqueado=True)
     print("Listo: %s -> %s" % (hit[0].get("nombre", ""), fmt))
 
 

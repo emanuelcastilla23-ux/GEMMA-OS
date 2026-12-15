@@ -1,7 +1,10 @@
+import bitacora_ejecucion
+import degradacion_servicios
 import plataforma
+import radicado_flexible
+import resiliencia
 import terminos_rama
-import base64, json, os, re, shutil, sys, unicodedata
-import subprocess_compat as subprocess
+import base64, json, os, re, sys, unicodedata
 from datetime import datetime, timedelta
 
 if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
@@ -18,40 +21,34 @@ CARPETA_DESCARGAS = plataforma.carpeta_asistente("Descargas_Rama")
 RUTA_LOG = plataforma.tmp("descargar_rama.log")
 URL_INICIO = "https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/inicio"
 
-DEPTOS = {
-    "05": "ANTIOQUIA", "08": "ATLÁNTICO", "11": "BOGOTÁ", "13": "BOLÍVAR",
-    "15": "BOYACÁ", "17": "CALDAS", "18": "CAQUETÁ", "19": "CAUCA",
-    "20": "CESAR", "23": "CÓRDOBA", "25": "CUNDINAMARCA", "27": "CHOCÓ",
-    "41": "HUILA", "44": "LA GUAJIRA", "47": "MAGDALENA", "50": "META",
-    "52": "NARIÑO", "54": "NORTE DE SANTANDER", "63": "QUINDÍO",
-    "66": "RISARALDA", "68": "SANTANDER", "70": "SUCRE", "73": "TOLIMA",
-    "76": "VALLE DEL CAUCA", "81": "ARAUCA", "85": "CASANARE",
-    "86": "PUTUMAYO", "88": "SAN ANDRÉS", "91": "AMAZONAS",
-    "94": "GUAINÍA", "95": "GUAVIARE", "97": "VAUPÉS", "99": "VICHADA",
-}
-MUNICIPIOS = {
-    "13001": "CARTAGENA", "08001": "BARRANQUILLA", "11001": "BOGOTÁ",
-    "05001": "MEDELLÍN", "76001": "CALI", "47001": "SANTA MARTA",
-    "70001": "SINCELEJO", "23001": "MONTERÍA", "20001": "VALLEDUPAR",
-}
-ENTIDADES = {
-    "31": "JUZGADO DE CIRCUITO", "40": "JUZGADO MUNICIPAL",
-    "33": "JUZGADO ADMINISTRATIVO", "22": "TRIBUNAL SUPERIOR", "23": "TRIBUNAL ADMINISTRATIVO",
-}
-ESPECIALIDADES = {
-    "10": "FAMILIA", "03": "CIVIL", "05": "LABORAL",
-    "04": "PENAL", "09": "PROMISCUO", "33": "ADMINISTRATIVO",
-}
+DEPTOS = {k: v.upper() for k, v in radicado_flexible.DEPTOS_COLOMBIA.items()}
+MUNICIPIOS = {k: v.upper() for k, v in radicado_flexible.MUNICIPIOS_COLOMBIA.items()}
+ENTIDADES = {k: v.upper() for k, v in radicado_flexible.ENTIDADES_JUDICIALES.items()}
+ESPECIALIDADES = {k: v.upper() for k, v in radicado_flexible.ESPECIALIDADES_JUDICIALES.items() if v != "general"}
 MESES_LARGO = {
     "enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6,
     "julio": 7, "agosto": 8, "septiembre": 9, "setiembre": 9,
     "octubre": 10, "noviembre": 11, "diciembre": 12,
 }
 
-def log(msg):
+def log(msg, nivel="INFO"):
+    limpio = bitacora_ejecucion.sanitizar_texto(msg)
+    niv = bitacora_ejecucion.normalizar_nivel(nivel)
     try:
-        with open(RUTA_LOG, "a", encoding="utf-8") as f:
-            f.write(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}\n")
+        with bitacora_ejecucion.bloqueo_bitacora(RUTA_LOG) as dest:
+            prev = b""
+            if os.path.isfile(dest):
+                with open(dest, "rb") as f_in:
+                    prev = f_in.read()
+            linea = f"[{datetime.now().strftime('%H:%M:%S')}] [{niv}] {limpio}\n".encode("utf-8")
+            if prev and (len(prev) + len(linea) > 512 * 1024):
+                bitacora_ejecucion._rotar_bajo_bloqueo(dest, 2)
+                prev = b""
+            bitacora_ejecucion.escribir_bytes_atomico(dest, prev + linea)
+    except Exception:
+        pass
+    try:
+        bitacora_ejecucion.registrar(niv, "descargar_rama", limpio, evento="descarga_auto")
     except Exception:
         pass
 
@@ -82,7 +79,8 @@ def extraer_fecha_consulta(texto):
 
 def derivar_filtros(proc):
     rad_raw = str(proc.get("radicado", "")).strip()
-    rad = re.sub(r"\D", "", rad_raw)
+    info_rad = radicado_flexible.analizar_radicado(rad_raw)
+    rad = info_rad.get("digitos", "") if info_rad else re.sub(r"\D", "", rad_raw)
     desp = _norm(proc.get("despacho", ""))
     if len(rad) == 23:
         cod_despacho = rad[:12]
@@ -90,26 +88,53 @@ def derivar_filtros(proc):
         consecutivo = rad[16:21]
         depto = DEPTOS.get(rad[:2], "")
         muni = MUNICIPIOS.get(rad[:5], "") or (desp.split(" DE ")[-1].strip() if " DE " in desp else "")
-        entidad = ENTIDADES.get(rad[5:7], "JUZGADO MUNICIPAL" if "MUNICIPAL" in desp else ("JUZGADO DE CIRCUITO" if "CIRCUITO" in desp else ""))
+        entidad = ENTIDADES.get(rad[5:7], "")
         esp = ESPECIALIDADES.get(rad[7:9], "")
+    elif info_rad and info_rad.get("tipo") == "spoa_21":
+        cod_despacho = ""
+        anio = info_rad["anio"]
+        consecutivo = info_rad["consecutivo"]
+        depto = DEPTOS.get(rad[:2], "")
+        muni = MUNICIPIOS.get(rad[:5], "")
+        entidad = ENTIDADES.get(rad[5:7], "")
+        esp = "PENAL"
     else:
         cod_despacho = ""
-        m_c = re.match(r"^(19\d{2}|20\d{2})\D+(\d{1,5})(?:\D+\d{2})?$", rad_raw)
-        anio = m_c.group(1) if m_c else ""
-        consecutivo = f"{int(m_c.group(2)):05d}" if m_c else ""
+        anio = (info_rad or {}).get("anio", "")
+        consecutivo = (info_rad or {}).get("consecutivo", "")
         depto = next((v for v in DEPTOS.values() if _norm(v) in desp), "")
         muni = next((v for v in MUNICIPIOS.values() if _norm(v) in desp), "")
         if not muni and " DE " in desp:
             muni = desp.split(" DE ")[-1].strip()
-        entidad = "JUZGADO MUNICIPAL" if "MUNICIPAL" in desp else ("JUZGADO DE CIRCUITO" if "CIRCUITO" in desp else "")
-        esp = ""
+        entidad = next((v for v in ENTIDADES.values() if _norm(v) in desp), "")
+        esp = "CONSTITUCIONAL" if (info_rad and info_rad.get("tipo") == "constitucional") else ""
+    if not entidad:
+        for pat_ent, lbl_ent in (
+            ("PEQUENAS CAUSAS", "JUZGADO DE PEQUENAS CAUSAS"),
+            ("EJECUCION DE PENAS", "JUZGADO DE EJECUCION DE PENAS"),
+            ("EJECUCION", "JUZGADO DE EJECUCION CIVIL"),
+            ("RESTITUCION DE TIERRAS", "JUZGADO DE RESTITUCION DE TIERRAS"),
+            ("TRIBUNAL ADMINISTRATIVO", "TRIBUNAL ADMINISTRATIVO"),
+            ("TRIBUNAL SUPERIOR", "TRIBUNAL SUPERIOR"),
+            ("CONSEJO DE ESTADO", "CONSEJO DE ESTADO"),
+            ("CORTE SUPREMA", "CORTE SUPREMA DE JUSTICIA"),
+            ("CORTE CONSTITUCIONAL", "CORTE CONSTITUCIONAL"),
+            ("DISCIPLINA JUDICIAL", "COMISION NACIONAL DE DISCIPLINA JUDICIAL"),
+            ("ADMINISTRATIVO", "JUZGADO ADMINISTRATIVO"),
+            ("MUNICIPAL", "JUZGADO MUNICIPAL"),
+            ("CIRCUITO", "JUZGADO DE CIRCUITO"),
+        ):
+            if pat_ent in desp:
+                entidad = lbl_ent
+                break
     if not esp:
-        for k in ("FAMILIA", "CIVIL", "LABORAL", "PENAL", "PROMISCUO", "ADMINISTRATIVO"):
-            if k in desp:
-                esp = k
+        for cat in radicado_flexible.CATEGORIAS_DESPACHO:
+            if _norm(cat) in desp:
+                esp = _norm(cat)
                 break
     return {
-        "radicado": rad if len(rad) == 23 else rad_raw,
+        "radicado": (info_rad["normalizado"] if info_rad else rad_raw),
+        "tipo_radicado": (info_rad["tipo"] if info_rad else "desconocido"),
         "cod_despacho": cod_despacho,
         "anio": anio,
         "consecutivo": consecutivo,
@@ -138,63 +163,8 @@ def seleccionar_proceso(consulta):
     return (mejor, "") if mejor else (None, "No identifiqué a cuál cliente o radicado corresponde la solicitud.")
 
 def leer_pdf_completo(ruta_pdf):
-    texto = ""
-    doc_fitz = None
-    try:
-        import fitz
-        doc_fitz = fitz.open(ruta_pdf)
-        texto = "\n".join(pg.get_text("text") or "" for pg in doc_fitz)
-    except Exception:
-        doc_fitz = None
-    if len(texto.strip()) < 40 and shutil.which("pdftotext"):
-        try:
-            texto = subprocess.check_output(["pdftotext", "-layout", ruta_pdf, "-"], timeout=30, text=True, errors="ignore")
-        except Exception:
-            texto = ""
-    if len(texto.strip()) < 40:
-        for mod in ("pypdf", "PyPDF2"):
-            try:
-                m = __import__(mod)
-                reader = m.PdfReader(ruta_pdf)
-                texto = "\n".join(pg.extract_text() or "" for pg in reader.pages)
-                if len(texto.strip()) >= 40:
-                    break
-            except Exception:
-                pass
-    if len(texto.strip()) < 40 and shutil.which("tesseract"):
-        if doc_fitz is not None:
-            try:
-                partes = []
-                for idx in range(min(8, len(doc_fitz))):
-                    img = f"{ruta_pdf}_ocr_{idx}.png"
-                    doc_fitz[idx].get_pixmap(dpi=180).save(img)
-                    try:
-                        partes.append(subprocess.check_output(["tesseract", img, "stdout", "-l", "spa"], timeout=30, text=True, errors="ignore"))
-                    finally:
-                        if os.path.exists(img):
-                            os.remove(img)
-                texto = "\n".join(partes)
-            except Exception:
-                pass
-        elif shutil.which("pdftoppm"):
-            tmp_pref = ruta_pdf + "_ocr"
-            try:
-                subprocess.run(["pdftoppm", "-png", "-r", "180", "-f", "1", "-l", "8", ruta_pdf, tmp_pref], timeout=45, check=False)
-                partes = []
-                for fn in sorted(os.listdir(os.path.dirname(ruta_pdf))):
-                    if fn.startswith(os.path.basename(tmp_pref)) and fn.endswith(".png"):
-                        img = os.path.join(os.path.dirname(ruta_pdf), fn)
-                        partes.append(subprocess.check_output(["tesseract", img, "stdout", "-l", "spa"], timeout=30, text=True, errors="ignore"))
-                        os.remove(img)
-                texto = "\n".join(partes)
-            except Exception:
-                pass
-    if doc_fitz is not None:
-        try:
-            doc_fitz.close()
-        except Exception:
-            pass
-    return re.sub(r"\n{3,}", "\n\n", texto or "").strip()
+    import ocr_pdf_rama
+    return ocr_pdf_rama.leer_texto_pdf(ruta_pdf)
 
 def extraer_pista_desde_estado(texto_estado, radicado, nombre_cliente):
     import radicado_flexible as rf
@@ -288,7 +258,7 @@ JS_SEARCH = r"""(function(p) {
 JS_FIND_CARD = r"""(function(p) {
   const botones = Array.from(document.querySelectorAll('a, button')).filter(el => el.offsetParent !== null && /ver\s+detalle/i.test(el.innerText || ''));
   if (!botones.length) {
-    const cat = Array.from(document.querySelectorAll('a, button')).find(el => el.offsetParent !== null && /notificaciones\s+por\s+estados/i.test(el.innerText || ''));
+    const cat = Array.from(document.querySelectorAll('a, button')).find(el => el.offsetParent !== null && /(?:notificaciones\s+por\s+estados|traslados|fijaci[oó]n\s+en\s+lista|edictos|avisos|sentencias|autos)/i.test(el.innerText || ''));
     if (cat) {
       cat.click();
       return JSON.stringify({ count: 0, clicked_cat: true });
@@ -322,11 +292,21 @@ JS_FIND_CARD = r"""(function(p) {
 })"""
 
 JS_COLLECT_DOCS = r"""(function() {
-  const out = [];
-  document.querySelectorAll('table a[href], a[href*="get_file"], a[href*="/documents/"]').forEach(a => {
-    const nombre = (a.innerText || '').trim();
-    if (!nombre || !/\.pdf/i.test(nombre)) return;
-    out.push({ nombre, href: a.href });
+  const out = [], seen = new Set();
+  const reExt = /\.(pdf|docx?|xlsx?|zip|eml|rtf|txt)(?:[?#]|$)/i;
+  document.querySelectorAll('table a[href], a[href*="get_file"], a[href*="/documents/"], a[download]').forEach(a => {
+    const href = String(a.href || '').trim();
+    if (!href || /infografia\+publicaciones|utdi_portales_abc/i.test(href)) return;
+    const txt = (a.innerText || '').trim();
+    const title = (a.getAttribute('title') || a.getAttribute('download') || '').trim();
+    const pathSeg = decodeURIComponent((href.split('?')[0].split('/').pop() || '')).trim();
+    const nombre = (reExt.test(title) ? title : (reExt.test(txt) ? txt : (reExt.test(pathSeg) ? pathSeg : (txt || title || pathSeg))));
+    if (!nombre || /^(ver instructivo|ver abc)$/i.test(nombre)) return;
+    if (!reExt.test(nombre) && !reExt.test(href) && !/get_file|\/documents\//i.test(href)) return;
+    const key = href + '|' + nombre;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ nombre, href });
   });
   return JSON.stringify(out);
 })()"""
@@ -344,7 +324,7 @@ JS_FILTER_DOCS = r"""(function(q) {
 })"""
 
 def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
-    open(RUTA_LOG, "w", encoding="utf-8").close()
+    log("Iniciando sesión de descarga en Publicaciones Procesales", nivel="INFO")
     filtros = derivar_filtros(proc)
     rad = filtros["radicado"]
     os.makedirs(CARPETA_DESCARGAS, exist_ok=True)
@@ -616,12 +596,22 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
                 return
             contenido = leer_pdf_completo(ruta_final)
             terms = terminos_rama.registrar_desde_pdf(proc.get("nombre", ""), rad, proc.get("despacho", ""), fecha_obj, contenido, mejor_doc["nombre"])
+            info_prob = registrar_descarga_probatoria(
+                rad,
+                ruta_final,
+                nombre_doc=mejor_doc["nombre"],
+                fecha_publicacion=fecha_obj,
+                descripcion=anotacion or fila[:200],
+            )
             st["resultado"] = {
                 "terminos_detectados_y_calculados": terms,
                 "ok": True, "modo": "incognito", "proceso": proc.get("nombre"), "radicado": rad,
                 "despacho": proc.get("despacho"), "fecha_publicacion": fecha_obj,
                 "anotacion_en_estado": anotacion or "No especificada", "fila_en_estado": fila,
                 "documento_descargado": mejor_doc["nombre"], "archivo_guardado": ruta_final,
+                "registro_probatorio": info_prob.get("registro_probatorio"),
+                "carpeta_probatoria": info_prob.get("carpeta_probatoria"),
+                "alertas_terminos": info_prob.get("alertas_terminos") or [],
                 "contenido_completo_pdf": contenido[:9000],
             }
             terminar("")
@@ -632,9 +622,18 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
         if st["fase"] != "inicio":
             return
         if not ok:
-            if not st["recargado"]:
+            st["intentos_inicio"] = int(st.get("intentos_inicio", 0)) + 1
+            if st["intentos_inicio"] < 3:
                 st["recargado"] = True
-                QTimer.singleShot(3000, lambda: page.load(QUrl(URL_INICIO)))
+                espera_ms = int(
+                    round(
+                        resiliencia.calcular_backoff(
+                            st["intentos_inicio"], base_delay=1.5, factor_backoff=2.0, max_delay=8.0
+                        )
+                        * 1000
+                    )
+                )
+                QTimer.singleShot(espera_ms, lambda: page.load(QUrl(URL_INICIO)))
                 return
             terminar("No se pudo abrir Publicaciones Procesales en modo incógnito.")
             return
@@ -646,7 +645,32 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
     try:
         page.load(QUrl(URL_INICIO))
         app.exec()
-        res_final = st["resultado"] if st["resultado"] else {"ok": False, "mensaje": st["err"] or "No se pudo completar la descarga."}
+        if st["resultado"]:
+            degradacion_servicios.limpiar_checkpoint(f"descargar_rama:{rad}")
+            res_final = st["resultado"]
+        else:
+            motivo_err = st["err"] or "No se pudo completar la descarga."
+            diag = degradacion_servicios.diagnosticar_fallo_externo(motivo_err, servicio="descarga")
+            chk = degradacion_servicios.guardar_checkpoint(
+                f"descargar_rama:{rad}",
+                servicio="descarga",
+                pendientes=[rad],
+                completados=[],
+                diagnostico=diag,
+                contexto={"radicado": rad, "fecha_objetivo": fecha_obj, "consulta": str(palabras_extra or "")[:200]},
+            )
+            res_final = {
+                "ok": False,
+                "degradado": True,
+                "reanudable": True,
+                "operacion_id": f"descargar_rama:{rad}",
+                "radicado": rad,
+                "causa_real": diag["causa_real"],
+                "mensaje": f"{motivo_err} ({diag['causa_real']})",
+                "mensaje_usuario": diag["mensaje_usuario"],
+                "diagnostico": diag,
+                "checkpoint": chk,
+            }
     finally:
         st["done"] = True
         try:
@@ -676,6 +700,46 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
         page = None
         profile = None
     return res_final
+
+def registrar_descarga_probatoria(
+    radicado,
+    ruta_archivo,
+    nombre_doc="",
+    fecha_publicacion="",
+    descripcion="",
+    raiz_casos=None,
+):
+    """Indexa la providencia descargada en carpeta probatoria y retorna alertas de términos del proceso."""
+    registro_prob = None
+    try:
+        import carpeta_probatoria
+        registro_prob = carpeta_probatoria.registrar_documento(
+            radicado,
+            ruta_archivo,
+            nombre=nombre_doc or os.path.basename(str(ruta_archivo)),
+            categoria="autos",
+            fecha_actuacion=str(fecha_publicacion or ""),
+            fuente="descargar_rama",
+            descripcion=str(descripcion or ""),
+            raiz_casos=raiz_casos,
+        )
+    except Exception:
+        registro_prob = None
+    try:
+        estado = terminos_rama.estado_alerta_y_carpeta_proceso(
+            radicado,
+            crear_carpeta=True,
+            raiz_casos=raiz_casos,
+        )
+    except Exception:
+        estado = {"alertas_terminos": [], "carpeta_probatoria": None, "semaforo": None}
+    return {
+        "registro_probatorio": registro_prob,
+        "carpeta_probatoria": estado.get("carpeta_probatoria"),
+        "alertas_terminos": estado.get("alertas_terminos") or [],
+        "semaforo": estado.get("semaforo"),
+    }
+
 
 def ejecutar_solicitud(consulta):
     proc, err = seleccionar_proceso(consulta)

@@ -1,6 +1,6 @@
+import bitacora_ejecucion
 import plataforma
-import json, os, re, sys, unicodedata, zipfile
-import subprocess_compat as subprocess
+import json, os, re, unicodedata, zipfile
 from datetime import date, datetime
 from xml.sax.saxutils import escape
 
@@ -13,6 +13,8 @@ RUTA_PLANTILLA = os.path.join(BASE, "plantilla_usb.docx")
 RUTA_PERFIL = os.path.join(BASE, "perfil_abogado.json")
 CARPETA_BITACORA = os.path.expanduser("~/Documentos/Asistente/Bitacora")
 RUTA_LOG = os.path.join(CARPETA_BITACORA, "bitacora_gestion.json")
+MAX_BYTES_BITACORA_GESTION = 2 * 1024 * 1024
+MAX_ARCHIVOS_BITACORA_GESTION = 3
 
 def _norm(txt):
     s = unicodedata.normalize("NFD", (txt or "").lower())
@@ -33,34 +35,80 @@ def _cargar_perfil():
         pass
     return defecto
 
-def cargar_eventos():
-    if not os.path.exists(RUTA_LOG):
+def _cargar_eventos_sin_lock(ruta_log):
+    if not os.path.exists(ruta_log):
         return []
     try:
-        data = json.load(open(RUTA_LOG, encoding="utf-8"))
+        with open(ruta_log, encoding="utf-8") as f:
+            data = json.load(f)
         return data if isinstance(data, list) else []
     except Exception:
         return []
 
-def registrar_evento(modulo, accion, detalle, cliente="", radicado="", archivo=""):
+
+def cargar_eventos(ruta_log=None):
+    objetivo = os.path.abspath(ruta_log or RUTA_LOG)
+    if not os.path.exists(objetivo):
+        return []
+    with bitacora_ejecucion.bloqueo_bitacora(objetivo) as dest:
+        return _cargar_eventos_sin_lock(dest)
+
+
+def registrar_evento(
+    modulo,
+    accion,
+    detalle,
+    cliente="",
+    radicado="",
+    archivo="",
+    nivel="INFO",
+    ruta_log=None,
+    max_bytes=MAX_BYTES_BITACORA_GESTION,
+    max_archivos=MAX_ARCHIVOS_BITACORA_GESTION,
+):
     try:
-        os.makedirs(CARPETA_BITACORA, exist_ok=True)
-        eventos = cargar_eventos()
-        ahora = datetime.now()
-        eventos.append({
-            "fecha": ahora.strftime("%Y-%m-%d"),
-            "hora": ahora.strftime("%H:%M"),
-            "modulo": modulo,
-            "accion": accion,
-            "cliente": (cliente or "").upper(),
-            "radicado": str(radicado or ""),
-            "detalle": detalle,
-            "archivo": archivo or "",
-        })
-        tmp = RUTA_LOG + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(eventos, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, RUTA_LOG)
+        niv = bitacora_ejecucion.normalizar_nivel(nivel)
+    except ValueError:
+        niv = "INFO"
+    objetivo = os.path.abspath(ruta_log or RUTA_LOG)
+    carpeta = os.path.dirname(objetivo) or CARPETA_BITACORA
+    mod_limpio = bitacora_ejecucion.sanitizar_texto(modulo, max_chars=120)
+    acc_limpia = bitacora_ejecucion.sanitizar_texto(accion, max_chars=160)
+    det_limpio = bitacora_ejecucion.sanitizar_texto(detalle, max_chars=1200)
+    cli_limpio = bitacora_ejecucion.sanitizar_texto((cliente or "").upper(), max_chars=160)
+    rad_limpio = bitacora_ejecucion.sanitizar_texto(str(radicado or ""), max_chars=80)
+    arch_limpio = bitacora_ejecucion.sanitizar_texto(archivo or "", max_chars=400)
+    try:
+        os.makedirs(carpeta, exist_ok=True)
+        with bitacora_ejecucion.bloqueo_bitacora(objetivo) as dest:
+            eventos = _cargar_eventos_sin_lock(dest)
+            ahora = datetime.now()
+            nuevo_ev = {
+                "fecha": ahora.strftime("%Y-%m-%d"),
+                "hora": ahora.strftime("%H:%M"),
+                "nivel": niv,
+                "modulo": mod_limpio,
+                "accion": acc_limpia,
+                "cliente": cli_limpio,
+                "radicado": rad_limpio,
+                "detalle": det_limpio,
+                "archivo": arch_limpio,
+            }
+            eventos.append(nuevo_ev)
+            raw_json = json.dumps(eventos, ensure_ascii=False, indent=2).encode("utf-8")
+            if max_bytes and len(raw_json) > int(max_bytes) and len(eventos) > 1:
+                bitacora_ejecucion._rotar_bajo_bloqueo(dest, max(1, int(max_archivos or 3)))
+                conservar = max(1, len(eventos) // 4)
+                eventos = eventos[-conservar:]
+                raw_json = json.dumps(eventos, ensure_ascii=False, indent=2).encode("utf-8")
+            bitacora_ejecucion.escribir_bytes_atomico(dest, raw_json)
+        bitacora_ejecucion.registrar(
+            niv,
+            mod_limpio or "consultorio",
+            f"{acc_limpia}: {det_limpio}" if acc_limpia else det_limpio,
+            evento="bitacora_consultorio",
+            contexto={"radicado": rad_limpio, "cliente": cli_limpio, "archivo": arch_limpio},
+        )
     except Exception:
         pass
 

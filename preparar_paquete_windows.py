@@ -27,13 +27,22 @@ def incluir_en_paquete(rel: Path, versionados: set) -> bool:
     if not rel.parts:
         return False
     if rel.parts[0] == "runtime":
-        return "_tmp" not in rel.parts
+        if "_tmp" in rel.parts:
+            return False
+        n_rt = rel.name
+        if (
+            n_rt.endswith((".jsonl", ".log", ".lock"))
+            or n_rt.startswith(("bitacora_ejecucion", "estado_degradado"))
+            or ".tmp" in n_rt
+        ):
+            return False
+        return True
     if set(rel.parts) & EXCLUIR:
         return False
     n = rel.name
     if n.endswith((".log", ".lock")) or ".bak" in n or n.startswith((".env", ".estado_", ".consulta_", "parche_", "aplicar_", "cola_", "alerta_")):
         return False
-    if n in {"GEMMA-OS-Windows.zip", "radicados.json"} or n.endswith("_demo.py"):
+    if n in {"GEMMA-OS-Windows.zip", "radicados.json"} or n.endswith("_demo.py") or n.startswith("memoria_agente.db") or n.endswith((".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3")):
         return False
     if n.endswith(".json") and n not in EXACTOS_CODIGO:
         return False

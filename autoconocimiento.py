@@ -18,7 +18,7 @@ _MODULOS_CLAVE = (
     "revisar_rama.py", "descargar_rama.py", "terminos_rama.py",
     "gestion_radicados.py", "casos.py", "acciones_ia.py", "generar_memorial.py",
     "conciliacion.py", "copiloto_audiencia.py", "companero_pantalla.py",
-    "doctor_avatar.py", "autoconocimiento.py",
+    "memoria_agente.py", "doctor_avatar.py", "autoconocimiento.py",
 )
 
 _RE_CMD_SISTEMA = re.compile(
@@ -100,6 +100,22 @@ def _motores_disponibles():
         return ["auto", "codex", "copilot", "antigravity", "opencode", "claude", "themis"]
 
 
+def _estado_memoria_local():
+    try:
+        import memoria_agente
+        est = memoria_agente.estado_memoria()
+        if isinstance(est, dict):
+            return {
+                "activo": bool(est.get("activo")),
+                "motor": str(est.get("motor") or "inactivo"),
+                "total_recuerdos": int(est.get("total_recuerdos") or 0),
+                "ruta_db": str(est.get("ruta_db") or ""),
+            }
+    except Exception:
+        pass
+    return {"activo": False, "motor": "inactivo", "total_recuerdos": 0, "ruta_db": ""}
+
+
 def _construir_manifiesto(firma):
     es_gemma = getattr(plataforma, "SOCKET_IPC", "") == "gemma-os-ipc"
     modulos = {}
@@ -107,6 +123,7 @@ def _construir_manifiesto(firma):
         ruta = os.path.join(BASE, nombre)
         if os.path.isfile(ruta):
             modulos[nombre] = _resumen_modulo_ast(ruta)
+    est_mem = _estado_memoria_local()
 
     return {
         "firma": firma,
@@ -117,6 +134,12 @@ def _construir_manifiesto(firma):
             "raiz": BASE,
             "socket_ipc": getattr(plataforma, "SOCKET_IPC", "avatar-opencode"),
             "carpeta_documentos": plataforma.carpeta_asistente(),
+        },
+        "memoria": {
+            "motor": est_mem["motor"],
+            "activa": est_mem["activo"],
+            "total_recuerdos": est_mem["total_recuerdos"],
+            "archivo_db": est_mem["ruta_db"],
         },
         "motores": {
             "modos": _motores_disponibles(),
@@ -155,18 +178,28 @@ def _construir_manifiesto(firma):
 def obtener_manifiesto(forzar=False):
     """Devuelve el manifiesto compacto del sistema, regenerándolo solo si cambió algún archivo."""
     firma = _firma_sistema()
+    est_mem = _estado_memoria_local()
+    bloque_mem = {
+        "motor": est_mem["motor"],
+        "activa": est_mem["activo"],
+        "total_recuerdos": est_mem["total_recuerdos"],
+        "archivo_db": est_mem["ruta_db"],
+    }
     if not forzar and _cache_mem["firma"] == firma and _cache_mem["datos"]:
+        _cache_mem["datos"]["memoria"] = bloque_mem
         return _cache_mem["datos"]
     if not forzar and os.path.isfile(RUTA_MANIFIESTO):
         try:
             with open(RUTA_MANIFIESTO, encoding="utf-8") as f:
                 disco = json.load(f)
             if isinstance(disco, dict) and disco.get("firma") == firma:
+                disco["memoria"] = bloque_mem
                 _cache_mem.update(firma=firma, datos=disco)
                 return disco
         except Exception:
             pass
     datos = _construir_manifiesto(firma)
+    datos["memoria"] = bloque_mem
     try:
         tmp = RUTA_MANIFIESTO + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -229,6 +262,7 @@ def estado_vivo():
         for _, _, fs in os.walk(base_themis):
             docs_themis += sum(1 for fn in fs if fn.lower().endswith((".md", ".txt")))
 
+    est_mem = _estado_memoria_local()
     return {
         "motor_actual": motor_actual,
         "razonamiento": nivel_raz,
@@ -238,6 +272,9 @@ def estado_vivo():
         "errores_portal_ultima": errores_portal,
         "reglas_activas": reglas_activas,
         "docs_themis_base": docs_themis,
+        "memoria_activa": est_mem["activo"],
+        "memoria_motor": est_mem["motor"],
+        "memoria_recuerdos": est_mem["total_recuerdos"],
     }
 
 
@@ -259,7 +296,7 @@ def resumen_compacto():
         "[AUTOCONOCIMIENTO DEL SISTEMA]",
         f"App: {ident['nombre']} v{ident['version']} ({ident['sistema']}) | Raíz: {ident['raiz']} | IPC: {ident['socket_ipc']}",
         f"Documentos: {ident['carpeta_documentos']} | Memoriales: {vig['salidas']['memoriales']} | PDFs Rama: {vig['salidas']['descargas_pdf']}",
-        f"Estado vivo: motor={e['motor_actual']} (razonamiento={e['razonamiento']}) | procesos activos={e['procesos_activos']} | términos={e['terminos_registrados']} | reglas activas={e['reglas_activas']} | docs Themis={e['docs_themis_base']}",
+        f"Estado vivo: motor={e['motor_actual']} (razonamiento={e['razonamiento']}) | procesos activos={e['procesos_activos']} | términos={e['terminos_registrados']} | reglas activas={e['reglas_activas']} | docs Themis={e['docs_themis_base']} | memoria={e['memoria_motor']} ({e['memoria_recuerdos']} recuerdos)",
         f"Vigilancia Rama: {vig['frecuencia']} | niveles: {', '.join(vig['niveles_busqueda'])} | última rev: {e['ultima_vigilancia']} (errores portal: {e['errores_portal_ultima']})",
         f"Motores: {', '.join(m['motores']['modos'])}",
         f"UI pestañas: {', '.join(m['interfaz']['pestanas'])} | Controles: {', '.join(m['interfaz']['controles'])}",
@@ -295,6 +332,7 @@ def interceptar_chat(texto):
         f"- **Vigilancia Rama (15 min):** {e['procesos_activos']} expediente(s) activo(s), {e['terminos_registrados']} término(s), última revisión `{e['ultima_vigilancia']}` (errores portal: {e['errores_portal_ultima']})",
         f"- **Niveles vigilancia:** {' → '.join(vig['niveles_busqueda'])}",
         f"- **Themis / Reglas:** {e['docs_themis_base']} documento(s) en base jurídica local · {e['reglas_activas']} regla(s) permanente(s) activa(s)",
+        f"- **Memoria persistente:** `{e['memoria_motor']}` ({'activa' if e['memoria_activa'] else 'inactiva'}) · {e['memoria_recuerdos']} recuerdo(s) en base local",
         f"- **Rutas:** Documentos `{ident['carpeta_documentos']}` · Memoriales `{vig['salidas']['memoriales']}`",
         f"- **Módulos cargados ({len(m['modulos'])}):** {', '.join(sorted(m['modulos'].keys()))}",
     ])

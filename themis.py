@@ -213,18 +213,45 @@ def contexto_expediente(texto, base_app=None):
     if ult:
         lineas.append("- Últimas publicaciones: " + " ; ".join(ult))
     try:
+        import terminos_rama
         ruta_term = os.path.join(base, "terminos.json")
         if os.path.exists(ruta_term):
             with open(ruta_term, encoding="utf-8") as ft:
                 terms = json.load(ft)
             items_t = terms.get("terminos", []) if isinstance(terms, dict) else (terms if isinstance(terms, list) else [])
-            rel_t = [x for x in items_t if isinstance(x, dict) and rad_d and rad_d in re.sub(r"\D", "", str(x.get("radicado", "")))]
-            for tm in rel_t[:2]:
-                lineas.append(f"- Término: {tm.get('actuacion', 'plazo')} ({tm.get('dias_habiles', '?')}d) vence {tm.get('fecha_vencimiento', '?')}")
+            rel_t = [
+                x for x in items_t
+                if isinstance(x, dict)
+                and x.get("estado", "activo") == "activo"
+                and rad_d and rad_d in re.sub(r"\D", "", str(x.get("radicado", "")))
+            ]
+            for tm in rel_t[:3]:
+                conc = tm.get("concepto") or tm.get("actuacion") or "plazo"
+                f_venc = tm.get("fecha_vencimiento") or "?"
+                try:
+                    sem = terminos_rama.calcular_semaforo_urgencia(
+                        fecha_vencimiento_iso=f_venc,
+                        incluir_vacancia=tm.get("incluir_vacancia", True),
+                    )
+                    etq_sem = f"[{sem['etiqueta_corta']}] {sem['etiqueta']}"
+                except Exception:
+                    etq_sem = f"vence {f_venc}"
+                lineas.append(f"- Término: {str(conc)[:80]} ({tm.get('dias_habiles', '?')}d) — {etq_sem} ({f_venc})")
+    except Exception:
+        pass
+    try:
+        import carpeta_probatoria
+        carp = carpeta_probatoria.resumen_carpeta_probatoria(rad, crear=False)
+        if carp and carp.get("ruta"):
+            cats = carp.get("por_categoria") or {}
+            lineas.append(
+                f"- Carpeta probatoria: {carp['ruta']} ({carp.get('total_documentos', 0)} doc(s): "
+                f"autos={cats.get('autos', 0)}, adjuntos={cats.get('adjuntos', 0)}, pruebas={cats.get('pruebas', 0)})"
+            )
     except Exception:
         pass
     lineas.append("[FIN EXPEDIENTE VINCULADO]")
-    return "\n".join(lineas)[:950]
+    return "\n".join(lineas)[:1150]
 
 
 def contexto(texto, forzar=False):

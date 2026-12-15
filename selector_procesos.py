@@ -425,7 +425,7 @@ class SelectorProcesosRadicados(QtWidgets.QDialog):
         self.lbl_confirmacion.setObjectName("TextoConfirmacion")
         self.lbl_confirmacion.setWordWrap(True)
 
-        btn_si = QtWidgets.QPushButton("Sí, eliminar")
+        btn_si = QtWidgets.QPushButton("Sí, eliminar definitivamente")
         btn_si.setObjectName("BtnConfirmarSi")
         btn_si.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_si.clicked.connect(self._confirmar_eliminacion)
@@ -592,7 +592,8 @@ class SelectorProcesosRadicados(QtWidgets.QDialog):
         nombre = datos.get("nombre") or datos.get("alias") or "este proceso"
         radicado = datos.get("radicado", "")
         self.lbl_confirmacion.setText(
-            f"¿Eliminar el proceso de {nombre} ({radicado})?"
+            f"¿Eliminar definitivamente el proceso de {nombre} ({radicado})? "
+            "También se borrarán alertas de términos, agenda y carpeta local."
         )
         self.banner_confirmacion.show()
 
@@ -602,13 +603,7 @@ class SelectorProcesosRadicados(QtWidgets.QDialog):
             return
         self.banner_confirmacion.hide()
         radicado_objetivo = datos.get("radicado")
-        self._procesos = [
-            p for p in self._procesos if p.get("radicado") != radicado_objetivo
-        ]
-        self._filtrar_procesos(self.input_filtro.text())
-        self.lbl_feedback.setText(
-            f"Proceso {radicado_objetivo} eliminado de la vista."
-        )
+        self.lbl_feedback.setText(f"Eliminación definitiva solicitada para {radicado_objetivo}...")
         self.lbl_feedback.show()
         self.eliminar_solicitado.emit(datos)
 
