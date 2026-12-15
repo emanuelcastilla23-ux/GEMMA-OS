@@ -1,6 +1,5 @@
 """Resolucion portable de recursos incluida en instalacion y paquete PyInstaller."""
 
-import os
 import sys
 from pathlib import Path
 

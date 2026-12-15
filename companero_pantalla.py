@@ -11,10 +11,22 @@ RUTA_PID = os.path.join(BASE, ".companero_pantalla.pid")
 RUTA_MPV_PID = os.path.join(BASE, ".companero_mpv.pid")
 ENFRIAMIENTO_OBSERVACION_S = 120
 
-def _log(msg):
+def _log(msg, nivel="INFO"):
     try:
-        with open(RUTA_LOG, "a", encoding="utf-8") as f:
-            f.write(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
+        import bitacora_ejecucion
+        limpio = bitacora_ejecucion.sanitizar_texto(msg)
+        niv = bitacora_ejecucion.normalizar_nivel(nivel)
+        with bitacora_ejecucion.bloqueo_bitacora(RUTA_LOG) as dest:
+            prev = b""
+            if os.path.isfile(dest):
+                with open(dest, "rb") as f_in:
+                    prev = f_in.read()
+            linea = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [{niv}] {limpio}\n".encode("utf-8")
+            if prev and (len(prev) + len(linea) > 512 * 1024):
+                bitacora_ejecucion._rotar_bajo_bloqueo(dest, 2)
+                prev = b""
+            bitacora_ejecucion.escribir_bytes_atomico(dest, prev + linea)
+        bitacora_ejecucion.registrar(niv, "companero_pantalla", limpio, evento="companero")
     except Exception:
         pass
 

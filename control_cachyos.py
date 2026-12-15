@@ -1,4 +1,4 @@
-import os, re, shutil, sys, unicodedata
+import os, re, shutil, unicodedata
 import subprocess_compat as subprocess
 
 BASE = os.path.dirname(os.path.abspath(__file__))

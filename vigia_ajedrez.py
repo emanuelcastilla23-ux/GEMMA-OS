@@ -1,5 +1,5 @@
 """Observador de partidas de Lichess (ver instalar_vigia_ajedrez.py)."""
-from plataforma import bloquear, desbloquear, python_app, ruta_estado
+from plataforma import bloquear, python_app, ruta_estado
 import json
 import os
 import re

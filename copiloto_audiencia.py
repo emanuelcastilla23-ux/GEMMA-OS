@@ -1429,7 +1429,11 @@ def detener_copiloto(exportar=True):
     return f"Copiloto detenido. Documento consolidado guardado y abierto:\n- Archivo: {ruta_docx}"
 
 _RE_BYPASS_INICIO = re.compile(
-    r"^[¿¡\"'.,!\s]*(?:(?:oye|hey|eh|mira|disculpa|perd[oó]n|por\s+favor)[,.:;!\s]+)?(?:gato|gemma|gema|asistente|consulta)\b[:,.?!;\s]+(.+)$",
+    # "consulta" es ambiguo: como nombre del asistente va seguido de puntuación
+    # ("Consulta, revisa esto"); como verbo lleva su objeto tras un espacio
+    # ("consulta el estado de los procesos") y en ese caso NO debe recortarse.
+    r"^[¿¡\"'.,!\s]*(?:(?:oye|hey|eh|mira|disculpa|perd[oó]n|por\s+favor)[,.:;!\s]+)?"
+    r"(?:(?:gato|gemma|gema|asistente)\b[:,.?!;\s]+|consulta\b[:,.?!;]+)(.+)$",
     re.I | re.S,
 )
 _RE_BYPASS_FRASE = re.compile(
