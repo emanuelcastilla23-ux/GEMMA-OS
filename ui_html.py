@@ -10,7 +10,7 @@ import os
 import re
 import sys
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -105,6 +105,11 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         except Exception as error:  # se queda la ventana clásica
             self._web_ok = False
             print("[ui_html] no pude montar la interfaz HTML:", error, flush=True)
+        try:
+            from ui_correo import GestorCorreo
+            self._gestor_correo = GestorCorreo(self)
+        except Exception as error:
+            print("[ui_html] correo asistido no disponible:", error, flush=True)
         # Vigilancia de Rama Judicial: primera revisión a los 2 min, luego cada 15 min
         try:
             if not hasattr(self, "_vig_timer"):
@@ -412,7 +417,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     self._js("toast", "Antigravity usará: " + nombre, "accent")
             elif accion in ("caso_get", "caso_set", "tarea_add", "tarea_toggle", "tarea_del",
                             "evento_add", "evento_del", "archivo_abrir", "archivo_clasificar",
-                            "carpeta_abrir", "agenda_get", "ics_exportar", "termino_del", "archivo_eliminar",
+                            "carpeta_abrir", "carpeta_probatoria_abrir", "agenda_get", "ics_exportar", "termino_del", "archivo_eliminar",
                             "archivo_mover", "caso_activo", "importar_carpeta"):
                 self._caso_accion(accion, d)
             elif accion == "update_info":
@@ -460,6 +465,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         if not hasattr(self, "_vig_timer"):
             self._iniciar_vigilancia()
 
+        try:
+            g.reconciliar_procesos_activos()
+        except Exception as error:
+            self._js("toast", f"No se pudo reconciliar la caché CPNU ({type(error).__name__})", "danger")
         registros = g.cargar_db().get("procesos", [])
         vr = None
         base_vr = {}
@@ -476,6 +485,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         hace_24h = (datetime.now() - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
         import casos as _c
         _prox = {}
+        _sem_por_rad = {}
+        _alertas_por_rad = {}
         try:
             _hoy = datetime.now().strftime("%Y-%m-%d")
             for _i in _c.agenda(dias=3650):
@@ -483,6 +494,31 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     _prox.setdefault(_i["radicado"], _i["fecha"][:10])
         except Exception:
             pass
+        try:
+            _agrup_t = {}
+            for _t in _c._terminos():
+                _agrup_t.setdefault(_t.get("radicado", ""), []).append(_t)
+            for _rk, _lista_t in _agrup_t.items():
+                _res_sem = _c.semaforo_proceso(_rk)
+                if _res_sem.get("peor_semaforo"):
+                    _sem_por_rad[_rk] = _res_sem["peor_semaforo"]
+            import terminos_rama as _tr
+            for _al in _tr.alertas_terminos_radicado(incluir_amarillo=True):
+                _rk = re.sub(r"\D", "", str(_al.get("radicado", ""))) or str(_al.get("radicado", "")).strip()
+                _alertas_por_rad.setdefault(_rk, []).append({
+                    "concepto": _al.get("concepto", ""),
+                    "fecha_vencimiento": _al.get("fecha_vencimiento", ""),
+                    "dias_restantes": _al.get("dias_restantes"),
+                    "semaforo": _al.get("semaforo", ""),
+                    "etiqueta": _al.get("etiqueta_semaforo", ""),
+                })
+        except Exception:
+            pass
+        _cp = None
+        try:
+            import carpeta_probatoria as _cp
+        except Exception:
+            _cp = None
         for p in registros:
             crudo = str(p.get("radicado", "")).strip()
             digitos = re.sub(r"\D", "", crudo) or crudo
@@ -497,6 +533,13 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                         fecha = pubs[0].get("fecha_iso") or ""
                 except Exception:
                     pass
+            _carp_info = None
+            if _cp is not None:
+                try:
+                    _carp_info = _cp.resumen_carpeta_probatoria(clave_rad, crear=False)
+                except Exception:
+                    _carp_info = None
+            _als_proc = _alertas_por_rad.get(digitos) or _alertas_por_rad.get(clave_rad) or []
             salida.append({
                 "radicado": clave_rad,
                 "activo": bool(p.get("activo", True)),
@@ -508,6 +551,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 "conNovedad": bool(p.get("novedad") or p.get("con_novedad") or p.get("nueva_actuacion") or nov.get(digitos, "") >= hace_24h),
                 "prioridad": _c.get_meta(digitos)["prioridad"],
                 "proximo": _prox.get(digitos, ""),
+                "semaforo": _sem_por_rad.get(digitos),
+                "alertas_terminos": _als_proc,
+                "alertaTexto": _als_proc[0]["etiqueta"] if _als_proc else "",
+                "carpetaProbatoria": _carp_info,
                 "_orden": nov.get(digitos) or ((fecha[:10] + " 00:00:00") if fecha else ""),
                 "formato": str(p.get("formato") or "auto").lower(),
             })
@@ -583,10 +630,16 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             errores = int((info_vig or {}).get("errores_portal", 0) or 0)
             ok_portal = bool(ok_proc and info_vig is not None and info_vig.get("ok", False))
             if not ok_portal or errores > 0:
+                causa_real = str((info_vig or {}).get("causa_real") or "").strip()
                 detalle_err = str((info_vig or {}).get("detalle_error") or err_txt or "").strip()
                 if detalle_err:
                     print("[ui_html] vigilancia error:", detalle_err[:300], flush=True)
-                detalle = f"⚠️ Portal Rama Judicial: {errores} consulta(s) sin confirmar" if errores else "⚠️ No se pudo confirmar la consulta con el portal de Rama Judicial"
+                if causa_real:
+                    detalle = f"⚠️ Portal Rama Judicial ({errores} pendiente(s)): {causa_real[:140]}"
+                elif errores:
+                    detalle = f"⚠️ Portal Rama Judicial: {errores} consulta(s) sin confirmar"
+                else:
+                    detalle = "⚠️ No se pudo confirmar la consulta con el portal de Rama Judicial"
                 self._js("toast", detalle, "accent")
             elif es_manual:
                 self._js("toast", "Revisión terminada: portal verificado sin novedades nuevas", "active")
@@ -604,27 +657,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         self._js("toast", "Novedad: %s" % hallazgos[0].get("nombre", "proceso"), "active")
 
     def _guardar_formatos(self, mapa):
-        import json
-        ruta = os.path.join(BASE, "radicados.json")
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                db = json.load(f)
-        except Exception:
-            return False
-        validos = ("largo", "corto", "auto", "todo")
-        cambio = False
-        for p in db.get("procesos", []):
-            dig = re.sub(r"\D", "", str(p.get("radicado", "")))
-            nuevo = str((mapa or {}).get(dig, "")).lower()
-            if nuevo in validos and str(p.get("formato", "auto")).lower() != nuevo:
-                p["formato"] = nuevo
-                cambio = True
-        if cambio:
-            tmp = ruta + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(db, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, ruta)
-        return True
+        import gestion_radicados as g
+        return g.guardar_formatos_procesos(mapa)
 
     def _revisar_formatos(self, mapa):
         self._guardar_formatos(mapa if isinstance(mapa, dict) else {})
@@ -639,13 +673,25 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         self._js("toast", "Revisión iniciada con los formatos elegidos", "accent")
         self._vigilancia_tick()
 
+    def _refrescar_procesos_agenda(self):
+        self._js("procesos", self._lista_procesos())
+        self._js("resumen", self._resumen())
+        import casos
+        self._js("agenda", casos.agenda(dias=90))
+
     def _eliminar_proceso(self, digitos):
         import gestion_radicados as g
 
         crudo = self._rad_original.get(digitos, digitos)
-        g.eliminar_proceso(crudo)
-        self._js("procesos", self._lista_procesos())
-        self._js("toast", "Radicado eliminado", "accent")
+        resultado = g.eliminar_proceso_definitivo(crudo)
+        self._refrescar_procesos_agenda()
+        detalle = "; ".join(resultado.get("errores", []))
+        if resultado.get("ok"):
+            self._js("toast", "Eliminación definitiva completada", "accent")
+        elif resultado.get("parcial"):
+            self._js("toast", "Borrado parcial: " + detalle, "danger")
+        else:
+            self._js("toast", "No se pudo eliminar: " + detalle, "danger")
 
     def _descargar_providencia(self, digitos):
         crudo = self._rad_original.get(digitos, digitos)
@@ -680,7 +726,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 )
                 QDesktopServices.openUrl(QUrl.fromLocalFile(ruta))
             else:
-                motivo = (res or {}).get("mensaje") or "El descargador no devolvió respuesta."
+                motivo = (res or {}).get("mensaje_usuario") or (res or {}).get("mensaje") or "El descargador no devolvió respuesta."
                 self.append_assistant("No pude descargarla: " + str(motivo)[:500], source="Rama Judicial")
 
         proceso.finished.connect(_fin)
@@ -746,14 +792,47 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         rad = re.sub(r"\D", "", str(d.get("rad", "")))
 
         def _enviar_caso():
-            self._js("casoDatos", {
+            error_tareas = ""
+            try:
+                lista_tareas = c.tareas(rad)
+            except c.ArchivoTareasCorruptoError as err:
+                lista_tareas = []
+                error_tareas = str(err)
+                self._js("toast", error_tareas, "accent")
+            try:
+                lista_agenda = c.agenda(rad=rad)
+            except c.ArchivoTareasCorruptoError as err:
+                lista_agenda = []
+                if not error_tareas:
+                    error_tareas = str(err)
+                    self._js("toast", error_tareas, "accent")
+            rad_crudo = getattr(self, "_rad_original", {}).get(rad, str(d.get("rad", "")).strip() or rad)
+            alertas_rad = []
+            carpeta_prob = None
+            try:
+                import terminos_rama as _tr
+                alertas_rad = _tr.alertas_terminos_radicado(rad_crudo, incluir_amarillo=True)
+            except Exception:
+                alertas_rad = []
+            try:
+                import carpeta_probatoria as _cp
+                carpeta_prob = _cp.resumen_carpeta_probatoria(rad_crudo, crear=True)
+            except Exception:
+                carpeta_prob = None
+            payload = {
                 "rad": rad,
                 "meta": c.get_meta(rad),
                 "archivos": c.listar_archivos(rad, str(d.get("q", ""))),
-                "tareas": c.tareas(rad),
+                "tareas": lista_tareas,
                 "eventos": c.eventos(rad),
-                "agenda": c.agenda(rad=rad),
-            })
+                "agenda": lista_agenda,
+                "semaforo": c.semaforo_proceso(rad),
+                "alertas_terminos": alertas_rad,
+                "carpeta_probatoria": carpeta_prob,
+            }
+            if error_tareas:
+                payload["error_tareas"] = error_tareas
+            self._js("casoDatos", payload)
 
         if accion == "caso_get":
             _enviar_caso()
@@ -761,14 +840,29 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             c.set_meta(rad, **(d.get("campos") or {}))
             _enviar_caso()
         elif accion == "tarea_add":
-            if str(d.get("texto", "")).strip():
-                c.tarea_add(rad, d.get("texto", ""), d.get("fecha", ""))
+            try:
+                if str(d.get("texto", "")).strip():
+                    c.tarea_add(rad, d.get("texto", ""), d.get("fecha", ""))
+            except c.ArchivoTareasCorruptoError as err:
+                self._js("toast", str(err), "accent")
+                self.append_assistant(str(err), source="Casos")
+                return
             _enviar_caso()
         elif accion == "tarea_toggle":
-            c.tarea_toggle(str(d.get("id", "")))
+            try:
+                c.tarea_toggle(str(d.get("id", "")))
+            except c.ArchivoTareasCorruptoError as err:
+                self._js("toast", str(err), "accent")
+                self.append_assistant(str(err), source="Casos")
+                return
             _enviar_caso()
         elif accion == "tarea_del":
-            c.tarea_del(str(d.get("id", "")))
+            try:
+                c.tarea_del(str(d.get("id", "")))
+            except c.ArchivoTareasCorruptoError as err:
+                self._js("toast", str(err), "accent")
+                self.append_assistant(str(err), source="Casos")
+                return
             _enviar_caso()
         elif accion == "evento_add":
             if str(d.get("titulo", "")).strip() and str(d.get("inicio", "")).strip():
@@ -785,6 +879,12 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 QDesktopServices.openUrl(QUrl.fromLocalFile(ruta))
         elif accion == "carpeta_abrir":
             QDesktopServices.openUrl(QUrl.fromLocalFile(c.carpeta_caso(rad)))
+        elif accion == "carpeta_probatoria_abrir":
+            import carpeta_probatoria as _cp
+            rad_obj = getattr(self, "_rad_original", {}).get(rad, str(d.get("rad", "")).strip() or rad)
+            ruta_cp = _cp.ruta_carpeta_probatoria(rad_obj, crear=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(ruta_cp))
+            self._js("toast", "Carpeta probatoria abierta", "active")
         elif accion == "archivo_clasificar":
             rutas, _f = QFileDialog.getOpenFileNames(self, "Agregar archivos al caso")
             for r in rutas:
@@ -816,9 +916,18 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     self._js("toast", "Clasificando %d archivo(s) con IA…" % len(res["dudosos"]), "accent")
                     self._clasificar_dudosos(rad, res["dudosos"])
         elif accion == "agenda_get":
-            self._js("agenda", c.agenda(dias=int(d.get("dias", 90) or 90)))
+            try:
+                self._js("agenda", c.agenda(dias=int(d.get("dias", 90) or 90)))
+            except c.ArchivoTareasCorruptoError as err:
+                self._js("toast", str(err), "accent")
+                self.append_assistant(str(err), source="Casos")
         elif accion == "ics_exportar":
-            ruta = c.exportar_ics()
+            try:
+                ruta = c.exportar_ics()
+            except c.ArchivoTareasCorruptoError as err:
+                self._js("toast", str(err), "accent")
+                self.append_assistant(str(err), source="Casos")
+                return
             QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(ruta)))
             self._js("toast", "Agenda exportada: " + os.path.basename(ruta), "accent")
 
@@ -858,7 +967,20 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         from datetime import datetime
         import gestion_radicados as g
 
-        out = {"portal_ok": 0, "portal_total": 0, "revision": "", "c7": 0, "c14": 0, "motor": {}}
+        out = {
+            "portal_ok": 0, "portal_total": 0, "revision": "", "c7": 0, "c14": 0,
+            "motor": {}, "semaforo_terminos": {}, "alertas_terminos": [],
+        }
+        try:
+            import casos as _c_res
+            out["semaforo_terminos"] = _c_res.semaforo_proceso()
+        except Exception:
+            pass
+        try:
+            import terminos_rama as _tr_res
+            out["alertas_terminos"] = _tr_res.alertas_terminos_radicado(incluir_amarillo=True)[:8]
+        except Exception:
+            pass
         try:
             ps = [p for p in g.cargar_db().get("procesos", []) if p.get("activo", True) is not False]
             out["portal_total"] = len(ps)

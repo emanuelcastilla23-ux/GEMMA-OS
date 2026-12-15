@@ -1,4 +1,4 @@
-import json, os, re, shutil, unicodedata, uuid
+import hashlib, json, os, re, shutil, tempfile, threading, unicodedata, uuid
 from datetime import date, datetime, timedelta, timezone
 
 RAIZ = os.environ.get("GEMMA_CASOS_DIR") or os.path.expanduser("~/Documentos/Asistente")
@@ -7,11 +7,31 @@ RUTA_META = os.path.join(RAIZ, "casos_meta.json")
 RUTA_TAREAS = os.path.join(RAIZ, "tareas.json")
 RUTA_EVENTOS = os.path.join(RAIZ, "eventos.json")
 RUTA_ICS = os.path.join(RAIZ, "Agenda_Casos.ics")
-SUBCARPETAS = ("Providencias", "Memoriales", "Correos", "Otros")
+SUBCARPETAS = ("Autos", "Adjuntos", "Pruebas", "Providencias", "Memoriales", "Correos", "Otros")
 
 
 def _dig(rad):
     return re.sub(r"\D", "", str(rad or ""))
+
+
+_LOCK_TAREAS = threading.RLock()
+_LOCK_ICS = threading.RLock()
+
+
+class ArchivoTareasCorruptoError(RuntimeError):
+    """Error controlado cuando tareas.json está corrupto y no debe tratarse como vacío ni sobrescribirse."""
+
+    def __init__(self, ruta, respaldo="", detalle=""):
+        self.ruta = ruta
+        self.respaldo = respaldo
+        self.detalle = detalle
+        msg = "El archivo de tareas (%s) está corrupto y no fue sobrescrito" % os.path.basename(ruta)
+        if respaldo:
+            msg += "; se creó respaldo automático en %s" % respaldo
+        if detalle:
+            msg += " (%s)" % detalle
+        msg += ". Revisa o restaura el archivo antes de continuar."
+        super().__init__(msg)
 
 
 def _leer(ruta, defecto):
@@ -23,11 +43,113 @@ def _leer(ruta, defecto):
 
 
 def _escribir(ruta, data):
-    os.makedirs(os.path.dirname(ruta), exist_ok=True)
-    tmp = "%s.tmp.%d" % (ruta, os.getpid())
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, ruta)
+    objetivo = os.path.abspath(ruta)
+    carpeta = os.path.dirname(objetivo) or "."
+    os.makedirs(carpeta, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".casos_", suffix=".tmp", dir=carpeta)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, objetivo)
+    except Exception:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
+
+
+def _respaldar_archivo_corrupto(ruta):
+    objetivo = os.path.abspath(ruta)
+    carpeta = os.path.dirname(objetivo) or "."
+    nombre = os.path.basename(objetivo)
+    try:
+        with open(objetivo, "rb") as f:
+            crudo = f.read()
+    except OSError:
+        crudo = b""
+    h8 = hashlib.sha256(crudo).hexdigest()[:8]
+    sufijo = "_%s.corrupto.json" % h8
+    try:
+        for existente in sorted(os.listdir(carpeta)):
+            if existente.startswith(nombre + ".") and existente.endswith(sufijo):
+                return os.path.join(carpeta, existente)
+    except OSError:
+        pass
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    respaldo = os.path.join(carpeta, "%s.%s%s" % (nombre, ts, sufijo))
+    shutil.copy2(objetivo, respaldo)
+    return respaldo
+
+
+def _leer_tareas_seguro(ruta=None):
+    objetivo = ruta or RUTA_TAREAS
+    with _LOCK_TAREAS:
+        if not os.path.exists(objetivo):
+            return []
+        try:
+            with open(objetivo, encoding="utf-8") as f:
+                data = json.load(f)
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as e:
+            respaldo = _respaldar_archivo_corrupto(objetivo)
+            raise ArchivoTareasCorruptoError(objetivo, respaldo=respaldo, detalle=str(e)) from e
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            respaldo = _respaldar_archivo_corrupto(objetivo)
+            raise ArchivoTareasCorruptoError(
+                objetivo,
+                respaldo=respaldo,
+                detalle="formato raíz inválido (se esperaba una lista de tareas)",
+            )
+        return data
+
+
+def _escribir_tareas_seguro(lista, ruta=None):
+    objetivo = ruta or RUTA_TAREAS
+    if not isinstance(lista, list) or not all(isinstance(item, dict) for item in lista):
+        raise ValueError("La lista de tareas debe contener únicamente objetos JSON válidos.")
+    with _LOCK_TAREAS:
+        if os.path.exists(objetivo):
+            _leer_tareas_seguro(objetivo)
+        _escribir(objetivo, lista)
+
+
+def _leer_json_borrado(ruta, defecto):
+    if not os.path.exists(ruta):
+        return defecto
+    with open(ruta, encoding="utf-8") as archivo:
+        return json.load(archivo)
+
+
+def eliminar_datos_proceso(radicado):
+    """Elimina metadatos, tareas y eventos de un proceso y regenera la agenda."""
+    objetivo = _dig(radicado)
+    if not objetivo:
+        raise ValueError("Radicado inválido para eliminar datos del caso.")
+
+    meta = _leer_json_borrado(RUTA_META, {})
+    tareas_actuales = _leer_json_borrado(RUTA_TAREAS, [])
+    eventos_actuales = _leer_json_borrado(RUTA_EVENTOS, [])
+    if not isinstance(meta, dict):
+        raise ValueError("casos_meta.json debe contener un objeto JSON.")
+    if not isinstance(tareas_actuales, list) or not all(isinstance(item, dict) for item in tareas_actuales):
+        raise ValueError("tareas.json debe contener una lista de objetos JSON.")
+    if not isinstance(eventos_actuales, list) or not all(isinstance(item, dict) for item in eventos_actuales):
+        raise ValueError("eventos.json debe contener una lista de objetos JSON.")
+
+    for clave in list(meta):
+        if _dig(clave) == objetivo:
+            del meta[clave]
+    tareas_filtradas = [item for item in tareas_actuales if _dig(item.get("radicado")) != objetivo]
+    eventos_filtrados = [item for item in eventos_actuales if _dig(item.get("radicado")) != objetivo]
+
+    _escribir(RUTA_META, meta)
+    with _LOCK_TAREAS:
+        _escribir(RUTA_TAREAS, tareas_filtradas)
+    _escribir(RUTA_EVENTOS, eventos_filtrados)
+    exportar_ics()
 
 
 def _id():
@@ -83,7 +205,13 @@ def archivos_del(rad, rutas):
     for r in rutas or []:
         ruta = os.path.realpath(str(r))
         if ruta.startswith(base + os.sep) and os.path.isfile(ruta):
-            os.remove(ruta)
+            try:
+                import carpeta_probatoria
+                carpeta_probatoria.eliminar_documento(rad, ruta, borrar_archivo=True, raiz_casos=CARPETA_CASOS)
+                if os.path.isfile(ruta):
+                    os.remove(ruta)
+            except Exception:
+                os.remove(ruta)
             n += 1
     return n
 
@@ -99,6 +227,19 @@ def archivos_mover(rad, rutas, subcarpeta):
             continue
         if os.path.dirname(ruta) == os.path.join(base, subcarpeta):
             continue
+        try:
+            import carpeta_probatoria
+            carpeta_probatoria.mover_documento(
+                rad,
+                ruta,
+                subcarpeta,
+                subcarpeta_forzada=subcarpeta,
+                raiz_casos=CARPETA_CASOS,
+            )
+            n += 1
+            continue
+        except Exception:
+            pass
         destino = os.path.join(base, subcarpeta, os.path.basename(ruta))
         if os.path.exists(destino):
             nombre, ext = os.path.splitext(os.path.basename(ruta))
@@ -111,38 +252,54 @@ def archivos_mover(rad, rutas, subcarpeta):
 def clasificar_archivo(rad, ruta_origen, subcarpeta="Otros"):
     if subcarpeta not in SUBCARPETAS:
         subcarpeta = "Otros"
-    destino = os.path.join(carpeta_caso(rad), subcarpeta, os.path.basename(ruta_origen))
-    if os.path.exists(destino):
-        nombre, ext = os.path.splitext(os.path.basename(ruta_origen))
-        destino = os.path.join(os.path.dirname(destino), "%s_%s%s" % (nombre, _id(), ext))
-    shutil.copy2(ruta_origen, destino)
-    return destino
+    try:
+        import carpeta_probatoria
+        res = carpeta_probatoria.registrar_documento(
+            rad,
+            ruta_origen,
+            categoria=subcarpeta,
+            subcarpeta_forzada=subcarpeta,
+            fuente="casos_clasificar",
+            raiz_casos=CARPETA_CASOS,
+        )
+        return res["ruta"]
+    except Exception:
+        destino = os.path.join(carpeta_caso(rad), subcarpeta, os.path.basename(ruta_origen))
+        if os.path.exists(destino):
+            nombre, ext = os.path.splitext(os.path.basename(ruta_origen))
+            destino = os.path.join(os.path.dirname(destino), "%s_%s%s" % (nombre, _id(), ext))
+        shutil.copy2(ruta_origen, destino)
+        return destino
 
 
 # ---------- tareas
 def tareas(rad=None):
-    lista = _leer(RUTA_TAREAS, [])
+    lista = _leer_tareas_seguro()
     return [t for t in lista if not rad or t.get("radicado") == _dig(rad)]
 
 
 def tarea_add(rad, texto, fecha=""):
-    lista = _leer(RUTA_TAREAS, [])
-    t = {"id": _id(), "radicado": _dig(rad), "texto": str(texto).strip(), "fecha": str(fecha).strip(), "hecha": False}
-    lista.append(t)
-    _escribir(RUTA_TAREAS, lista)
-    return t
+    with _LOCK_TAREAS:
+        lista = _leer_tareas_seguro()
+        t = {"id": _id(), "radicado": _dig(rad), "texto": str(texto).strip(), "fecha": str(fecha).strip(), "hecha": False}
+        lista.append(t)
+        _escribir_tareas_seguro(lista)
+        return t
 
 
 def tarea_toggle(tid):
-    lista = _leer(RUTA_TAREAS, [])
-    for t in lista:
-        if t.get("id") == tid:
-            t["hecha"] = not t.get("hecha", False)
-    _escribir(RUTA_TAREAS, lista)
+    with _LOCK_TAREAS:
+        lista = _leer_tareas_seguro()
+        for t in lista:
+            if t.get("id") == tid:
+                t["hecha"] = not t.get("hecha", False)
+        _escribir_tareas_seguro(lista)
 
 
 def tarea_del(tid):
-    _escribir(RUTA_TAREAS, [t for t in _leer(RUTA_TAREAS, []) if t.get("id") != tid])
+    with _LOCK_TAREAS:
+        lista = _leer_tareas_seguro()
+        _escribir_tareas_seguro([t for t in lista if t.get("id") != tid])
 
 
 # ---------- eventos
@@ -173,31 +330,65 @@ def _rest(f):
         return None
 
 
-def _terminos():
+def _terminos(hoy=None):
     try:
         import terminos_rama
         d = terminos_rama.cargar_terminos()
     except Exception:
         return []
     lista = (d.get("terminos") or d.get("items") or []) if isinstance(d, dict) else (d or [])
-    vivos = set()
-    try:
-        import gestion_radicados as g
-        vivos = {_dig(p.get("radicado")) for p in g.cargar_db().get("procesos", [])}
-    except Exception:
-        pass
+    import gestion_radicados as g
+    vivos = g.radicados_activos()
     out = []
     for t in lista:
         if not isinstance(t, dict):
             continue
         f = str(t.get("fecha_vencimiento", "")).strip()[:10]
-        if f and t.get("estado", "activo") == "activo" and (not vivos or _dig(t.get("radicado", "")) in vivos):
+        if f and t.get("estado", "activo") == "activo" and _dig(t.get("radicado", "")) in vivos:
             conc = re.sub(r"\s+", " ", str(t.get("concepto") or "término")).strip()
             if len(conc) > 70:
                 conc = conc[:70].rstrip() + "…"
-            out.append({"tipo": "termino", "titulo": "Vence: %s" % conc,
-                        "fecha": f, "radicado": _dig(t.get("radicado", "")), "id": str(t.get("id", "")), "restantes": _rest(f)})
+            try:
+                sem = terminos_rama.calcular_semaforo_urgencia(
+                    fecha_vencimiento_iso=f,
+                    hoy=hoy,
+                    incluir_vacancia=t.get("incluir_vacancia", True),
+                )
+            except Exception:
+                sem = None
+            item = {
+                "tipo": "termino",
+                "titulo": "Vence: %s" % conc,
+                "fecha": f,
+                "radicado": _dig(t.get("radicado", "")),
+                "id": str(t.get("id", "")),
+                "restantes": sem["dias_restantes"] if sem else _rest(f),
+            }
+            if sem:
+                item["semaforo"] = sem["nivel"]
+                item["semaforo_etiqueta"] = sem["etiqueta"]
+                item["semaforo_corta"] = sem["etiqueta_corta"]
+                item["semaforo_color"] = sem["color_texto"]
+                item["semaforo_fondo"] = sem["color_fondo"]
+                item["semaforo_detalle"] = sem
+            out.append(item)
     return out
+
+
+def semaforo_proceso(rad=None, hoy=None):
+    """Resumen del semáforo de urgencia para un radicado o para todos los procesos activos."""
+    try:
+        import terminos_rama
+    except Exception:
+        return {
+            "total": 0, "vencido": 0, "rojo": 0, "amarillo": 0, "verde": 0,
+            "vence_hoy": 0, "alertas": 0, "peor_nivel": "", "peor_semaforo": None,
+        }
+    items = _terminos(hoy=hoy)
+    if rad is not None:
+        objetivo = _dig(rad)
+        items = [t for t in items if t.get("radicado") == objetivo]
+    return terminos_rama.resumir_semaforos(items, hoy=hoy)
 
 
 def termino_del(tid):
@@ -213,15 +404,21 @@ def termino_del(tid):
 
 def agenda(dias=90, rad=None):
     limite = (date.today() + timedelta(days=dias)).isoformat()
+    import gestion_radicados as g
+    vivos = g.radicados_activos()
+    objetivo = _dig(rad) if rad else None
     items = []
     for e in eventos(rad):
+        if _dig(e.get("radicado")) not in vivos or (objetivo and _dig(e.get("radicado")) != objetivo):
+            continue
         items.append({"tipo": e.get("tipo", "evento"), "titulo": e["titulo"], "fecha": e["inicio"],
                       "radicado": e["radicado"], "id": e["id"], "lugar": e.get("lugar", "")})
     for t in _terminos():
-        if not rad or t["radicado"] == _dig(rad):
+        if t["radicado"] in vivos and (not objetivo or t["radicado"] == objetivo):
             items.append(t)
     for t in tareas(rad):
-        if t.get("fecha") and not t.get("hecha"):
+        if (_dig(t.get("radicado")) in vivos and (not objetivo or _dig(t.get("radicado")) == objetivo)
+                and t.get("fecha") and not t.get("hecha")):
             items.append({"tipo": "tarea", "titulo": t["texto"], "fecha": t["fecha"],
                           "radicado": t["radicado"], "id": t["id"]})
     items = [i for i in items if i["fecha"][:10] <= limite]
@@ -241,7 +438,8 @@ def _ics_fecha(f):
 
 
 def exportar_ics(ruta=None, dias=365):
-    ruta = ruta or RUTA_ICS
+    ruta_salida = ruta or RUTA_ICS
+    destino = os.path.abspath(ruta_salida)
     lineas = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//GEMMA OS//Casos//ES"]
     for i in agenda(dias=dias):
         tipo, ini = _ics_fecha(i["fecha"])
@@ -251,10 +449,25 @@ def exportar_ics(ruta=None, dias=365):
                    "SUMMARY:%s" % _ics_txt("[%s] %s" % (i["tipo"], i["titulo"])),
                    "DESCRIPTION:%s" % _ics_txt("Radicado " + i["radicado"]), "END:VEVENT"]
     lineas.append("END:VCALENDAR")
-    os.makedirs(os.path.dirname(ruta), exist_ok=True)
-    with open(ruta, "w", encoding="utf-8", newline="") as f:
-        f.write("\r\n".join(lineas) + "\r\n")
-    return ruta
+    contenido = "\r\n".join(lineas) + "\r\n"
+    carpeta = os.path.dirname(destino) or "."
+    with _LOCK_ICS:
+        os.makedirs(carpeta, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".agenda_", suffix=".ics.tmp", dir=carpeta)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                f.write(contenido)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, destino)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
+    return ruta_salida
 
 
 # ---------- clasificación automática e importación de carpetas
@@ -310,6 +523,7 @@ def reclasificar_local(rad, desde="todos"):
 
 
 def importar_carpeta(rad, origen):
+    import carpeta_probatoria
     origen = os.path.realpath(str(origen))
     base = os.path.realpath(carpeta_caso(rad))
     res = {"copiados": 0, "omitidos": 0, "ignorados": 0,
@@ -325,17 +539,24 @@ def importar_carpeta(rad, origen):
             cat = clasificar_nombre(nombre)
             sub = cat or "Otros"
             try:
-                tam = os.path.getsize(ruta)
-                if any(os.path.exists(os.path.join(base, x, nombre)) and
-                       os.path.getsize(os.path.join(base, x, nombre)) == tam for x in SUBCARPETAS):
-                    res["omitidos"] += 1
-                    continue
-                final = clasificar_archivo(rad, ruta, sub)
+                reg = carpeta_probatoria.registrar_documento(
+                    rad,
+                    ruta,
+                    categoria=sub,
+                    subcarpeta_forzada=sub,
+                    fuente="importar_carpeta",
+                    raiz_casos=CARPETA_CASOS,
+                )
             except Exception:
                 res["ignorados"] += 1
                 continue
+            if reg.get("duplicado"):
+                res["omitidos"] += 1
+                continue
+            final = reg["ruta"]
+            sub_final = reg.get("subcarpeta") or sub
             res["copiados"] += 1
-            res["por_carpeta"][sub] += 1
+            res["por_carpeta"][sub_final] = res["por_carpeta"].get(sub_final, 0) + 1
             if cat is None:
                 res["dudosos"].append(final)
     return res

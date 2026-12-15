@@ -33,6 +33,7 @@ import copiloto_audiencia
 import debate_documento
 import documentos
 import enrutador_intenciones
+import correo_intencion
 import escucha_viva
 import especialidad
 import generar_memorial
@@ -300,6 +301,7 @@ def _interceptar_intencion(texto, rutas=None):
         "vigilancia_rama": vigilancia_rama.interceptar_chat,
         "modo_interrogatorio": lambda txt: modo_interrogatorio.interceptar_chat(txt, rutas=rutas),
         "reglas_permanentes": reglas_permanentes.interceptar_chat,
+        "correo_asistido": correo_intencion.interceptar_chat,
     }
     return enrutador_intenciones.interceptar_chat(texto, interceptores)
 

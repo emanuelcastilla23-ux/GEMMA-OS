@@ -1146,8 +1146,14 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       });
 
       const _ord = { alta: 0, media: 1, baja: 2 };
+      const _ordSem = { vencido: 0, rojo: 1, amarillo: 2, verde: 3 };
       if (window.sortModo === 'prioridad') filtrados.sort((a, b) => (_ord[a.prioridad] ?? 1) - (_ord[b.prioridad] ?? 1));
-      else if (window.sortModo === 'termino') filtrados.sort((a, b) => (a.proximo || '9999').localeCompare(b.proximo || '9999'));
+      else if (window.sortModo === 'termino') filtrados.sort((a, b) => {
+        const sa = a.semaforo && a.semaforo.nivel ? (_ordSem[a.semaforo.nivel] ?? 9) : 9;
+        const sb = b.semaforo && b.semaforo.nivel ? (_ordSem[b.semaforo.nivel] ?? 9) : 9;
+        if (sa !== sb) return sa - sb;
+        return (a.proximo || '9999').localeCompare(b.proximo || '9999');
+      });
 
       if (filtrados.length === 0) {
         processList.innerHTML = `
@@ -1166,6 +1172,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
               <div class="flex flex-wrap items-center gap-2">
                 <span class="font-mono text-[12.5px] font-semibold tracking-tight" style="color: var(--text-primary);">${formatRadicado(p.radicado)}</span>
                 <span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${p.clase}</span>
+                ${typeof badgeSemaforo === 'function' ? badgeSemaforo(p.semaforo) : ''}
                 ${p.conNovedad ? `
                   <span class="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--active-soft); color: var(--active-state); border: 1px solid var(--active-border);">
                     <span class="w-1 h-1 rounded-full" style="background-color: var(--active-state);"></span>
@@ -1181,11 +1188,16 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
               <p class="text-[12px] truncate" style="color: var(--text-muted);">
                 Última actuación: <span style="color: var(--text-secondary);">${p.actuacion}</span>
               </p>
+              ${p.alertaTexto ? `<p class="text-[11.5px] font-medium truncate" style="color: ${(p.semaforo && p.semaforo.color_texto) || 'var(--danger)'};">⚠ ${p.alertaTexto}</p>` : ''}
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
               <button type="button" onclick="abrirFicha('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border-hairline);">
                 Ficha
+              </button>
+
+              <button type="button" onclick="abrirCarpetaProbatoria('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);" title="${(p.carpetaProbatoria && p.carpetaProbatoria.ruta) ? p.carpetaProbatoria.ruta : 'Abrir carpeta probatoria'}">
+                Carpeta${(p.carpetaProbatoria && p.carpetaProbatoria.total_documentos) ? ' (' + p.carpetaProbatoria.total_documentos + ')' : ''}
               </button>
 
               <button type="button" onclick="consultarExpedienteEnAsistente('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-opacity duration-150 hover:opacity-90" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">
@@ -1197,8 +1209,9 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
               </button>
 
               ${confirming ? `
+                <p class="w-full text-[11px]" style="color: var(--danger);">Eliminación definitiva: borra también alertas de términos, agenda y carpeta local.</p>
                 <button type="button" onclick="confirmarEliminarProceso('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg" style="background-color: var(--danger); color: #111113;">
-                  Confirmar
+                  Eliminar definitivamente
                 </button>
                 <button type="button" onclick="cancelarEliminarProceso()" class="text-[11.5px] font-medium px-2 py-1.5 rounded-lg" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
                   Cancelar
@@ -1238,10 +1251,8 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     };
 
     window.confirmarEliminarProceso = function(radicado) {
-      procesos = procesos.filter(p => p.radicado !== radicado);
       pendingDeleteRadicado = null;
-      renderProcesos();
-      showToast(`Radicado ${radicado.slice(-7)} eliminado`, 'accent');
+      send({ a: 'eliminar', rad: radicado });
     };
 
     processSearchInput.addEventListener('input', () => {
@@ -1268,13 +1279,23 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       document.getElementById('seg-rec').textContent = digits.slice(21, 23).padEnd(2, '-');
     }
 
+    function normalizarRadicado(raw) {
+      raw = String(raw || '').trim();
+      var d = raw.replace(/\D/g, '');
+      if (/^[\d\s.\-]+$/.test(raw) && d.length === 23) return d;
+      if (/^(?:19|20)\d{7}$/.test(raw)) return raw.slice(0, 4) + '-' + raw.slice(4);
+      var m = raw.match(/^((?:19|20)\d{2})\s*[-./]\s*(\d{1,5})(?:\s*[-./]\s*\d{2})?$/);
+      if (m) return m[1] + '-' + m[2].padStart(5, '0');
+      return '';
+    }
+
     function validateRadicadoForm() {
       const raw = radicadoInput.value.trim();
       const digits = raw.replace(/\D/g, '');
-      const shortMatch = raw.match(/^((?:19|20)\d{2})\s*[-./]\s*(\d{1,5})(?:\s*[-./]\s*\d{2})?$/);
+      const norm = normalizarRadicado(raw);
       const len = digits.length;
 
-      if (len === 23 && !shortMatch) {
+      if (norm.length === 23) {
         radicadoInput.value = digits;
         updateRadicadoSegments(digits);
         digitCounter.textContent = '23 / 23 dígitos (C.U.N.R.)';
@@ -1282,9 +1303,9 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         digitCounter.style.color = 'var(--active-state)';
         digitCounter.style.borderColor = 'var(--active-border)';
         radicadoInput.style.borderColor = 'var(--active-state)';
-      } else if (shortMatch) {
-        updateRadicadoSegments('-------------' + shortMatch[1] + shortMatch[2].padStart(5, '0') + '--');
-        digitCounter.textContent = `Formato corto (${shortMatch[1]}-${shortMatch[2].padStart(5, '0')})`;
+      } else if (norm) {
+        updateRadicadoSegments('-------------' + norm.replace('-', '') + '--');
+        digitCounter.textContent = `Formato corto (${norm})`;
         digitCounter.style.backgroundColor = 'var(--active-soft)';
         digitCounter.style.color = 'var(--active-state)';
         digitCounter.style.borderColor = 'var(--active-border)';
@@ -1298,7 +1319,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         radicadoInput.style.borderColor = 'var(--border-hairline)';
       }
 
-      const radOk = (len === 23) || !!shortMatch;
+      const radOk = !!norm;
       const isValid = radOk && despachoInput.value.trim().length > 2;
       saveRadicadoBtn.disabled = !isValid;
       if (isValid) {
@@ -1331,10 +1352,11 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       const desp = despachoInput.value.trim();
       const clase = claseSelect.value;
       const partes = partesInput.value.trim() || 'Expediente en vigilancia local';
-      if (rad.length !== 23 || !desp) return;
+      const radNorm = normalizarRadicado(rad);
+      if (!radNorm || !desp) return;
 
       procesos.unshift({
-        radicado: rad,
+        radicado: radNorm,
         despacho: desp,
         clase: clase,
         partes: partes,
@@ -1821,14 +1843,14 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
 
   window.confirmarEliminarProceso = function (rad) { pendingDeleteRadicado = null; send({ a: 'eliminar', rad: rad }); };
   window.descargarProvidencia = function (rad) { showToast('Descargando providencia…', 'accent'); send({ a: 'providencia', rad: rad }); };
+  window.abrirCarpetaProbatoria = function (rad) { send({ a: 'carpeta_probatoria_abrir', rad: rad }); };
 
   newRadicadoForm.addEventListener('submit', function (e) {
     e.preventDefault();
     var rad = radicadoInput.value.trim(), desp = despachoInput.value.trim();
-    var digits = rad.replace(/\D/g, '');
-    var shortOk = /^((?:19|20)\d{2})\s*[-./]\s*(\d{1,5})(?:\s*[-./]\s*\d{2})?$/.test(rad);
-    if ((digits.length !== 23 && !shortOk) || !desp) return;
-    send({ a: 'registrar', rad: (digits.length === 23 && !shortOk) ? digits : rad, despacho: desp, clase: claseSelect.value, partes: partesInput.value.trim() });
+    var norm = normalizarRadicado(rad);
+    if (!norm || !desp) return;
+    send({ a: 'registrar', rad: norm, despacho: desp, clase: claseSelect.value, partes: partesInput.value.trim() });
     newRadicadoForm.reset();
     validateRadicadoForm();
     switchTab('procesos');
@@ -2008,19 +2030,41 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   function badge(t) {
     return '<span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">' + esc(t) + '</span>';
   }
+  function badgeSemaforo(s) {
+    if (!s) return '';
+    var niv = typeof s === 'string' ? s : (s.nivel || s.peor_nivel || '');
+    if (!niv) return '';
+    var mapa = {
+      vencido: { txt: 'VENCIDO', col: '#C5221F', bg: '#FCE8E6' },
+      rojo: { txt: 'ROJO', col: '#A50E0E', bg: '#FAD2CF' },
+      amarillo: { txt: 'AMARILLO', col: '#B06000', bg: '#FEF7E0' },
+      verde: { txt: 'VERDE', col: '#137333', bg: '#E6F4EA' }
+    };
+    var cfg = mapa[niv] || mapa.verde;
+    var etq = (typeof s === 'object' && s.etiqueta) ? s.etiqueta : cfg.txt;
+    var col = (typeof s === 'object' && s.color_texto) ? s.color_texto : cfg.col;
+    var bg = (typeof s === 'object' && s.color_fondo) ? s.color_fondo : cfg.bg;
+    return '<span class="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-md" style="background-color: ' + bg + '; color: ' + col + '; border: 1px solid ' + col + '33;">' + esc(etq) + '</span>';
+  }
+  window.badgeSemaforo = badgeSemaforo;
   function estadoTermino(i) {
-    if (i.tipo !== 'termino' || typeof i.restantes !== 'number') return '';
+    if (i.tipo !== 'termino') return '';
+    if (i.semaforo_detalle) return '<div class="mt-0.5">' + badgeSemaforo(i.semaforo_detalle) + '</div>';
+    if (i.semaforo) return '<div class="mt-0.5">' + badgeSemaforo({ nivel: i.semaforo, etiqueta: i.semaforo_etiqueta || i.semaforo.toUpperCase(), color_texto: i.semaforo_color, color_fondo: i.semaforo_fondo }) + '</div>';
+    if (typeof i.restantes !== 'number') return '';
     var r = i.restantes, txt, col;
-    if (r < 0) { txt = 'Vencido hace ' + Math.abs(r) + ' día(s) háb.'; col = 'var(--danger)'; }
-    else if (r === 0) { txt = 'Vence HOY'; col = 'var(--danger)'; }
-    else if (r <= 2) { txt = 'Quedan ' + r + ' día(s) háb.'; col = 'var(--accent)'; }
-    else { txt = 'Quedan ' + r + ' días háb.'; col = 'var(--text-secondary)'; }
+    if (r < 0) { txt = 'Vencido hace ' + Math.abs(r) + ' día(s) háb.'; col = '#C5221F'; }
+    else if (r === 0) { txt = 'ROJO · Vence HOY'; col = '#A50E0E'; }
+    else if (r <= 2) { txt = 'ROJO · Quedan ' + r + ' día(s) háb.'; col = '#A50E0E'; }
+    else if (r <= 5) { txt = 'AMARILLO · Quedan ' + r + ' días háb.'; col = '#B06000'; }
+    else { txt = 'VERDE · Quedan ' + r + ' días háb.'; col = '#137333'; }
     return '<p class="text-[11px] font-medium" style="color: ' + col + ';">' + txt + '</p>';
   }
   function filaAgenda(i, conCaso) {
     return '<div ' + (i.radicado ? 'data-cx="ficha" data-rad="' + esc(i.radicado) + '" ' : '') + 'class="flex items-start justify-between gap-3 px-4 py-2.5 rounded-xl cursor-pointer" style="' + CCARD + '">' +
       '<div class="min-w-0"><p class="text-[12.5px]" style="color: var(--text-primary);">' + esc(i.titulo) + '</p>' +
-      '<p class="text-[11.5px] truncate" style="color: var(--text-muted);">' + (conCaso ? esc(nomProc(i.radicado)) + ' · ' + esc(formatRadicado(i.radicado)) : '') + (i.lugar ? (conCaso ? ' · ' : '') + esc(i.lugar) : '') + '</p></div>' +
+      '<p class="text-[11.5px] truncate" style="color: var(--text-muted);">' + (conCaso ? esc(nomProc(i.radicado)) + ' · ' + esc(formatRadicado(i.radicado)) : '') + (i.lugar ? (conCaso ? ' · ' : '') + esc(i.lugar) : '') + '</p>' +
+      (i.radicado ? '<button type="button" data-cx="carpeta_probatoria" data-rad="' + esc(i.radicado) + '" class="mt-1 text-[11px] font-medium" style="color: var(--accent);">Carpeta probatoria</button>' : '') + '</div>' +
       '<div class="text-right shrink-0 space-y-1">' + badge(i.tipo) + estadoTermino(i) + '<p class="font-mono text-[11px]" style="color: var(--text-secondary);">' + esc(fTxt(i.fecha)) + '</p>' + (i.tipo === 'termino' && i.id ? '<button type="button" data-cx="tdelterm" data-id="' + esc(i.id) + '" class="text-[11px]" style="color: var(--danger);">Quitar término</button>' : '') + '</div></div>';
   }
   function renderAgenda(lista) {
@@ -2053,15 +2097,15 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         '<div class="flex justify-end"><button type="button" data-cx="guardar" class="' + CBTN + '" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Guardar</button></div>';
     } else if (casoSub === 'archivos') {
       cuerpo = '<div class="flex flex-wrap items-center gap-2">' +
-        ['Todos', 'Providencias', 'Memoriales', 'Correos', 'Otros'].map(function (x) { return '<button type="button" data-cx="subsel" data-v="' + x + '" class="' + CBTN + '" style="' + (casoSubSel === x ? 'background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);' : CSTY) + '">' + x + '</button>'; }).join('') +
+        ['Todos', 'Autos', 'Adjuntos', 'Pruebas', 'Providencias', 'Memoriales', 'Correos', 'Otros'].map(function (x) { return '<button type="button" data-cx="subsel" data-v="' + x + '" class="' + CBTN + '" style="' + (casoSubSel === x ? 'background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);' : CSTY) + '">' + x + '</button>'; }).join('') +
         '<button type="button" data-cx="agregar" class="' + CBTN + '" style="' + CSTY + '">Agregar archivos</button>' +
         '<button type="button" data-cx="importar" class="' + CBTN + '" style="' + CSTY + '">Importar carpeta</button>' +
-        '<button type="button" data-cx="carpeta" class="' + CBTN + '" style="' + CSTY + '">Abrir carpeta</button>' +
+        '<button type="button" data-cx="carpeta_probatoria" class="' + CBTN + '" style="' + CSTY + '">Carpeta probatoria</button>' +
         '<input id="cfQ" type="text" placeholder="Buscar por nombre" value="' + esc(casoQ) + '" class="theme-input flex-1 min-w-[120px] text-[12.5px] px-3 py-1.5 rounded-lg" />' +
         '<button type="button" data-cx="buscar" class="' + CBTN + '" style="' + CSTY + '">Buscar</button></div>' +
         '<div class="flex flex-wrap items-center gap-2">' +
         '<button type="button" data-cx="selall" class="' + CBTN + '" style="' + CSTY + '">' + (todosSel ? 'Deseleccionar todo' : 'Seleccionar todo') + '</button>' +
-        (nSel > 0 ? '<span class="text-[11.5px]" style="color: var(--text-muted);">Mover a:</span>' + ['Providencias', 'Memoriales', 'Correos', 'Otros'].map(function (x) { return '<button type="button" data-cx="mover" data-v="' + x + '" class="' + CBTN + '" style="' + CSTY + '">' + x + '</button>'; }).join('') : '') +
+        (nSel > 0 ? '<span class="text-[11.5px]" style="color: var(--text-muted);">Mover a:</span>' + ['Autos', 'Adjuntos', 'Pruebas', 'Providencias', 'Memoriales', 'Correos', 'Otros'].map(function (x) { return '<button type="button" data-cx="mover" data-v="' + x + '" class="' + CBTN + '" style="' + CSTY + '">' + x + '</button>'; }).join('') : '') +
         (casoConfirmDel && nSel > 0 ?
           '<button type="button" data-cx="delyes" class="' + CBTN + '" style="background-color: var(--danger); color: #111113;">Confirmar eliminar ' + nSel + '</button>' +
           '<button type="button" data-cx="delno" class="' + CBTN + '" style="' + CSTY + '">Cancelar</button>' :
@@ -2095,9 +2139,23 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         '<p class="text-[11.5px]" style="color: var(--text-muted);">Próximos del caso</p>' +
         (d.agenda.length ? d.agenda.map(function (i) { return filaAgenda(i, false); }).join('') : '<p class="text-[12.5px]" style="color: var(--text-muted);">Nada próximo.</p>');
     }
-    box.innerHTML = '<div class="flex items-center justify-between gap-2 flex-wrap"><button type="button" data-cx="volver" class="' + CBTN + '" style="' + CSTY + '">← Procesos</button>' +
+    var cpInfo = d.carpeta_probatoria || null;
+    var alertasCaso = Array.isArray(d.alertas_terminos) ? d.alertas_terminos : [];
+    var bannerAlertas = alertasCaso.length ? (
+      '<div class="rounded-xl p-3 space-y-1.5" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
+      '<p class="text-[11.5px] font-semibold" style="color: var(--text-primary);">Alertas de términos próximos</p>' +
+      alertasCaso.slice(0, 3).map(function (al) {
+        return '<div class="flex items-center justify-between gap-2 text-[11.5px] flex-wrap">' +
+          badgeSemaforo(al.semaforo_detalle || al.semaforo) +
+          '<span class="flex-1 min-w-0 truncate" style="color: var(--text-secondary);">' + esc(al.concepto || 'Término procesal') + '</span>' +
+          '<span class="font-mono text-[11px]" style="color: var(--text-muted);">' + esc(al.fecha_vencimiento || '') + '</span></div>';
+      }).join('') + '</div>'
+    ) : '';
+    box.innerHTML = '<div class="flex items-center justify-between gap-2 flex-wrap"><div class="flex items-center gap-2"><button type="button" data-cx="volver" class="' + CBTN + '" style="' + CSTY + '">← Procesos</button>' +
+      '<button type="button" data-cx="carpeta_probatoria" data-rad="' + esc(d.rad) + '" class="' + CBTN + '" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Carpeta probatoria' + (cpInfo && cpInfo.total_documentos ? ' (' + cpInfo.total_documentos + ')' : '') + '</button></div>' +
       '<span class="font-mono text-[12.5px] font-semibold" style="color: var(--text-primary);">' + esc(formatRadicado(d.rad)) + '</span></div>' +
       '<p class="text-[12.5px]" style="color: var(--text-secondary);"><strong style="color: var(--text-primary);">' + esc(p.despacho || '') + '</strong> · ' + esc(p.partes || '') + '</p>' +
+      bannerAlertas +
       '<div class="flex gap-1 p-1 rounded-xl w-fit" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
       subs.map(function (s) {
         var on = casoSub === s[0];
@@ -2240,6 +2298,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   document.getElementById('icsBtn').addEventListener('click', function () { send({ a: 'ics_exportar' }); });
   document.getElementById('agendaList').addEventListener('click', function (e) {
     var b = e.target.closest('[data-cx="tdelterm"]'); if (b) { send({ a: 'termino_del', id: b.dataset.id, rad: '' }); return; }
+    var cp = e.target.closest('[data-cx="carpeta_probatoria"]'); if (cp) { send({ a: 'carpeta_probatoria_abrir', rad: cp.dataset.rad || '' }); return; }
     var el = e.target.closest('[data-cx="ficha"]'); if (el) window.abrirFicha(el.dataset.rad);
   });
   document.getElementById('casoBox').addEventListener('click', function (e) {
@@ -2261,6 +2320,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     else if (k === 'importar') send({ a: 'importar_carpeta', rad: r });
     else if (k === 'agregar') send({ a: 'archivo_clasificar', rad: r, sub: casoSubSel === 'Todos' ? 'Otros' : casoSubSel });
     else if (k === 'carpeta') send({ a: 'carpeta_abrir', rad: r });
+    else if (k === 'carpeta_probatoria') send({ a: 'carpeta_probatoria_abrir', rad: el.dataset.rad || r });
     else if (k === 'buscar') { casoQ = v('cfQ'); send({ a: 'caso_get', rad: r, q: casoQ }); }
     else if (k === 'abrir') { var f = casoData && casoData.archivos[parseInt(el.dataset.i, 10)]; if (f) send({ a: 'archivo_abrir', rad: r, ruta: f.ruta }); }
     else if (k === 'tadd') send({ a: 'tarea_add', rad: r, texto: v('ctTxt'), fecha: v('ctFecha') });
@@ -2378,7 +2438,19 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       '~' + Number(m.tokens || 0).toLocaleString('es-CO') + ' tokens · ' + (m.peticiones || 0) + ' consultas en la sesión');
     var box = document.getElementById('actividadBox');
     if (box) {
-      box.innerHTML = '<p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Actividad reciente</p>' +
+      var alertasR = Array.isArray(kpiR.alertas_terminos) ? kpiR.alertas_terminos : [];
+      var bloqueAlertas = alertasR.length ? (
+        '<p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Alertas de términos próximos</p>' +
+        alertasR.slice(0, 4).map(function (al) {
+          var radAl = String(al.radicado || '');
+          return '<div data-act="' + esc(radAl) + '" class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
+            '<div class="min-w-0 flex-1"><div class="flex items-center gap-1.5 flex-wrap">' + badgeSemaforo(al.semaforo_detalle || al.semaforo) +
+            '<span class="text-[11.5px] truncate" style="color: var(--text-primary);">' + esc(al.proceso || formatRadicado(radAl)) + '</span></div>' +
+            '<p class="text-[11px] truncate" style="color: var(--text-muted);">' + esc(al.concepto || '') + ' · ' + esc(al.fecha_vencimiento || '') + '</p></div>' +
+            '<button type="button" data-carpeta="' + esc(radAl) + '" class="text-[10.5px] font-medium px-2 py-1 rounded-md shrink-0" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Carpeta</button></div>';
+        }).join('')
+      ) : '';
+      box.innerHTML = bloqueAlertas + '<p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Actividad reciente</p>' +
         (nov.length ? nov.slice(0, 4).map(function (p) {
           return '<div data-act="' + esc(p.radicado) + '" class="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg cursor-pointer" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
             '<div class="min-w-0"><p class="text-[12px] truncate" style="color: var(--text-primary);">' + esc(p.partes || formatRadicado(p.radicado)) + '</p>' +
@@ -2396,6 +2468,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   window.switchTab = function (n) { sw3(n); if (n === 'asistente') send({ a: 'resumen' }); };
   var actBox = document.getElementById('actividadBox');
   if (actBox) actBox.addEventListener('click', function (e) {
+    var cpBtn = e.target.closest('[data-carpeta]'); if (cpBtn) { send({ a: 'carpeta_probatoria_abrir', rad: cpBtn.dataset.carpeta || '' }); return; }
     var el = e.target.closest('[data-act]'); if (el) window.abrirFicha(el.dataset.act);
   });
   kpiRender();

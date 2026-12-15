@@ -165,7 +165,7 @@ def interceptar_chat(texto):
         casos.tarea_add(rad, titulo, f.isoformat() if f else "")
         return "Tarea creada: %s%s (caso %s)." % (titulo, (", para el " + _fmt(f)) if f else "", rad)
     except Exception as e:
-        return "No pude guardar el registro: %s" % str(e)[:120]
+        return "No pude guardar el registro: %s" % str(e)[:300]
 
 
 if __name__ == "__main__":

@@ -1,19 +1,62 @@
-import json, os, re, sys, unicodedata
+import contextlib, json, os, re, shutil, sys, tempfile, threading, unicodedata
 from datetime import datetime
+from pathlib import Path
+
+import plataforma
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
+_LOCK_RADICADOS = threading.RLock()
+_PENDIENTE_ELIMINACION = None
 
 def _norm(txt):
     s = unicodedata.normalize("NFD", (txt or "").lower())
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
     return re.sub(r"\s+", " ", s).strip()
 
-def cargar_db():
-    if not os.path.exists(RUTA_JSON):
+MENSAJE_RADICADO_INVALIDO = (
+    "Radicado inválido: usa los 23 dígitos del C.U.N.R. o el formato corto AAAA-NNNNN "
+    "(por ejemplo 2024-12345 o 202412345). No se guardó ningún proceso."
+)
+
+
+def normalizar_radicado(valor):
+    """Regla única de validación para formulario y backend (estándar y radicados atípicos).
+
+    - 23 dígitos CUNR (se admiten separadores, número interno o sufijo de cuaderno).
+    - 21 dígitos SPOA NUNC (Fiscalía/Penal Ley 906).
+    - Altas Cortes / Corte Constitucional (T-9.876.543, D-15432, SU-120/25, STC1234-2025, etc.).
+    - 9 dígitos seguidos AAAANNNNN con año 19xx/20xx -> 'AAAA-NNNNN'.
+    - Corto AAAA-N..NNNNNN o invertido NNNNN-AAAA -> 'AAAA-NNNNN'.
+    - Cualquier otro texto -> '' (inválido).
+    """
+    import radicado_flexible as rf
+    return rf.normalizar_radicado_flexible(valor)
+
+
+@contextlib.contextmanager
+def bloqueo_radicados(ruta=None):
+    """Bloqueo de escritura exclusivo (hilos + procesos) sobre radicados.json."""
+    objetivo = os.path.abspath(ruta or RUTA_JSON)
+    carpeta = os.path.dirname(objetivo) or "."
+    os.makedirs(carpeta, exist_ok=True)
+    ruta_lock = objetivo + ".lock"
+    with _LOCK_RADICADOS:
+        with open(ruta_lock, "a+", encoding="utf-8") as f_lock:
+            plataforma.bloquear(f_lock)
+            try:
+                yield objetivo
+            finally:
+                plataforma.desbloquear(f_lock)
+
+
+def cargar_db(ruta=None):
+    objetivo = ruta or RUTA_JSON
+    if not os.path.exists(objetivo):
         return {"procesos": []}
     try:
-        data = json.load(open(RUTA_JSON, encoding="utf-8"))
+        with open(objetivo, encoding="utf-8") as f:
+            data = json.load(f)
         if isinstance(data, dict) and isinstance(data.get("procesos"), list):
             return data
         if isinstance(data, list):
@@ -22,12 +65,333 @@ def cargar_db():
         pass
     return {"procesos": []}
 
-def guardar_db(data):
-    os.makedirs(os.path.dirname(RUTA_JSON), exist_ok=True)
-    tmp = RUTA_JSON + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, RUTA_JSON)
+
+def _escribir_atomico(objetivo, data):
+    carpeta = os.path.dirname(objetivo) or "."
+    os.makedirs(carpeta, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".radicados_", suffix=".tmp", dir=carpeta)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, objetivo)
+    except Exception:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
+
+
+def guardar_db(data, ruta=None, _ya_bloqueado=False):
+    objetivo = os.path.abspath(ruta or RUTA_JSON)
+    if _ya_bloqueado:
+        _escribir_atomico(objetivo, data)
+        return
+    with bloqueo_radicados(objetivo) as dest:
+        _escribir_atomico(dest, data)
+
+
+def _digitos_radicado(valor):
+    return re.sub(r"\D", "", str(valor or ""))
+
+
+def radicados_activos():
+    """Retorna los radicados activos normalizados; un JSON inválido se informa al llamador."""
+    if not os.path.exists(RUTA_JSON):
+        return set()
+    with open(RUTA_JSON, encoding="utf-8") as archivo:
+        data = json.load(archivo)
+    if isinstance(data, list):
+        procesos = data
+    elif isinstance(data, dict) and isinstance(data.get("procesos"), list):
+        procesos = data["procesos"]
+    else:
+        raise ValueError("radicados.json debe contener una lista de procesos.")
+    return {
+        _digitos_radicado(proceso.get("radicado"))
+        for proceso in procesos
+        if isinstance(proceso, dict) and proceso.get("activo", True) and _digitos_radicado(proceso.get("radicado"))
+    }
+
+
+def _resultado_borrado(radicado, **actualizaciones):
+    resultado = {
+        "ok": False,
+        "parcial": False,
+        "radicado": radicado,
+        "json_ok": False,
+        "sqlite_ok": False,
+        "carpeta_ok": False,
+        "errores": [],
+    }
+    resultado.update(actualizaciones)
+    return resultado
+
+
+def _validar_carpeta_proceso(raiz, radicado):
+    base = Path(raiz).expanduser().absolute()
+    if base.is_symlink():
+        raise ValueError("El directorio base de procesos no puede ser un enlace simbólico.")
+    destino = base / radicado
+    if destino.is_symlink():
+        raise ValueError("La carpeta del proceso no puede ser un enlace simbólico.")
+    base_resuelta = base.resolve()
+    destino_resuelto = destino.resolve()
+    try:
+        destino_resuelto.relative_to(base_resuelta)
+    except ValueError as error:
+        raise ValueError("La carpeta del proceso queda fuera del directorio base.") from error
+    if destino.exists():
+        if not destino.is_dir():
+            raise ValueError("La ruta del proceso no es una carpeta.")
+        for actual, directorios, archivos in os.walk(destino, followlinks=False):
+            for nombre in directorios + archivos:
+                if (Path(actual) / nombre).is_symlink():
+                    raise ValueError("La carpeta del proceso contiene un enlace simbólico.")
+    return destino_resuelto
+
+
+def _rutas_carpeta_proceso(radicado):
+    import casos
+    import carpeta_probatoria
+
+    raiz_probatoria = (
+        os.environ.get("GEMMA_PROBATORIA_DIR")
+        or carpeta_probatoria._resolver_raiz_casos()
+    )
+    rutas = []
+    raices_vistas = set()
+    for raiz in (casos.CARPETA_CASOS, raiz_probatoria):
+        destino = _validar_carpeta_proceso(raiz, radicado)
+        if destino not in rutas and str(Path(raiz).expanduser().absolute()) not in raices_vistas:
+            rutas.append(destino)
+            raices_vistas.add(str(Path(raiz).expanduser().absolute()))
+    return rutas
+
+
+def _cargar_json_estricto(ruta, defecto):
+    if not os.path.exists(ruta):
+        return defecto
+    with open(ruta, encoding="utf-8") as archivo:
+        return json.load(archivo)
+
+
+def _limpiar_estado_vigilancia(estado, radicado, procesos):
+    if not isinstance(estado, dict):
+        raise ValueError("estado_vigilancia.json debe contener un objeto JSON.")
+    for campo in ("hallazgos_nuevos", "alertas_terminos"):
+        filas = estado.get(campo)
+        if isinstance(filas, list):
+            estado[campo] = [
+                fila for fila in filas
+                if not isinstance(fila, dict) or _digitos_radicado(fila.get("radicado")) != radicado
+            ]
+    filas = estado.get("radicados_pendientes")
+    if isinstance(filas, list):
+        estado["radicados_pendientes"] = [
+            fila for fila in filas if _digitos_radicado(fila) != radicado
+        ]
+    filas = estado.get("descargas_pendientes")
+    if isinstance(filas, list):
+        estado["descargas_pendientes"] = [
+            fila for fila in filas if _digitos_radicado(str(fila).split("|", 1)[0]) != radicado
+        ]
+    estado["procesos_activos"] = sum(
+        1 for proceso in procesos
+        if isinstance(proceso, dict) and proceso.get("activo", True)
+    )
+    return estado
+
+
+def eliminar_proceso_definitivo(radicado):
+    """Elimina un proceso en JSON, caché CPNU y sus carpetas locales validadas."""
+    crudo = str(radicado or "").strip()
+    if not crudo or "/" in crudo or "\\" in crudo or ".." in crudo or not re.fullmatch(r"[\d\s-]+", crudo):
+        return _resultado_borrado("", errores=["Radicado inválido."])
+    objetivo = _digitos_radicado(crudo)
+    if not objetivo:
+        return _resultado_borrado("", errores=["Radicado inválido."])
+
+    try:
+        with bloqueo_radicados(RUTA_JSON) as ruta:
+            db = _cargar_json_estricto(ruta, {"procesos": []})
+            if isinstance(db, list):
+                db = {"procesos": db}
+            procesos = db.get("procesos") if isinstance(db, dict) else None
+            if not isinstance(procesos, list):
+                raise ValueError("radicados.json debe contener una lista de procesos.")
+            pendientes = db.get("_eliminaciones_pendientes", [])
+            if not isinstance(pendientes, list):
+                raise ValueError("La lista interna de eliminaciones pendientes no es válida.")
+            existe_proceso = any(
+                isinstance(proceso, dict) and _digitos_radicado(proceso.get("radicado")) == objetivo
+                for proceso in procesos
+            )
+            existe_pendiente = objetivo in {_digitos_radicado(item) for item in pendientes}
+            if not existe_proceso and not existe_pendiente:
+                return _resultado_borrado(
+                    objetivo, ok=True, json_ok=True, sqlite_ok=True, carpeta_ok=True
+                )
+    except Exception as error:
+        return _resultado_borrado(
+            objetivo, errores=[f"radicados.json: {type(error).__name__}: {error}"]
+        )
+
+    try:
+        rutas_carpetas = _rutas_carpeta_proceso(objetivo)
+    except Exception as error:
+        return _resultado_borrado(
+            objetivo, errores=[f"carpeta: {type(error).__name__}: {error}"]
+        )
+
+    resultado = _resultado_borrado(objetivo)
+    try:
+        with bloqueo_radicados(RUTA_JSON) as ruta:
+            db = _cargar_json_estricto(ruta, {"procesos": []})
+            if isinstance(db, list):
+                db = {"procesos": db}
+            if not isinstance(db, dict) or not isinstance(db.get("procesos"), list):
+                raise ValueError("radicados.json debe contener una lista de procesos.")
+            procesos = db["procesos"]
+            pendientes = db.get("_eliminaciones_pendientes", [])
+            if not isinstance(pendientes, list):
+                raise ValueError("La lista interna de eliminaciones pendientes no es válida.")
+            existe_proceso = any(
+                isinstance(proceso, dict) and _digitos_radicado(proceso.get("radicado")) == objetivo
+                for proceso in procesos
+            )
+            pendientes = {_digitos_radicado(item) for item in pendientes}
+            if not existe_proceso and objetivo not in pendientes:
+                return _resultado_borrado(
+                    objetivo, ok=True, json_ok=True, sqlite_ok=True, carpeta_ok=True
+                )
+            if existe_proceso:
+                nuevas = [
+                    proceso for proceso in procesos
+                    if not isinstance(proceso, dict) or _digitos_radicado(proceso.get("radicado")) != objetivo
+                ]
+                db["procesos"] = nuevas
+                pendientes.add(objetivo)
+                db["_eliminaciones_pendientes"] = sorted(pendientes)
+                guardar_db(db, ruta=ruta, _ya_bloqueado=True)
+            else:
+                nuevas = procesos
+        import terminos_rama
+        terminos_rama.eliminar_terminos_radicado(objetivo)
+        import casos
+        casos.eliminar_datos_proceso(objetivo)
+        ruta_novedades = os.path.join(BASE, "novedades_ui.json")
+        novedades = _cargar_json_estricto(ruta_novedades, {})
+        if not isinstance(novedades, dict):
+            raise ValueError("novedades_ui.json debe contener un objeto JSON.")
+        for clave in list(novedades):
+            if _digitos_radicado(clave) == objetivo:
+                del novedades[clave]
+        _escribir_atomico(ruta_novedades, novedades)
+        import vigilancia_rama
+        ruta_estado = vigilancia_rama.RUTA_ESTADO
+        estado = _cargar_json_estricto(ruta_estado, {})
+        _limpiar_estado_vigilancia(estado, objetivo, nuevas)
+        _, alertas_actuales, _ = vigilancia_rama._recopilar_alertas_terminos()
+        estado["alertas_terminos"] = alertas_actuales[:8]
+        _escribir_atomico(ruta_estado, estado)
+        resultado["json_ok"] = True
+    except Exception as error:
+        resultado.update(
+            parcial=True,
+            errores=[f"JSON: {type(error).__name__}: {error}"],
+        )
+        return resultado
+
+    try:
+        import cpnu_cache
+        cpnu_cache.eliminar_radicado(objetivo)
+        resultado["sqlite_ok"] = True
+    except Exception as error:
+        resultado.update(
+            parcial=True,
+            errores=[f"SQLite CPNU: {type(error).__name__}: {error}"],
+        )
+        return resultado
+
+    try:
+        for ruta in rutas_carpetas:
+            if ruta.exists():
+                _validar_carpeta_proceso(ruta.parent, objetivo)
+                shutil.rmtree(ruta)
+        resultado["carpeta_ok"] = True
+    except Exception as error:
+        resultado.update(
+            parcial=True,
+            errores=[f"carpeta: {type(error).__name__}: {error}"],
+        )
+        return resultado
+    try:
+        with bloqueo_radicados(RUTA_JSON) as ruta:
+            db = _cargar_json_estricto(ruta, {"procesos": []})
+            if isinstance(db, dict):
+                pendientes = db.get("_eliminaciones_pendientes", [])
+                if not isinstance(pendientes, list):
+                    raise ValueError("La lista interna de eliminaciones pendientes no es válida.")
+                restantes = [
+                    _digitos_radicado(item) for item in pendientes
+                    if _digitos_radicado(item) != objetivo
+                ]
+                if restantes:
+                    db["_eliminaciones_pendientes"] = restantes
+                else:
+                    db.pop("_eliminaciones_pendientes", None)
+                guardar_db(db, ruta=ruta, _ya_bloqueado=True)
+    except Exception as error:
+        resultado.update(
+            parcial=True,
+            errores=[f"JSON de cierre: {type(error).__name__}: {error}"],
+        )
+        return resultado
+    resultado["ok"] = True
+    return resultado
+
+
+def reconciliar_procesos_activos():
+    """Elimina filas CPNU huérfanas sin alterar carpetas locales."""
+    import cpnu_cache
+    return cpnu_cache.reconciliar_radicados_activos(radicados_activos())
+
+
+def actualizar_db(mutador, ruta=None):
+    """Ejecuta lectura, mutación y guardado atómico de radicados.json bajo bloqueo."""
+    with bloqueo_radicados(ruta) as objetivo:
+        db = cargar_db(objetivo)
+        guardar, resultado = mutador(db)
+        if guardar:
+            guardar_db(db, ruta=objetivo, _ya_bloqueado=True)
+        return resultado
+
+
+def guardar_formatos_procesos(mapa, ruta=None):
+    """Actualiza los formatos de consulta de procesos bajo bloqueo y reemplazo atómico."""
+    validos = ("largo", "corto", "auto", "todo")
+    with bloqueo_radicados(ruta) as objetivo:
+        if not os.path.exists(objetivo):
+            return False
+        try:
+            with open(objetivo, encoding="utf-8") as f:
+                db = json.load(f)
+        except Exception:
+            return False
+        cambio = False
+        for p in db.get("procesos", []):
+            dig = re.sub(r"\D", "", str(p.get("radicado", "")))
+            nuevo = str((mapa or {}).get(dig, "")).lower()
+            if nuevo in validos and str(p.get("formato", "auto")).lower() != nuevo:
+                p["formato"] = nuevo
+                cambio = True
+        if cambio:
+            guardar_db(db, ruta=objetivo, _ya_bloqueado=True)
+        return True
 
 def _extraer_radicado(texto, permitir_corto=False):
     # Permite radicado de 23 dígitos incluso si fue dictado con espacios o guiones
@@ -122,64 +486,63 @@ def registrar_proceso(texto):
             f"Dime por ejemplo: «Registra el radicado {radicado} a nombre de [Nombre Completo] en el Juzgado [Nombre del Despacho]»."
         )
 
-    db = cargar_db()
-    procesos = db["procesos"]
-    existente = next((p for p in procesos if str(p.get("radicado", "")).strip() == radicado), None)
-
     anio = _inferir_anio(radicado)
-    despacho_final = despacho or (existente.get("despacho") if existente else "") or "JUZGADO DE CONOCIMIENTO DE CARTAGENA"
 
-    if existente:
-        existente["nombre"] = nombre
+    def _mutar(db):
+        procesos = db["procesos"]
+        existente = next((p for p in procesos if str(p.get("radicado", "")).strip() == radicado), None)
+        despacho_final = despacho or (existente.get("despacho") if existente else "") or "JUZGADO DE CONOCIMIENTO DE CARTAGENA"
+        if existente:
+            existente["nombre"] = nombre
+            if alias_expl:
+                existente["alias"] = alias_expl
+            existente["despacho"] = despacho_final
+            existente["anio"] = existente.get("anio") or anio
+            existente["activo"] = True
+            return True, (False, despacho_final, (
+                f"Actualicé el expediente existente en radicados.json:\n"
+                f"- Cliente: {existente['nombre']}\n"
+                f"- Radicado: {radicado}\n"
+                f"- Despacho: {existente['despacho']}"
+            ))
+
+        nuevo = {
+            "nombre": nombre,
+            "radicado": radicado,
+            "despacho": despacho_final,
+            "anio": anio,
+            "desde": datetime.now().strftime("%Y-%m-%d"),
+            "ultima_revision": "",
+            "activo": True,
+            "agregado_en": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "novedades": [],
+            "historial_portal": [],
+        }
         if alias_expl:
-            existente["alias"] = alias_expl
-        existente["despacho"] = despacho_final
-        existente["anio"] = existente.get("anio") or anio
-        existente["activo"] = True
-        guardar_db(db)
-        return (
-            f"Actualicé el expediente existente en radicados.json:\n"
-            f"- Cliente: {existente['nombre']}\n"
+            nuevo["alias"] = alias_expl
+        procesos.append(nuevo)
+        return True, (True, despacho_final, (
+            f"Expediente registrado correctamente en radicados.json (ya disponible para consulta de Rama y memoriales):\n"
+            f"- Cliente: {nombre}\n"
             f"- Radicado: {radicado}\n"
-            f"- Despacho: {existente['despacho']}"
-        )
+            f"- Despacho: {despacho_final}\n"
+            f"- Año: {anio}"
+        ))
 
-    nuevo = {
-        "nombre": nombre,
-        "radicado": radicado,
-        "despacho": despacho_final,
-        "anio": anio,
-        "desde": datetime.now().strftime("%Y-%m-%d"),
-        "ultima_revision": "",
-        "activo": True,
-        "agregado_en": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "novedades": [],
-        "historial_portal": [],
-    }
-    if alias_expl:
-        nuevo["alias"] = alias_expl
-    procesos.append(nuevo)
-    guardar_db(db)
-
-    try:
-        import bitacora_consultorio
-        bitacora_consultorio.registrar_evento(
-            modulo="Gestión de Procesos",
-            accion="Registro de expediente",
-            detalle=f"Despacho: {despacho_final}",
-            cliente=nombre,
-            radicado=radicado,
-        )
-    except Exception:
-        pass
-
-    return (
-        f"Expediente registrado correctamente en radicados.json (ya disponible para consulta de Rama y memoriales):\n"
-        f"- Cliente: {nombre}\n"
-        f"- Radicado: {radicado}\n"
-        f"- Despacho: {despacho_final}\n"
-        f"- Año: {anio}"
-    )
+    es_nuevo, despacho_final, mensaje = actualizar_db(_mutar)
+    if es_nuevo:
+        try:
+            import bitacora_consultorio
+            bitacora_consultorio.registrar_evento(
+                modulo="Gestión de Procesos",
+                accion="Registro de expediente",
+                detalle=f"Despacho: {despacho_final}",
+                cliente=nombre,
+                radicado=radicado,
+            )
+        except Exception:
+            pass
+    return mensaje
 
 def listar_procesos():
     db = cargar_db()
@@ -193,19 +556,16 @@ def listar_procesos():
     return "\n".join(lineas)
 
 def eliminar_proceso(texto):
-    db = cargar_db()
-    procesos = db["procesos"]
-    rad = _extraer_radicado(texto)
-    t = _norm(texto)
-
-    objetivo = _buscar_objetivo(procesos, texto)
-
+    objetivo = _buscar_objetivo(cargar_db().get("procesos", []), texto)
     if not objetivo:
         return "No encontré ese expediente en radicados.json. Puedes decir «Lista mis expedientes» para ver los registrados."
-
-    procesos.remove(objetivo)
-    guardar_db(db)
-    return f"Eliminé el expediente de {objetivo.get('nombre')} (Radicado {objetivo.get('radicado')}) de radicados.json."
+    global _PENDIENTE_ELIMINACION
+    _PENDIENTE_ELIMINACION = _digitos_radicado(objetivo.get("radicado"))
+    return (
+        "La eliminación será definitiva e incluirá alertas de términos, agenda, historial y carpeta local. "
+        f"Para continuar, responde: «confirmo eliminar definitivamente el radicado {_PENDIENTE_ELIMINACION}». "
+        "Para cancelar, di «cancela la eliminación»."
+    )
 
 # --- encuesta de registro de procesos ---
 import re as _re
@@ -298,7 +658,7 @@ def _dialogo_proceso(texto):
         lay.addWidget(e)
         campos[clave] = e
 
-    campo("radicado", "1. Radicado (23 d\u00edgitos)", "13001310300420250012300", rad0)
+    campo("radicado", "1. Radicado (23 d\u00edgitos o AAAA-NNNNN)", "13001310300420250012300", rad0)
     campo("nombre", "2. Nombre del cliente o demandante", "Nombre completo", nom0)
     campo("despacho", "3. Juzgado o despacho", "Juzgado 004 Civil del Circuito de Cartagena", desp0)
 
@@ -313,9 +673,8 @@ def _dialogo_proceso(texto):
     lay.addWidget(botones)
 
     def validar():
-        digitos = _re.sub(r"\D", "", campos["radicado"].text())
-        if len(digitos) != 23:
-            error.setText("El radicado debe tener 23 d\u00edgitos (ahora tiene %d)." % len(digitos))
+        if not normalizar_radicado(campos["radicado"].text()):
+            error.setText("El radicado debe tener 23 d\u00edgitos o formato corto AAAA-NNNNN (ej. 2024-12345).")
             campos["radicado"].setFocus()
             return
         if not campos["nombre"].text().strip():
@@ -336,87 +695,90 @@ def _dialogo_proceso(texto):
     if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
         return {}
     return {
-        "radicado": _re.sub(r"\D", "", campos["radicado"].text()),
+        "radicado": normalizar_radicado(campos["radicado"].text()),
         "nombre": campos["nombre"].text(),
         "despacho": campos["despacho"].text(),
     }
 
 
-def registrar_datos(nombre, radicado, despacho="", clase="", formato=""):
+def registrar_datos(nombre, radicado, despacho="", clase="", formato="", alias=""):
     """Guarda un proceso con datos ya validados (lo usa la encuesta y la pestaña Nuevo Radicado)."""
     from datetime import datetime as _dt
 
     nombre = _re.sub(r"\s+", " ", (nombre or "").strip()) or "EXPEDIENTE EN VIGILANCIA"
-    rad_raw = str(radicado or "").strip()
-    solo_dig = _re.sub(r"\D", "", rad_raw)
-    if len(solo_dig) == 23:
-        rad_norm = solo_dig
-    else:
-        mc = _re.match(r"^((?:19|20)\d{2})\D+(\d{1,5})(?:\D+\d{2})?$", rad_raw)
-        rad_norm = f"{mc.group(1)}-{int(mc.group(2)):05d}" if mc else solo_dig
+    rad_norm = normalizar_radicado(radicado)
+    if not rad_norm:
+        return MENSAJE_RADICADO_INVALIDO
+    alias_expl = _re.sub(r"\s+", " ", (alias or "").strip()).upper()
     despacho = _re.sub(r"\s+", " ", (despacho or "").strip())
     clase = _re.sub(r"\s+", " ", (clase or "").strip())
 
-    db = cargar_db()
-    procesos = db["procesos"]
-    existente = next((p for p in procesos if str(p.get("radicado", "")).strip() == rad_norm), None)
     anio = _inferir_anio(rad_norm)
-    despacho_final = despacho or (existente.get("despacho") if existente else "") or "JUZGADO DE CONOCIMIENTO DE CARTAGENA"
 
-    if existente:
-        existente["nombre"] = nombre
+    def _mutar(db):
+        procesos = db["procesos"]
+        existente = next(
+            (p for p in procesos
+             if (normalizar_radicado(p.get("radicado", "")) or str(p.get("radicado", "")).strip()) == rad_norm),
+            None,
+        )
+        despacho_final = despacho or (existente.get("despacho") if existente else "") or "JUZGADO DE CONOCIMIENTO DE CARTAGENA"
+        if existente:
+            existente["nombre"] = nombre
+            if alias_expl:
+                existente["alias"] = alias_expl
+            existente["despacho"] = despacho_final
+            if clase:
+                existente["clase"] = clase
+            if formato in ("largo", "corto", "auto", "todo"):
+                existente["formato"] = formato
+            existente["anio"] = existente.get("anio") or anio
+            existente["activo"] = True
+            return True, (False, despacho_final, (
+                "Actualic\u00e9 el expediente existente en radicados.json:\n"
+                f"- Cliente: {nombre}\n- Radicado: {rad_norm}\n- Despacho: {despacho_final}"
+            ))
+
+        nuevo_reg = {
+            "nombre": nombre,
+            "radicado": rad_norm,
+            "despacho": despacho_final,
+            "anio": anio,
+            "desde": _dt.now().strftime("%Y-%m-%d"),
+            "ultima_revision": "",
+            "activo": True,
+            "agregado_en": _dt.now().strftime("%Y-%m-%d %H:%M"),
+            "novedades": [],
+            "historial_portal": [],
+        }
         if alias_expl:
-            existente["alias"] = alias_expl
-        existente["despacho"] = despacho_final
+            nuevo_reg["alias"] = alias_expl
         if clase:
-            existente["clase"] = clase
+            nuevo_reg["clase"] = clase
         if formato in ("largo", "corto", "auto", "todo"):
-            existente["formato"] = formato
-        existente["anio"] = existente.get("anio") or anio
-        existente["activo"] = True
-        guardar_db(db)
-        return (
-            "Actualic\u00e9 el expediente existente en radicados.json:\n"
-            f"- Cliente: {nombre}\n- Radicado: {rad_norm}\n- Despacho: {despacho_final}"
-        )
+            nuevo_reg["formato"] = formato
+        elif len(rad_norm) != 23:
+            nuevo_reg["formato"] = "corto"
+        procesos.append(nuevo_reg)
+        return True, (True, despacho_final, (
+            "Expediente registrado correctamente en radicados.json (ya disponible para consulta de Rama y memoriales):\n"
+            f"- Cliente: {nombre}\n- Radicado: {rad_norm}\n- Despacho: {despacho_final}\n- A\u00f1o: {anio}"
+        ))
 
-    nuevo_reg = {
-        "nombre": nombre,
-        "radicado": rad_norm,
-        "despacho": despacho_final,
-        "anio": anio,
-        "desde": _dt.now().strftime("%Y-%m-%d"),
-        "ultima_revision": "",
-        "activo": True,
-        "agregado_en": _dt.now().strftime("%Y-%m-%d %H:%M"),
-        "novedades": [],
-        "historial_portal": [],
-    }
-    if alias_expl:
-        nuevo["alias"] = alias_expl
-    if clase:
-        nuevo_reg["clase"] = clase
-    if formato in ("largo", "corto", "auto", "todo"):
-        nuevo_reg["formato"] = formato
-    elif len(solo_dig) != 23:
-        nuevo_reg["formato"] = "corto"
-    procesos.append(nuevo_reg)
-    guardar_db(db)
-    try:
-        import bitacora_consultorio
-        bitacora_consultorio.registrar_evento(
-            modulo="Gesti\u00f3n de Procesos",
-            accion="Registro de expediente",
-            detalle=f"Despacho: {despacho_final}",
-            cliente=nombre,
-            radicado=rad_norm,
-        )
-    except Exception:
-        pass
-    return (
-        "Expediente registrado correctamente en radicados.json (ya disponible para consulta de Rama y memoriales):\n"
-        f"- Cliente: {nombre}\n- Radicado: {rad_norm}\n- Despacho: {despacho_final}\n- A\u00f1o: {anio}"
-    )
+    es_nuevo, despacho_final, mensaje = actualizar_db(_mutar)
+    if es_nuevo:
+        try:
+            import bitacora_consultorio
+            bitacora_consultorio.registrar_evento(
+                modulo="Gesti\u00f3n de Procesos",
+                accion="Registro de expediente",
+                detalle=f"Despacho: {despacho_final}",
+                cliente=nombre,
+                radicado=rad_norm,
+            )
+        except Exception:
+            pass
+    return mensaje
 
 
 def registrar_con_encuesta(texto=""):
@@ -515,7 +877,24 @@ def _abrir_lista_ui():
 
     def eliminar(p):
         _nombre, rad = quien(p)
-        enviar("Elimina el radicado %s." % rad, False)
+        resultado = eliminar_proceso_definitivo(rad)
+        if resultado.get("json_ok"):
+            dlg._procesos = [
+                proceso for proceso in dlg._procesos
+                if _digitos_radicado(proceso.get("radicado")) != _digitos_radicado(rad)
+            ]
+            dlg._filtrar_procesos(dlg.input_filtro.text())
+        if principal is not None and hasattr(principal, "_refrescar_procesos_agenda"):
+            principal._refrescar_procesos_agenda()
+        detalle = "; ".join(resultado.get("errores", []))
+        if resultado.get("ok"):
+            mensaje = f"Eliminación definitiva completada para {rad}."
+        elif resultado.get("parcial"):
+            mensaje = f"Borrado parcial de {rad}; requiere revisión: {detalle}"
+        else:
+            mensaje = f"No se pudo eliminar {rad}: {detalle}"
+        dlg.lbl_feedback.setText(mensaje)
+        dlg.lbl_feedback.show()
 
     dlg.verificar_solicitado.connect(verificar)
     dlg.descargar_providencia_solicitado.connect(descargar)
@@ -543,14 +922,15 @@ def _buscar_objetivo(procesos, texto):
 
 
 def cambiar_estado_proceso(texto, activo):
-    db = cargar_db()
-    obj = _buscar_objetivo(db["procesos"], texto)
-    if not obj:
-        return "No encontré ese expediente en radicados.json."
-    obj["activo"] = bool(activo)
-    guardar_db(db)
-    verbo = "reactivado" if activo else "pausado"
-    return f"Expediente de {obj.get('alias') or obj.get('nombre')} (Radicado {obj.get('radicado')}) {verbo} correctamente."
+    def _mutar(db):
+        obj = _buscar_objetivo(db["procesos"], texto)
+        if not obj:
+            return False, "No encontré ese expediente en radicados.json."
+        obj["activo"] = bool(activo)
+        verbo = "reactivado" if activo else "pausado"
+        return True, f"Expediente de {obj.get('alias') or obj.get('nombre')} (Radicado {obj.get('radicado')}) {verbo} correctamente."
+
+    return actualizar_db(_mutar)
 
 
 def cambiar_alias_proceso(texto):
@@ -559,17 +939,39 @@ def cambiar_alias_proceso(texto):
         return "Indica el nuevo alias, por ejemplo: «cambia el alias del radicado 13001... a CLIENTE UNO»."
     nuevo_alias = m.group(1).strip(" .\"'").upper()
     texto_sin_nuevo = (texto or "")[:m.start(1)]
-    db = cargar_db()
-    obj = _buscar_objetivo(db["procesos"], texto_sin_nuevo)
-    if not obj:
-        return "No encontré ese expediente en radicados.json."
-    obj["alias"] = nuevo_alias
-    guardar_db(db)
-    return f"Actualicé el alias del radicado {obj.get('radicado')} a {nuevo_alias}."
+
+    def _mutar(db):
+        obj = _buscar_objetivo(db["procesos"], texto_sin_nuevo)
+        if not obj:
+            return False, "No encontré ese expediente en radicados.json."
+        obj["alias"] = nuevo_alias
+        return True, f"Actualicé el alias del radicado {obj.get('radicado')} a {nuevo_alias}."
+
+    return actualizar_db(_mutar)
 
 
 def interceptar_chat(texto):
     t = _norm(texto)
+    global _PENDIENTE_ELIMINACION
+
+    if _PENDIENTE_ELIMINACION:
+        if re.search(r"\b(?:cancelar|cancela)\b", t):
+            _PENDIENTE_ELIMINACION = None
+            return "Eliminación cancelada; el proceso y sus datos siguen intactos."
+        if "confirmo" in t and "definitiv" in t and "elimin" in t:
+            confirmado = _digitos_radicado(_extraer_radicado(texto))
+            if confirmado != _PENDIENTE_ELIMINACION:
+                return "El radicado confirmado no coincide con la solicitud pendiente. No se eliminó ningún proceso."
+            objetivo = _PENDIENTE_ELIMINACION
+            _PENDIENTE_ELIMINACION = None
+            resultado = eliminar_proceso_definitivo(objetivo)
+            if resultado["ok"]:
+                return f"Eliminación definitiva completada para el radicado {objetivo}."
+            detalle = "; ".join(resultado.get("errores", []))
+            if resultado["parcial"]:
+                return f"Borrado parcial del radicado {objetivo}; requiere revisión: {detalle}"
+            return f"No se eliminó el radicado {objetivo}: {detalle}"
+        _PENDIENTE_ELIMINACION = None
 
     # No confundir con generación de memoriales o demandas
     if any(k in t for k in ("memorial", "impulso", "subsanacion", "reposicion", "sustitucion", "demanda", "acuerdo", "cesacion")):

@@ -466,23 +466,25 @@ JS_HUD += r"""
 
 def _registrar_desde_chat(r_json, texto, radicado):
     import re
-    try:
-        datos = json.load(open(r_json, encoding="utf-8"))
-    except Exception:
-        datos = {"fecha_inicio_global": __import__("datetime").datetime.now().strftime("%Y-%m-%d"), "procesos": []}
-    if any(p.get("radicado") == radicado for p in datos.get("procesos", [])):
-        return False
-    limpio = re.sub(r"\b\d{23}\b", "", texto)
-    limpio = re.sub(r"(?i)\b(agrega|añade|registra|vigila|hazle|haz|seguimiento|al|a|la|el|proceso|radicado|de|con|desde|hoy|por favor)\b", " ", limpio)
-    nombre = " ".join(limpio.split()).strip(" .,:;-").upper() or f"PROCESO {radicado[-6:]}"
-    hoy = __import__("datetime").datetime.now().strftime("%Y-%m-%d")
-    datos.setdefault("procesos", []).append({
-        "nombre": nombre, "radicado": radicado, "despacho": "",
-        "desde": hoy, "ultima_revision": "", "novedades": []
-    })
-    with open(r_json, "w", encoding="utf-8") as f:
-        json.dump(datos, f, ensure_ascii=False, indent=2)
-    return True
+    import gestion_radicados as g
+    with g.bloqueo_radicados(r_json) as ruta_segura:
+        try:
+            with open(ruta_segura, encoding="utf-8") as f_in:
+                datos = json.load(f_in)
+        except Exception:
+            datos = {"fecha_inicio_global": __import__("datetime").datetime.now().strftime("%Y-%m-%d"), "procesos": []}
+        if any(p.get("radicado") == radicado for p in datos.get("procesos", [])):
+            return False
+        limpio = re.sub(r"\b\d{23}\b", "", texto)
+        limpio = re.sub(r"(?i)\b(agrega|añade|registra|vigila|hazle|haz|seguimiento|al|a|la|el|proceso|radicado|de|con|desde|hoy|por favor)\b", " ", limpio)
+        nombre = " ".join(limpio.split()).strip(" .,:;-").upper() or f"PROCESO {radicado[-6:]}"
+        hoy = __import__("datetime").datetime.now().strftime("%Y-%m-%d")
+        datos.setdefault("procesos", []).append({
+            "nombre": nombre, "radicado": radicado, "despacho": "",
+            "desde": hoy, "ultima_revision": "", "novedades": []
+        })
+        g.guardar_db(datos, ruta=ruta_segura, _ya_bloqueado=True)
+        return True
 
 def contexto_rama(texto="", permitir_memorial=True):
     import re, sys
@@ -498,7 +500,8 @@ def contexto_rama(texto="", permitir_memorial=True):
     if not os.path.exists(r_json):
         return ""
     try:
-        datos = json.load(open(r_json, encoding="utf-8"))
+        with open(r_json, encoding="utf-8") as f:
+            datos = json.load(f)
     except Exception:
         return ""
     procesos = datos.get("procesos", [])
@@ -533,7 +536,8 @@ def contexto_rama(texto="", permitir_memorial=True):
         env = dict(os.environ, AVATAR_SIN_AVISO="1", AGENTMEMORY_NO_AUTOSTART="1")
         subprocess.run([sys.executable, os.path.join(base_dir, "revisar_rama.py")], env=env, timeout=320, check=False)
         try:
-            datos = json.load(open(r_json, encoding="utf-8"))
+            with open(r_json, encoding="utf-8") as f:
+                datos = json.load(f)
         except Exception:
             pass
 
@@ -544,10 +548,27 @@ def contexto_rama(texto="", permitir_memorial=True):
             f"{(it.get('fecha_iso') or 's/f')}: {str(it.get('titulo') or '')[:70]}"
             for it in pubs_p[:2] if isinstance(it, dict)
         )
+        rad_p = str(p.get("radicado") or "").strip()
+        extra_alerta = ""
+        extra_carp = ""
+        try:
+            import terminos_rama as _tr
+            est_p = _tr.estado_alerta_y_carpeta_proceso(rad_p, crear_carpeta=False)
+            al_p = est_p.get("alertas_terminos") or []
+            if al_p:
+                sem0 = al_p[0].get("semaforo_detalle") or {}
+                extra_alerta = f" | alerta=[{sem0.get('etiqueta_corta', al_p[0].get('semaforo', '')).upper()}] {al_p[0].get('fecha_vencimiento', '')}"
+            carp_p = est_p.get("carpeta_probatoria") or {}
+            if carp_p.get("ruta"):
+                extra_carp = f" | carpeta={carp_p['ruta']} ({carp_p.get('total_documentos', 0)} doc(s))"
+        except Exception:
+            pass
         resumen_procs.append(
-            f"- {p.get('nombre', 'SIN NOMBRE')} | {p.get('radicado', '')} | {p.get('despacho', '')} "
+            f"- {p.get('nombre', 'SIN NOMBRE')} | {rad_p} | {p.get('despacho', '')} "
             f"| estado={p.get('estado_consulta', 'pendiente')} | rev={p.get('ultima_revision', 'n/a')}"
             + (f" | ult: {ult_p}" if ult_p else "")
+            + extra_alerta
+            + extra_carp
         )
     bloque = "\n[DATOS DE VIGILANCIA JUDICIAL (resumen radicados.json):\n" + "\n".join(resumen_procs) + "\n]\n"
     bloque_excel = _bloque_excels_rama(1400)
