@@ -1142,6 +1142,20 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         fases_ok = list(st["fases_verificadas"])
         fases_err = list(st["fases_error"])
         fases_trunc = list(st["fases_truncadas"])
+        metrica_nombre = st["metricas_fases"].get("nombre")
+        nombre_fallo = any(fase == "nombre" for fase, _ in fases_err)
+        if (
+            _puede_degradar_error_nombre(
+                proc_actual, st["fases_plan"], fases_ok, fases_err
+            )
+            and (metrica_nombre is None or nombre_fallo or "nombre" not in fases_ok)
+        ):
+            metrica_nombre = dict(metrica_nombre or {})
+            metrica_nombre["degradada"] = True
+            metrica_nombre.setdefault(
+                "motivo", "La fase nombre no terminó; se conserva la verificación por radicado."
+            )
+            st["metricas_fases"]["nombre"] = metrica_nombre
 
         # Si alguna fase falló pero otras sí produjeron verificación/resultados, jamás marcar como completo
         if fases_err and (fases_ok or confirmados or posibles):
@@ -1322,6 +1336,17 @@ def consultar_todos(procesos, fecha_inicio_global=""):
     def manejar_fallo_intento(motivo):
         if st.get("listo") or st["idx"] >= len(procesos):
             return
+        fase = fase_actual()
+        proc_actual = procesos[st["idx"]]
+        puede_degradar_nombre = fase == "nombre" and _puede_degradar_error_nombre(
+            proc_actual, st["fases_plan"], st["fases_verificadas"], st["fases_error"]
+        )
+        if puede_degradar_nombre:
+            metrica_nombre = st["metricas_fases"].setdefault("nombre", {})
+            metrica_nombre["degradada"] = True
+            metrica_nombre.setdefault(
+                "motivo", f"{motivo}; se conserva la verificación por radicado."
+            )
         if st["intento"] < 3:
             st["token"] += 1
             tok = st["token"]
@@ -1330,11 +1355,7 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                 lambda: lanzar_intento() if st.get("token") == tok and not st.get("listo") else None,
             )
         else:
-            fase = fase_actual()
-            proc_actual = procesos[st["idx"]]
-            if fase == "nombre" and _puede_degradar_error_nombre(
-                proc_actual, st["fases_plan"], st["fases_verificadas"], st["fases_error"]
-            ):
+            if puede_degradar_nombre:
                 parciales = _fusionar_items(st.get("items_fase", []), st.get("items_query_actual", []))
                 con_rad, posibles = filtrar_por_nombre(parciales, proc_actual)
                 st["confirmados"] = _fusionar_items(st["confirmados"], con_rad)
@@ -1415,7 +1436,11 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         query_truncada = (quedan_paginas or faltan_resultados) and not st["corte_fecha_query"]
 
         if not st["es_rescate"]:
-            st["metricas_fases"][fase] = {
+            metrica_nombre_degradada = (
+                fase == "nombre"
+                and (st["metricas_fases"].get("nombre") or {}).get("degradada") is True
+            )
+            metrica = {
                 "modo": "portal_search",
                 "consulta": st["query_actual"],
                 "portal_total": total,
@@ -1427,6 +1452,9 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                 "corte_fecha_seguro": bool(st["corte_fecha_query"]),
                 "truncada": bool(query_truncada),
             }
+            if metrica_nombre_degradada:
+                metrica["degradada"] = True
+            st["metricas_fases"][fase] = metrica
             if query_truncada:
                 st["primaria_truncada_info"] = {
                     "fase": fase,
