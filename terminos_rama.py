@@ -3,6 +3,7 @@ import json, math, os, re, sys, tempfile, unicodedata, zipfile
 from datetime import date, datetime, timedelta
 from xml.sax.saxutils import escape
 
+import calendario_judicial
 from calendario_judicial import (
     CalendarioJudicial,
     DEFAULT_CONFIG_VACANCIA,
@@ -100,6 +101,194 @@ def extraer_terminos_de_texto(texto):
             vistos.add(clave)
             hallados.append({"dias_habiles": dias, "contexto": contexto})
     return hallados
+
+LIMITE_TEXTO_IA = 12000
+
+PROMPT_ANALISIS_DOCUMENTO = (
+    "Eres un asistente jurídico colombiano. Analizas un documento del juzgado y extraes SOLO lo que dice el texto.\n"
+    "Devuelve ÚNICAMENTE un JSON válido con esta forma exacta:\n"
+    '{"concepto": "orden o requerimiento del juzgado, en 1-3 frases, sin encabezados", '
+    '"fecha_notificacion": "YYYY-MM-DD o null", "dias_habiles": número o null, '
+    '"radicado": "23 dígitos o null", "tipo": "ej. subsanación de demanda, traslado, requerimiento", '
+    '"confianza": "alta|media|baja"}\n'
+    "Reglas:\n"
+    '- Ignora encabezados, membretes y pies de página ("República de Colombia", "Rama Judicial", '
+    '"Consejo Superior de la Judicatura", "Tribunal Superior", "Juzgado", escudos, correos institucionales).\n'
+    "- El concepto describe la orden concreta (subsanar, contestar, aportar, comparecer), no el encabezado "
+    "ni el nombre del despacho.\n"
+    "- fecha_notificacion: solo si el documento indica la fecha de notificación o del estado; si no aparece, null.\n"
+    "- dias_habiles: solo el término concedido en días hábiles; si no aparece, null.\n"
+    "- radicado: 23 dígitos sin puntos ni guiones; si no aparece completo, null.\n"
+    "- No inventes datos. Si un dato no está en el texto, usa null.\n"
+    "- confianza: alta si los datos clave están explícitos, media si alguno es inferido, baja si el texto es ambiguo.\n"
+    "- No escribas nada fuera del JSON."
+)
+
+_ENCABEZADOS_IA = (
+    "republica de colombia", "rama judicial", "consejo superior de la judicatura",
+    "tribunal superior", "juzgado", "poder judicial", "escudo nacional",
+)
+_CONFIANZAS_IA = ("alta", "media", "baja")
+
+
+def _extraer_json_ia(salida):
+    """Convierte la salida del modelo en dict, tolerando fences ```json y texto alrededor."""
+    limpio = (salida or "").strip()
+    if not limpio:
+        return None
+    limpio = re.sub(r"^```[a-zA-Z]*\s*", "", limpio)
+    limpio = re.sub(r"\s*```$", "", limpio).strip()
+    for candidato in (limpio,):
+        try:
+            data = json.loads(candidato)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(data, dict):
+            return data
+    m = re.search(r"\{[\s\S]*\}", limpio)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(0))
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _limpiar_concepto_ia(concepto):
+    lineas = [linea.strip() for linea in str(concepto or "").splitlines()]
+    while lineas and (not lineas[0] or _norm(lineas[0]).startswith(_ENCABEZADOS_IA)):
+        lineas.pop(0)
+    return re.sub(r"\s+", " ", " ".join(lineas)).strip()
+
+
+def _fecha_iso_ia(valor):
+    txt = str(valor or "").strip()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", txt):
+        return ""
+    try:
+        date.fromisoformat(txt)
+    except ValueError:
+        return ""
+    return txt
+
+
+def _dias_ia(valor):
+    if valor is None or isinstance(valor, bool):
+        return None
+    try:
+        dias = int(str(valor).strip())
+    except (TypeError, ValueError):
+        return None
+    return dias if 1 <= dias <= 365 else None
+
+
+def _radicado_ia(valor):
+    digitos = re.sub(r"\D", "", str(valor or ""))
+    return digitos if len(digitos) == 23 else ""
+
+
+def _confianza_ia(valor):
+    txt = _norm(str(valor or ""))
+    return txt if txt in _CONFIANZAS_IA else "baja"
+
+
+def analizar_documento_juzgado(texto, ejecutar=None, hoy=None, archivo=""):
+    """Analiza con IA el texto de un documento del juzgado y calcula el vencimiento.
+
+    `ejecutar` permite inyectar el motor (firma motor.ejecutar(texto, rutas, previo));
+    por defecto usa el motor de IA de la app. Nunca inventa valores: si el JSON falla
+    o un dato no aparece, lo deja vacío y explica qué falta.
+    """
+    texto = texto or ""
+    resultado = {
+        "ok": False,
+        "archivo": str(archivo or ""),
+        "texto": texto,
+        "concepto": "",
+        "fecha_notificacion": "",
+        "dias_habiles": None,
+        "radicado": "",
+        "tipo": "",
+        "confianza": "baja",
+        "vencimiento": "",
+        "dias_restantes": None,
+        "aviso": "",
+    }
+    if not texto.strip():
+        resultado["aviso"] = (
+            "El documento no tiene texto legible. Si es un PDF escaneado, pásalo por OCR."
+        )
+        return resultado
+
+    motor_ejecutar = ejecutar
+    if motor_ejecutar is None:
+        try:
+            import motor as _motor
+            motor_ejecutar = _motor.ejecutar
+        except Exception:
+            motor_ejecutar = None
+    if motor_ejecutar is None:
+        resultado["aviso"] = (
+            "No hay motor de IA disponible. Revisa el texto extraído y completa los datos a mano."
+        )
+        return resultado
+
+    usr_prompt = (
+        "DOCUMENTO DEL JUZGADO:\n---\n"
+        + texto[:LIMITE_TEXTO_IA]
+        + "\n---\nDevuelve solo el JSON."
+    )
+    try:
+        respuesta = motor_ejecutar(usr_prompt, [], PROMPT_ANALISIS_DOCUMENTO)
+        salida = getattr(respuesta, "stdout", "") or str(respuesta or "")
+    except Exception as error:
+        resultado["aviso"] = (
+            f"El motor de IA falló ({type(error).__name__}). "
+            "Revisa el texto extraído y completa los datos a mano."
+        )
+        return resultado
+
+    data = _extraer_json_ia(salida)
+    if data is None:
+        resultado["aviso"] = (
+            "La IA no devolvió un JSON válido. Revisa el texto extraído y completa los datos a mano."
+        )
+        return resultado
+
+    resultado.update({
+        "ok": True,
+        "concepto": _limpiar_concepto_ia(data.get("concepto")),
+        "fecha_notificacion": _fecha_iso_ia(data.get("fecha_notificacion")),
+        "dias_habiles": _dias_ia(data.get("dias_habiles")),
+        "radicado": _radicado_ia(data.get("radicado")),
+        "tipo": re.sub(r"\s+", " ", str(data.get("tipo") or "")).strip(),
+        "confianza": _confianza_ia(data.get("confianza")),
+    })
+
+    avisos = []
+    if not resultado["concepto"]:
+        avisos.append("No pude identificar la orden del juzgado.")
+    if not resultado["fecha_notificacion"]:
+        avisos.append("No se detectó la fecha de notificación: complétala a mano.")
+    if not resultado["dias_habiles"]:
+        avisos.append("No se detectó el término en días hábiles: complétalo a mano.")
+    if not resultado["radicado"]:
+        avisos.append("No se detectó un radicado de 23 dígitos.")
+    if resultado["confianza"] == "baja":
+        avisos.append("Confianza baja: revisa concepto, fecha y días a mano.")
+    resultado["aviso"] = " ".join(avisos)
+
+    if resultado["fecha_notificacion"] and resultado["dias_habiles"]:
+        _, vencimiento = calendario_judicial.calcular_vencimiento(
+            resultado["fecha_notificacion"], resultado["dias_habiles"]
+        )
+        resultado["vencimiento"] = vencimiento
+        resultado["dias_restantes"] = calendario_judicial.dias_habiles_restantes(
+            vencimiento, hoy=hoy
+        )
+    return resultado
+
 
 def cargar_terminos():
     if not os.path.exists(RUTA_TERMINOS):

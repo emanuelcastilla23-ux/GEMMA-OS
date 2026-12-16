@@ -429,16 +429,33 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 if rutas:
                     import auditor_memorial
                     import terminos_rama
-                    texto = auditor_memorial._leer_documento(rutas[0])
-                    borrador = terminos_rama.extraer_terminos_de_texto(texto)
-                    self._js("terminosAnalisis", {
-                        "concepto": borrador[0].get("contexto", "") if borrador else texto[:4000],
-                        "dias_habiles": borrador[0].get("dias_habiles", 10) if borrador else 10,
-                    })
+                    ruta = rutas[0]
+                    archivo = os.path.basename(ruta)
+                    try:
+                        texto = auditor_memorial._leer_documento(ruta)
+                    except Exception as error:
+                        self._js("terminosAnalisis", {
+                            "ok": False,
+                            "archivo": archivo,
+                            "texto": "",
+                            "concepto": "",
+                            "fecha_notificacion": "",
+                            "dias_habiles": None,
+                            "radicado": "",
+                            "vencimiento": "",
+                            "dias_restantes": None,
+                            "confianza": "baja",
+                            "aviso": f"No pude leer '{archivo}' ({type(error).__name__}).",
+                        })
+                    else:
+                        self._js("terminosAnalisis", terminos_rama.analizar_documento_juzgado(
+                            texto, archivo=archivo
+                        ))
             elif accion == "terminos_calcular":
                 import terminos_rama
                 _, vencimiento = terminos_rama.calcular_vencimiento(str(d.get("fecha", "")), int(d.get("dias", 0)))
-                self._js("terminosVencimiento", vencimiento)
+                restantes = terminos_rama.dias_habiles_restantes(vencimiento)
+                self._js("terminosVencimiento", vencimiento, restantes)
             elif accion == "terminos_crear":
                 import terminos_rama
                 creado = terminos_rama.registrar_termino(
