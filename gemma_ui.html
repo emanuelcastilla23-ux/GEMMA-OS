@@ -1161,6 +1161,14 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     }
 
     // Renderizado de Procesos
+    function fechaProcesoValida(iso) { return /^\d{4}-\d{2}-\d{2}$/.test(iso || '') && !isNaN(new Date(iso + 'T00:00:00').getTime()); }
+    function diferenciaDiasProceso(p) {
+      if (!p || !fechaProcesoValida(p.fechaISO)) return null;
+      var a=p.fechaISO.split('-').map(Number), f=new Date(a[0],a[1]-1,a[2]), h=new Date(); h.setHours(0,0,0,0);
+      return Math.floor((h-f)/86400000);
+    }
+    function novedadReciente(p) { var d=diferenciaDiasProceso(p); return d !== null && d >= 0 && d <= 3; }
+    function fechaProcesoAntigua(p) { var d=diferenciaDiasProceso(p); return d !== null && d > 3; }
     function renderProcesos() {
       const q = processSearchInput.value.trim().toLowerCase().replace(/-/g, '');
       processCountBadge.textContent = procesos.length;
@@ -1169,7 +1177,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         const matchFilter =
           selectedFilter === 'Todos' ||
           (selectedFilter === 'Activos' && p.activo !== false) ||
-          (selectedFilter === 'Con novedad' && p.conNovedad);
+          (selectedFilter === 'Con novedad' && novedadReciente(p));
 
         const matchQuery =
           p.radicado.includes(q) ||
@@ -1202,6 +1210,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
 
       processList.innerHTML = filtrados.map(p => {
         const confirming = pendingDeleteRadicado === p.radicado;
+        const novedadRecienteProceso = novedadReciente(p);
         return `
           <div class="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl" style="background-color: var(--bg-card); border: 1px solid var(--border-hairline);">
             <div class="min-w-0 space-y-1">
@@ -1209,13 +1218,13 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
                 <span class="font-mono text-[12.5px] font-semibold tracking-tight" style="color: var(--text-primary);">${formatRadicado(p.radicado)}</span>
                 <span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${p.clase}</span>
                 ${typeof badgeSemaforo === 'function' ? badgeSemaforo(p.semaforo) : ''}
-                ${p.conNovedad ? `
+                ${novedadRecienteProceso ? `
                   <span class="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--active-soft); color: var(--active-state); border: 1px solid var(--active-border);">
                     <span class="w-1 h-1 rounded-full" style="background-color: var(--active-state);"></span>
                     Nueva actuación · ${p.fecha}
                   </span>
                 ` : `
-                  <span class="text-[10.5px] font-mono" style="color: var(--text-muted);">${p.fecha}</span>
+                  <span class="text-[10.5px] font-mono" style="color: var(--text-muted);">${fechaProcesoAntigua(p) ? 'Última actuación · ' + (p.fecha || '') : 'Última actuación'}</span>
                 `}
               </div>
               <p class="text-[12.5px] truncate" style="color: var(--text-secondary);">
@@ -2555,7 +2564,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     return (m[1] + '-' + m[2] + '-' + m[3] === iso ? 'hoy' : m[3] + '/' + m[2]) + ' ' + m[4];
   }
   function kpiRender() {
-    var nov = procesos.filter(function (p) { return p.conNovedad; });
+    var nov = procesos.filter(novedadReciente);
     kpiSet('kpiProcesos', String(procesos.length));
     kpiSet('kpiNovedades', nov.length ? nov.length + ' con novedad (24 h)' : 'Sin novedades (24 h)');
     if (kpiR.c7 !== null) {

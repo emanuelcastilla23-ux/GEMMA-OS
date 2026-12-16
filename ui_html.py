@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+from datetime import datetime
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
@@ -41,9 +42,24 @@ class _Aviso(QObject):
 
 def _fecha_es(iso):
     m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(iso or ""))
-    if not m:
+    if not m or not 1 <= int(m.group(2)) <= 12:
         return str(iso or "")
     return "%s %s %s" % (m.group(3), _MESES[int(m.group(2)) - 1], m.group(1))
+
+
+def _fecha_iso_valida(fecha_iso):
+    try:
+        return datetime.strptime(str(fecha_iso)[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _novedad_en_rango(fecha_iso, hoy=None):
+    fecha = _fecha_iso_valida(fecha_iso)
+    if fecha is None:
+        return False
+    diferencia = ((hoy or datetime.now().date()) - fecha).days
+    return 0 <= diferencia <= 3
 
 
 class _Pagina(QWebEnginePage):
@@ -330,6 +346,17 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         if self._web_listo:
             self._js_estado("setFuente", self.system_mode.currentData())
 
+    def _listar_terminos_ui(self):
+        import gestion_radicados
+        import terminos_rama
+        procesos = gestion_radicados.cargar_db().get("procesos", [])
+        guardados = terminos_rama.cargar_terminos()
+        terminos = guardados.get("terminos", guardados.get("items", []))
+        for termino in terminos:
+            if isinstance(termino, dict) and termino.get("fecha_vencimiento"):
+                terminos_rama.enriquecer_termino_semaforo(termino)
+        self._js("terminosLista", {"terminos": terminos, "procesos": procesos})
+
     # ------------------------------------------------------------------ eventos desde el HTML
     def _al_evento_js(self, d):
         accion = d.get("a")
@@ -602,7 +629,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 "partes": str(p.get("nombre") or p.get("cliente") or p.get("partes") or ""),
                 "actuacion": str(actuacion),
                 "fecha": _fecha_es(fecha),
-                "conNovedad": bool(p.get("novedad") or p.get("con_novedad") or p.get("nueva_actuacion") or nov.get(digitos, "") >= hace_24h),
+                "fechaISO": fecha[:10] if _fecha_iso_valida(fecha) else "",
+                "conNovedad": bool(fecha and _novedad_en_rango(fecha)),
                 "prioridad": _c.get_meta(digitos)["prioridad"],
                 "proximo": _prox.get(digitos, ""),
                 "semaforo": _sem_por_rad.get(digitos),
