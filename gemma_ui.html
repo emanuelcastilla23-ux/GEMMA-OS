@@ -566,6 +566,9 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           </select>
         </div>
 
+        <!-- Aviso discreto de consultas no confirmadas -->
+        <div id="vigilanciaAvisoBanner" class="hidden rounded-xl px-3.5 py-2.5 text-[12px] font-medium" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);"></div>
+
         <!-- Lista de expedientes -->
         <div id="processList" class="space-y-2.5">
           <!-- Renderizado por JS -->
@@ -1170,7 +1173,16 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       var a=p.fechaISO.split('-').map(Number), f=new Date(a[0],a[1]-1,a[2]), h=new Date(); h.setHours(0,0,0,0);
       return Math.floor((h-f)/86400000);
     }
-    function novedadReciente(p) { var d=diferenciaDiasProceso(p); return d !== null && d >= 0 && d <= 3; }
+    function novedadReciente(p) {
+      if (!p || p.tipoActuacion !== 'actuacion' || p.conNovedad === false || p.estadoActuacion === 'publicacion_estado' || p.estadoActuacion === 'sin_actuaciones') return false;
+      var d = diferenciaDiasProceso(p);
+      return d !== null && d >= 0 && d <= 3;
+    }
+    function publicacionReciente(p) {
+      if (!p || p.tipoActuacion !== 'publicacion') return false;
+      var d = diferenciaDiasProceso(p);
+      return d !== null && d >= 0 && d <= 3;
+    }
     function fechaProcesoAntigua(p) { var d=diferenciaDiasProceso(p); return d !== null && d > 3; }
     function renderProcesos() {
       const q = processSearchInput.value.trim().toLowerCase().replace(/-/g, '');
@@ -1214,6 +1226,13 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       processList.innerHTML = filtrados.map(p => {
         const confirming = pendingDeleteRadicado === p.radicado;
         const novedadRecienteProceso = novedadReciente(p);
+        const esPublicacion = p.tipoActuacion === 'publicacion';
+        const etiquetaChip = p.etiquetaEstado || (esPublicacion ? 'Publicación sin fecha' : 'Última actuación');
+        const textoChip = esPublicacion || p.estadoActuacion === 'publicacion_estado' || p.estadoActuacion === 'sin_actuaciones'
+          ? etiquetaChip
+          : novedadRecienteProceso
+            ? 'Nueva actuación' + (p.fecha ? ' · ' + p.fecha : '')
+            : (fechaProcesoAntigua(p) ? 'Última actuación · ' + (p.fecha || '') : 'Última actuación');
         return `
           <div class="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl" style="background-color: var(--bg-card); border: 1px solid var(--border-hairline);">
             <div class="min-w-0 space-y-1">
@@ -1221,20 +1240,24 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
                 <span class="font-mono text-[12.5px] font-semibold tracking-tight" style="color: var(--text-primary);">${formatRadicado(p.radicado)}</span>
                 <span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${p.clase}</span>
                 ${typeof badgeSemaforo === 'function' ? badgeSemaforo(p.semaforo) : ''}
-                ${novedadRecienteProceso ? `
+                ${!esPublicacion && novedadRecienteProceso && p.estadoActuacion === 'consulta_actual' ? `
                   <span class="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--active-soft); color: var(--active-state); border: 1px solid var(--active-border);">
                     <span class="w-1 h-1 rounded-full" style="background-color: var(--active-state);"></span>
-                    Nueva actuación · ${p.fecha}
+                    ${textoChip}
                   </span>
+                ` : esPublicacion && publicacionReciente(p) ? `
+                  <span class="text-[10.5px] font-mono px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${textoChip}</span>
                 ` : `
-                  <span class="text-[10.5px] font-mono" style="color: var(--text-muted);">${fechaProcesoAntigua(p) ? 'Última actuación · ' + (p.fecha || '') : 'Última actuación'}</span>
+                  <span class="text-[10.5px] font-mono px-2 py-0.5 rounded-md" style="color: var(--text-muted); border: 1px solid var(--border-hairline);">${textoChip}</span>
                 `}
               </div>
               <p class="text-[12.5px] truncate" style="color: var(--text-secondary);">
                 <strong style="color: var(--text-primary);">${p.despacho}</strong> · ${p.partes}
               </p>
               <p class="text-[12px] truncate" style="color: var(--text-muted);">
-                Última actuación: <span style="color: var(--text-secondary);">${p.actuacion}</span>
+                ${esPublicacion
+                  ? '<span style="color: var(--text-secondary);">Publicación</span>'
+                  : (p.estadoActuacion === 'sin_actuaciones' ? 'Estado' : 'Última actuación') + ': <span style="color: var(--text-secondary);">' + p.actuacion + '</span>'}
               </p>
               ${p.alertaTexto ? `<p class="text-[11.5px] font-medium truncate" style="color: ${(p.semaforo && p.semaforo.color_texto) || 'var(--danger)'};">⚠ ${p.alertaTexto}</p>` : ''}
             </div>
@@ -2240,7 +2263,11 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         inp('cmCliente', 'Cliente', m.cliente || p.partes) +
         inp('cmHito', 'Próximo hito', m.proximo_hito) + '</div>' +
         '<textarea id="cmNotas" rows="5" placeholder="Notas del caso" class="theme-input w-full text-[12.5px] px-3 py-2 rounded-lg">' + esc(m.notas || '') + '</textarea>' +
-        '<div class="flex justify-end"><button type="button" data-cx="guardar" class="' + CBTN + '" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Guardar</button></div>';
+        '<div class="flex justify-end"><button type="button" data-cx="guardar" class="' + CBTN + '" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Guardar</button></div>' +
+        '<section class="space-y-1.5"><p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Publicaciones del estado</p>' +
+        ((p.publicacionesHistoricas || []).length ? p.publicacionesHistoricas.map(function (pub) {
+          return '<div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);"><span class="text-[11.5px] truncate" style="color: var(--text-secondary);">' + esc(pub.titulo || 'Publicación procesal') + '</span><span class="text-[10.5px] shrink-0" style="color: var(--text-muted);">' + (pub.vigente ? 'Vigente' : 'Histórico') + (pub.fecha ? ' · ' + esc(pub.fecha) : '') + '</span></div>';
+        }).join('') : '<p class="text-[11.5px]" style="color: var(--text-muted);">Sin publicaciones registradas.</p>') + '</section>';
     } else if (casoSub === 'archivos') {
       cuerpo = '<div class="flex flex-wrap items-center gap-2">' +
         ['Todos', 'Autos', 'Adjuntos', 'Pruebas', 'Providencias', 'Memoriales', 'Correos', 'Otros'].map(function (x) { return '<button type="button" data-cx="subsel" data-v="' + x + '" class="' + CBTN + '" style="' + (casoSubSel === x ? 'background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);' : CSTY) + '">' + x + '</button>'; }).join('') +
@@ -2608,6 +2635,17 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     }
   }
   window.gemmaPy.resumen = function (d) { kpiR = d; kpiRender(); };
+  window.gemmaPy.vigilanciaAviso = function (d) {
+    var box = document.getElementById('vigilanciaAvisoBanner');
+    if (!box) return;
+    if (d && d.mostrar && d.mensaje) {
+      box.textContent = d.mensaje;
+      box.classList.remove('hidden');
+    } else {
+      box.textContent = '';
+      box.classList.add('hidden');
+    }
+  };
   var _pp = window.gemmaPy.procesos;
   window.gemmaPy.procesos = function (l) { _pp(l); kpiRender(); send({ a: 'resumen' }); };
   var _aa = window.gemmaPy.addAssistant, _kt = null;

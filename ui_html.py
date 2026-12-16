@@ -9,7 +9,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import date, datetime
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
@@ -60,6 +60,163 @@ def _novedad_en_rango(fecha_iso, hoy=None):
         return False
     diferencia = ((hoy or datetime.now().date()) - fecha).days
     return 0 <= diferencia <= 3
+
+
+def _resumen_rama_proceso(proceso):
+    """Resume la consulta actual sin confundir publicaciones visibles con actuaciones."""
+    estado = str(proceso.get("estado_consulta") or "")
+    consulta_actual = (estado.startswith("ok_") and estado != "ok_sin_resultados") or estado == "revision_parcial"
+    historial = proceso.get("historial_portal") or [] if consulta_actual else []
+    claves_actuales = {
+        (str(item.get("titulo") or "").strip(), str(item.get("fecha_iso") or item.get("fecha") or "").strip()[:10])
+        for item in historial if isinstance(item, dict)
+    }
+    novedades_actuales = [
+        item for item in (proceso.get("novedades") or [])
+        if isinstance(item, dict)
+        and (str(item.get("titulo") or "").strip(), str(item.get("fecha_iso") or item.get("fecha") or "").strip()[:10]) in claves_actuales
+    ]
+    publicaciones = [item for item in historial if isinstance(item, dict)] + novedades_actuales
+    unicas = {}
+    for item in publicaciones:
+        titulo = str(item.get("titulo") or item.get("archivo") or "").strip()
+        fecha = str(item.get("fecha_iso") or item.get("fecha") or "").strip()[:10]
+        if titulo:
+            unicas[(titulo, fecha)] = item
+    if unicas:
+        titulo, fecha = max(unicas, key=lambda clave: (_fecha_iso_valida(clave[1]) or date.min, clave[0]))
+        item_sel = unicas[(titulo, fecha)]
+        fecha_valida = _fecha_iso_valida(fecha)
+        es_archivo = bool(re.search(r"\.[a-z0-9]{2,5}$", titulo, re.I))
+        es_pub_titulo = es_archivo or bool(item_sel.get("numero_estado")) or bool(
+            re.match(r"^(?:estado|traslado|edicto|aviso|fijaci|lista|planilla|publicaci[oó]n)\b", titulo, re.I)
+        )
+        es_pub = es_pub_titulo or (fecha_valida is None)
+        fecha_det = str(item_sel.get("fecha_detectada") or "").strip()[:10]
+        return {
+            "actuacion": titulo,
+            "fechaISO": fecha if fecha_valida else "",
+            "fecha": _fecha_es(fecha) if fecha_valida else "",
+            "tipoActuacion": "publicacion" if es_pub else "actuacion",
+            "estadoActuacion": "consulta_actual",
+            "conNovedad": (not es_pub) and _novedad_en_rango(fecha),
+            "etiquetaEstado": "Publicación" if es_pub else "Última actuación",
+            "numeroEstado": str(item_sel.get("numero_estado") or "").strip(),
+            "fechaDetectada": fecha_det if _fecha_iso_valida(fecha_det) else "",
+            "fechaPublicacionConocida": bool(fecha_valida),
+        }
+
+    visibles = proceso.get("ultimas_publicaciones_visibles") or []
+    visible = next((item for item in visibles if isinstance(item, dict)), None)
+    if visible:
+        fecha = str(visible.get("fecha") or visible.get("fecha_iso") or "").strip()[:10]
+        fecha_valida = _fecha_iso_valida(fecha)
+        fecha_txt = _fecha_es(fecha) if fecha_valida else "fecha no disponible"
+        fecha_det = str(visible.get("fecha_detectada") or "").strip()[:10]
+        return {
+            "actuacion": str(visible.get("archivo") or visible.get("descripcion") or "Publicación procesal").strip(),
+            "fechaISO": fecha if fecha_valida else "",
+            "fecha": _fecha_es(fecha) if fecha_valida else "",
+            "tipoActuacion": "publicacion",
+            "estadoActuacion": "publicacion_estado",
+            "conNovedad": False,
+            "etiquetaEstado": f"Sin actuaciones en la Rama · Publicación según estado: {fecha_txt}",
+            "numeroEstado": str(visible.get("numero_estado") or "").strip(),
+            "fechaDetectada": fecha_det if _fecha_iso_valida(fecha_det) else "",
+            "fechaPublicacionConocida": bool(fecha_valida),
+        }
+    return {
+        "actuacion": "Sin actuaciones registradas",
+        "fechaISO": "",
+        "fecha": "",
+        "tipoActuacion": "ninguna",
+        "estadoActuacion": "sin_actuaciones",
+        "conNovedad": False,
+        "etiquetaEstado": "Sin actuaciones registradas",
+        "numeroEstado": "",
+        "fechaDetectada": "",
+        "fechaPublicacionConocida": False,
+    }
+
+
+def _formatear_publicacion_ui(resumen_rama):
+    """Aplica reglas de presentación de publicaciones para _lista_procesos."""
+    resumen = dict(resumen_rama)
+    if resumen.get("tipoActuacion") != "publicacion":
+        return resumen
+    fecha_iso = resumen.get("fechaISO") or ""
+    fecha_valida = _fecha_iso_valida(fecha_iso)
+    fecha_det = str(resumen.get("fechaDetectada") or "").strip()[:10]
+    fecha_det_val = fecha_det if _fecha_iso_valida(fecha_det) else ""
+    num_estado = str(resumen.get("numeroEstado") or "").strip()
+    if resumen.get("estadoActuacion") == "publicacion_estado":
+        if fecha_valida:
+            fecha_txt = _fecha_es(fecha_iso)
+            if num_estado:
+                etiqueta = f"Sin actuaciones en la Rama · Publicación según estado {num_estado}: {fecha_txt}"
+            else:
+                etiqueta = f"Sin actuaciones en la Rama · Publicación según estado: {fecha_txt}"
+        elif fecha_det_val:
+            etiqueta = f"Sin actuaciones en la Rama · Publicación sin fecha · detectada {fecha_det_val}"
+        elif num_estado:
+            etiqueta = f"Sin actuaciones en la Rama · Publicación sin fecha · estado {num_estado}"
+        else:
+            etiqueta = "Publicación sin fecha"
+    elif fecha_valida:
+        fecha_txt = _fecha_es(fecha_iso)
+        if num_estado:
+            etiqueta = f"Publicación · estado {num_estado} · {fecha_txt}"
+        else:
+            etiqueta = f"Publicación · {fecha_txt}"
+    elif fecha_det_val:
+        etiqueta = f"Publicación sin fecha · detectada {fecha_det_val}"
+    else:
+        etiqueta = "Publicación sin fecha"
+    resumen["actuacion"] = "Publicación"
+    resumen["etiquetaEstado"] = etiqueta
+    resumen["fechaISO"] = fecha_iso if fecha_valida else ""
+    resumen["fecha"] = _fecha_es(fecha_iso) if fecha_valida else ""
+    resumen["conNovedad"] = False
+    return resumen
+
+
+def evaluar_aviso_no_confirmadas(info_vig, ultimo_ciclo_avisado=""):
+    """Construye aviso visible sin spam: solo avisa si pasa de 0 a >0 o cambia el conjunto no confirmado."""
+    info = info_vig if isinstance(info_vig, dict) else {}
+    resumen_xl = info.get("resumen_excel") if isinstance(info.get("resumen_excel"), dict) else {}
+    procesos_raw = None
+    for campo in ("radicados_no_confirmados", "procesos_no_confirmados", "radicados_pendientes"):
+        val = info.get(campo)
+        if isinstance(val, (list, tuple, set)):
+            procesos_raw = val
+            break
+    conjunto = sorted({str(x).strip() for x in (procesos_raw or []) if str(x).strip()})
+    raw_err = info.get("errores_portal")
+    if raw_err is None:
+        raw_err = resumen_xl.get("errores_portal", 0)
+    try:
+        no_confirmadas = int(raw_err or 0)
+    except (TypeError, ValueError):
+        no_confirmadas = 0
+    if no_confirmadas <= 0 and isinstance(info.get("radicados_no_confirmados"), (list, tuple, set)):
+        no_confirmadas = len(conjunto)
+    if no_confirmadas > 0:
+        mensaje = f"{no_confirmadas} procesos no se pudieron confirmar en la última revisión"
+        clave_estado = f"err:{no_confirmadas}|" + ",".join(conjunto) if conjunto else f"err:{no_confirmadas}"
+        return {
+            "mostrar": True,
+            "no_confirmadas": no_confirmadas,
+            "mensaje": mensaje,
+            "ciclo_id": clave_estado,
+            "emitir_toast": clave_estado != str(ultimo_ciclo_avisado or ""),
+        }
+    return {
+        "mostrar": False,
+        "no_confirmadas": 0,
+        "mensaje": "",
+        "ciclo_id": "",
+        "emitir_toast": False,
+    }
 
 
 class _Pagina(QWebEnginePage):
@@ -578,7 +735,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             vr = None
         self._rad_original = {}
         salida = []
-        from datetime import datetime, timedelta
+        from datetime import date, datetime, timedelta
         nov = self._cargar_novedades()
         hace_24h = (datetime.now() - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
         import casos as _c
@@ -622,15 +779,9 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             digitos = re.sub(r"\D", "", crudo) or crudo
             clave_rad = digitos if len(digitos) == 23 else crudo
             self._rad_original[clave_rad] = crudo
-            actuacion, fecha = "Sin actuaciones registradas", ""
-            if vr is not None:
-                try:
-                    pubs = vr._recopilar_publicaciones_proceso(base_vr.get(crudo, p))[:1]
-                    if pubs:
-                        actuacion = pubs[0].get("titulo") or actuacion
-                        fecha = pubs[0].get("fecha_iso") or ""
-                except Exception:
-                    pass
+            resumen_rama = _formatear_publicacion_ui(_resumen_rama_proceso(base_vr.get(crudo, p)))
+            actuacion = resumen_rama["actuacion"]
+            fecha = resumen_rama["fechaISO"]
             _carp_info = None
             if _cp is not None:
                 try:
@@ -645,22 +796,62 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 "clase": str(p.get("clase") or p.get("area") or p.get("tipo") or "Proceso"),
                 "partes": str(p.get("nombre") or p.get("cliente") or p.get("partes") or ""),
                 "actuacion": str(actuacion),
+                "tipoActuacion": resumen_rama["tipoActuacion"],
+                "estadoActuacion": resumen_rama["estadoActuacion"],
+                "etiquetaEstado": resumen_rama["etiquetaEstado"],
                 "fecha": _fecha_es(fecha),
                 "fechaISO": fecha[:10] if _fecha_iso_valida(fecha) else "",
-                "conNovedad": bool(fecha and _novedad_en_rango(fecha)),
+                "conNovedad": bool(resumen_rama["conNovedad"]) and resumen_rama["tipoActuacion"] == "actuacion",
                 "prioridad": _c.get_meta(digitos)["prioridad"],
                 "proximo": _prox.get(digitos, ""),
                 "semaforo": _sem_por_rad.get(digitos),
                 "alertas_terminos": _als_proc,
                 "alertaTexto": _als_proc[0]["etiqueta"] if _als_proc else "",
                 "carpetaProbatoria": _carp_info,
+                "publicacionesHistoricas": [
+                    {
+                        "titulo": str(item.get("archivo") or item.get("descripcion") or "Publicación procesal"),
+                        "fecha": _fecha_es(str(item.get("fecha") or item.get("fecha_iso") or "")[:10]),
+                        "vigente": item.get("vigente") is not False,
+                    }
+                    for item in (base_vr.get(crudo, p).get("ultimas_publicaciones_visibles") or [])
+                    if isinstance(item, dict)
+                ],
                 "_orden": nov.get(digitos) or ((fecha[:10] + " 00:00:00") if fecha else ""),
                 "formato": str(p.get("formato") or "auto").lower(),
             })
         salida.sort(key=lambda x: x["_orden"], reverse=True)
         for x in salida:
             x.pop("_orden", None)
+        if hasattr(self, "_sincronizar_aviso_vigilancia"):
+            self._sincronizar_aviso_vigilancia()
         return salida
+
+    def _sincronizar_aviso_vigilancia(self, info_vig=None):
+        import json
+        if info_vig is None:
+            ruta_est = os.path.join(BASE, "estado_vigilancia.json")
+            if not os.path.exists(ruta_est):
+                return
+            try:
+                with open(ruta_est, encoding="utf-8") as f:
+                    info_vig = json.load(f)
+            except Exception:
+                return
+        aviso = evaluar_aviso_no_confirmadas(info_vig, getattr(self, "_ultimo_ciclo_no_confirmadas", ""))
+        self._ultimo_ciclo_no_confirmadas = aviso["ciclo_id"]
+        if hasattr(self, "_js"):
+            self._js(
+                "vigilanciaAviso",
+                {
+                    "mostrar": aviso["mostrar"],
+                    "mensaje": aviso["mensaje"],
+                    "noConfirmadas": aviso["no_confirmadas"],
+                },
+            )
+            if aviso["emitir_toast"]:
+                self._js("toast", aviso["mensaje"], "accent")
+        return aviso
 
     def _cargar_novedades(self):
         import json
@@ -699,7 +890,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
 
     def _vigilancia_fin(self, proc):
         import json
-        from datetime import datetime
+        from datetime import date, datetime
         salida = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
         err_txt = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
         ok_proc = (proc.exitStatus() == QProcess.ExitStatus.NormalExit and proc.exitCode() == 0)
@@ -720,6 +911,9 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             hallazgos = info_vig.get("hallazgos") or []
         es_manual = getattr(self, "_vig_manual", False)
         self._vig_manual = False
+        aviso_vig = None
+        if not (info_vig and info_vig.get("en_curso")):
+            aviso_vig = self._sincronizar_aviso_vigilancia(info_vig or {})
         if not hallazgos:
             self._js("procesos", self._lista_procesos())
             if info_vig and info_vig.get("en_curso"):
@@ -733,13 +927,12 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 detalle_err = str((info_vig or {}).get("detalle_error") or err_txt or "").strip()
                 if detalle_err:
                     print("[ui_html] vigilancia error:", detalle_err[:300], flush=True)
-                if causa_real:
-                    detalle = f"⚠️ Portal Rama Judicial ({errores} pendiente(s)): {causa_real[:140]}"
-                elif errores:
-                    detalle = f"⚠️ Portal Rama Judicial: {errores} consulta(s) sin confirmar"
-                else:
-                    detalle = "⚠️ No se pudo confirmar la consulta con el portal de Rama Judicial"
-                self._js("toast", detalle, "accent")
+                if not ok_portal and not (aviso_vig and aviso_vig.get("mostrar")):
+                    if causa_real:
+                        detalle = f"⚠️ Portal Rama Judicial ({errores} pendiente(s)): {causa_real[:140]}"
+                    else:
+                        detalle = "⚠️ No se pudo confirmar la consulta con el portal de Rama Judicial"
+                    self._js("toast", detalle, "accent")
             elif es_manual:
                 self._js("toast", "Revisión terminada: portal verificado sin novedades nuevas", "active")
             return
@@ -1063,7 +1256,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         self._submit_text("Revisar el proceso de %s (radicado %s) en Rama Judicial y sus últimas actuaciones." % (nombre or "este cliente", rad))
 
     def _resumen(self):
-        from datetime import datetime
+        from datetime import date, datetime
         import gestion_radicados as g
 
         out = {

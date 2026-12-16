@@ -1,3 +1,4 @@
+import calendario_judicial
 import degradacion_servicios
 import plataforma
 import radicado_flexible
@@ -10,7 +11,7 @@ import re
 import sys
 import unicodedata
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from html import unescape
 from urllib.parse import quote, urlencode, urljoin
 
@@ -133,15 +134,17 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo, paginaActual) => {
   const tk = Array.isArray(tokens) ? tokens : [];
 
   document.querySelectorAll('.list-group-item, .asset-entry, .search-results-list li, li').forEach(el => {
+    if (el.closest('nav, .pagination, .lfr-pagination')) return;
     const txt = (el.innerText || '').trim();
     const mf = txt.match(reFecha);
-    if (!mf || txt.length > 1400) return;
+    const esContenedorResultado = el.matches('.list-group-item, .asset-entry, .search-results-list li');
+    if (txt.length > 1400 || (!mf && !esContenedorResultado)) return;
     const a = el.querySelector('a[href]');
     const titulo = a ? a.innerText.trim() : txt.split('\n')[0].trim();
     const key = titulo + '|' + txt.slice(0, 80);
     if (!rawSeen.has(key)) {
       rawSeen.add(key);
-      fechasPagina.push(mf[0]);
+      fechasPagina.push(mf ? mf[0] : '');
     }
     const nn = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const hits = tk.filter(t => nn.includes(t)).length;
@@ -231,22 +234,171 @@ def _norm(texto):
     return re.sub(r"\s+", " ", t).strip()
 
 
+_MESES_NOMBRES = {
+    1: ("enero", "january"),
+    2: ("febrero", "february"),
+    3: ("marzo", "march"),
+    4: ("abril", "april"),
+    5: ("mayo", "may"),
+    6: ("junio", "june"),
+    7: ("julio", "july"),
+    8: ("agosto", "august"),
+    9: ("septiembre", "setiembre", "september"),
+    10: ("octubre", "october"),
+    11: ("noviembre", "november"),
+    12: ("diciembre", "december"),
+}
+
+
+def _validar_fecha_iso(fecha_iso):
+    s = str(fecha_iso or "").strip()[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return ""
+    try:
+        date.fromisoformat(s)
+        return s
+    except ValueError:
+        return ""
+
+
+def _mes_desde_prefijo(mes_raw):
+    m = re.sub(r"[^a-z]", "", _norm(mes_raw))
+    if len(m) < 3:
+        return None
+    for num, nombres in _MESES_NOMBRES.items():
+        for nombre in nombres:
+            if nombre.startswith(m):
+                return num
+    return None
+
+
+def _construir_fecha_iso(anio, mes, dia):
+    try:
+        return date(int(anio), int(mes), int(dia)).isoformat()
+    except (TypeError, ValueError):
+        return ""
+
+
+def dias_habiles_retraso(fecha_publicacion_iso, fecha_deteccion_iso):
+    """Cuenta días hábiles judiciales transcurridos entre fecha_publicacion y fecha_deteccion."""
+    f_pub = _validar_fecha_iso(fecha_publicacion_iso)
+    f_det = _validar_fecha_iso(fecha_deteccion_iso)
+    if not f_pub or not f_det or f_det <= f_pub:
+        return 0
+    cur = calendario_judicial.a_fecha(f_pub)
+    fin = calendario_judicial.a_fecha(f_det)
+    cuenta = 0
+    while cur < fin:
+        cur += timedelta(days=1)
+        if calendario_judicial.es_dia_habil(cur):
+            cuenta += 1
+    return cuenta
+
+
 def parsear_fecha_es(texto):
     t = texto or ""
-    m = re.search(r"el\s+d[ií]a\s+(\d{1,2})[\s\-./]+([a-zA-Z]{3,4})\.?[\s\-./]+(\d{4})", t, re.I)
+    m = re.search(r"el\s+d[ií]a\s+(\d{1,2})[\s\-./]+([a-zA-Z]{3,12})\.?[\s\-./]+(\d{4})", t, re.I)
     if m:
-        dia, mes_txt, anio = int(m.group(1)), m.group(2).lower()[:4], int(m.group(3))
-        mes = MESES.get(mes_txt) or MESES.get(mes_txt[:3])
-        return f"{anio:04d}-{mes:02d}-{dia:02d}" if mes else ""
+        mes = _mes_desde_prefijo(m.group(2))
+        if mes:
+            return _construir_fecha_iso(m.group(3), mes, m.group(1))
     m_iso = re.search(r"\b(20\d{2})-(\d{2})-(\d{2})\b", t)
     if m_iso:
-        return f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}"
+        return _validar_fecha_iso(f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}")
     m_num = re.search(r"\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b", t)
     if m_num:
-        d, mo, y = int(m_num.group(1)), int(m_num.group(2)), int(m_num.group(3))
-        if 1 <= mo <= 12 and 1 <= d <= 31:
-            return f"{y:04d}-{mo:02d}-{d:02d}"
+        return _construir_fecha_iso(m_num.group(3), m_num.group(2), m_num.group(1))
     return ""
+
+
+def _extraer_fecha_linea_estado(texto, patron):
+    for m in re.finditer(patron, texto or "", re.I):
+        mes = _mes_desde_prefijo(m.group(2))
+        if mes:
+            fecha = _construir_fecha_iso(m.group(3), mes, m.group(1))
+            if fecha:
+                return fecha
+    return ""
+
+
+def _extraer_numero_estado(texto, nombre_doc=""):
+    for fuente in (texto or "", nombre_doc or ""):
+        m = re.search(
+            r"\bESTADO\s+(?:N[°ºo.]*\s*)?(\d{1,5}(?:\s*-\s*\d{4})?)\b",
+            fuente,
+            re.I,
+        )
+        if m:
+            return re.sub(r"\s*-\s*", "-", m.group(1).strip())
+    return ""
+
+
+def _extraer_fecha_auto_fila(texto_pdf, rad):
+    corto = rad_corto(rad)
+    if not texto_pdf or not corto or "-" not in corto:
+        return ""
+    anio, cons5 = corto.split("-", 1)
+    cons_int = str(int(cons5))
+    pat_fila = re.compile(
+        rf"(?<!\d)(?:0*{re.escape(cons_int)}[\s\-._/]+{re.escape(anio)}|{re.escape(anio)}[\s\-._/]+0*{re.escape(cons_int)})(?!\d)"
+    )
+    lineas = [re.sub(r"\s+", " ", ln).strip() for ln in texto_pdf.splitlines() if ln.strip()]
+    for i, ln in enumerate(lineas):
+        if not pat_fila.search(ln):
+            continue
+        segmentos = [ln]
+        if i + 1 < len(lineas) and not re.search(r"(?<!\d)\d{3,5}[-/](?:19|20)\d{2}(?!\d)", lineas[i + 1]):
+            segmentos.append(ln + " " + lineas[i + 1])
+        for seg in segmentos:
+            m_mes = re.search(
+                r"\b([A-Za-zÁÉÍÓÚÑáéíóúñ]{3,12})\.?\s+(\d{1,2})\s*(?:/|-|\bDE\b)\s*(\d{4})\b",
+                seg,
+                re.I,
+            )
+            if m_mes:
+                mes = _mes_desde_prefijo(m_mes.group(1))
+                if mes:
+                    fecha = _construir_fecha_iso(m_mes.group(3), mes, m_mes.group(2))
+                    if fecha:
+                        return fecha
+            m_de = re.search(
+                r"\b(\d{1,2})\s+DE\s+([A-Za-zÁÉÍÓÚÑáéíóúñ]{3,12})\s+(?:DE|DEL)\s+(\d{4})\b",
+                seg,
+                re.I,
+            )
+            if m_de:
+                mes = _mes_desde_prefijo(m_de.group(2))
+                if mes:
+                    fecha = _construir_fecha_iso(m_de.group(3), mes, m_de.group(1))
+                    if fecha:
+                        return fecha
+            seg_sin_rad = pat_fila.sub(" ", seg)
+            fecha_num = parsear_fecha_es(seg_sin_rad)
+            if fecha_num:
+                return fecha_num
+    return ""
+
+
+def extraer_metadatos_estado_pdf(texto_pdf, rad="", nombre_doc=""):
+    """Extrae fecha de publicación (SE FIJA / DESFIJADO), numero_estado y fecha_auto sin mezclarlas."""
+    txt = texto_pdf or ""
+    fecha_pub = _extraer_fecha_linea_estado(
+        txt,
+        r"\bSE\s+FIJA\b[\s\S]{0,140}?\bHOY\b[^\n\d]{0,30}?(\d{1,2})\s+DE\s+([A-Za-zÁÉÍÓÚÑáéíóúñ]{3,15})\s+(?:DE|DEL)\s+(\d{4})\b",
+    )
+    if not fecha_pub:
+        fecha_pub = _extraer_fecha_linea_estado(
+            txt,
+            r"\bDESFIJADO\b[\s\S]{0,140}?\bHOY\b[^\n\d]{0,30}?(\d{1,2})\s+DE\s+([A-Za-zÁÉÍÓÚÑáéíóúñ]{3,15})\s+(?:DE|DEL)\s+(\d{4})\b",
+        )
+    numero_estado = _extraer_numero_estado(txt, nombre_doc=nombre_doc)
+    fecha_auto = _extraer_fecha_auto_fila(txt, rad) if rad else ""
+    return {
+        "fecha_iso": fecha_pub,
+        "fecha_publicacion_conocida": bool(fecha_pub),
+        "numero_estado": numero_estado,
+        "fecha_auto": fecha_auto,
+    }
 
 
 def rad_corto(rad):
@@ -301,6 +453,53 @@ def tokens_parte_principal(proc):
     return []
 
 
+_ORDINAL_DESPACHO = {
+    "primer": 1, "primero": 1, "primera": 1,
+    "segundo": 2, "segunda": 2,
+    "tercer": 3, "tercero": 3, "tercera": 3,
+    "cuarto": 4, "cuarta": 4,
+    "quinto": 5, "quinta": 5,
+    "sexto": 6, "sexta": 6,
+    "septimo": 7, "septima": 7,
+    "octavo": 8, "octava": 8,
+    "noveno": 9, "novena": 9,
+    "decimo": 10, "decima": 10,
+    "undecimo": 11, "undecima": 11, "decimoprimer": 11, "decimoprimero": 11, "decimoprimera": 11,
+    "duodecimo": 12, "duodecima": 12, "decimosegundo": 12, "decimosegunda": 12,
+    "decimotercer": 13, "decimotercero": 13, "decimotercera": 13,
+    "decimocuarto": 14, "decimocuarta": 14,
+    "decimoquinto": 15, "decimoquinta": 15,
+    "decimosexto": 16, "decimosexta": 16,
+    "decimoseptimo": 17, "decimoseptima": 17,
+    "decimooctavo": 18, "decimooctava": 18,
+    "decimonoveno": 19, "decimonovena": 19,
+    "vigesimo": 20, "vigesima": 20,
+}
+
+
+def extraer_numero_despacho(texto):
+    """Extrae el número del despacho desde dígitos o ordinales en español (ej. SEPTIMO -> 7)."""
+    txt = _norm(texto)
+    if not txt:
+        return None
+    m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", txt)
+    if m_num:
+        return int(m_num.group(1))
+    m_comp = re.search(
+        r"(?:juzgado|sala|seccion|subseccion|despacho)\s+(decim[oa]|vigesim[oa])\s+([a-z]+)\b",
+        txt,
+    )
+    if m_comp:
+        base = 10 if m_comp.group(1).startswith("decim") else 20
+        unidad = _ORDINAL_DESPACHO.get(m_comp.group(2))
+        if unidad and 1 <= unidad <= 9:
+            return base + unidad
+    m_ord = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+([a-z]+)\b", txt)
+    if m_ord and m_ord.group(1) in _ORDINAL_DESPACHO:
+        return _ORDINAL_DESPACHO[m_ord.group(1)]
+    return None
+
+
 def perfil_despacho(proc):
     """Extrae código de 12 dígitos, ciudad/depto, entidad/corporación, especialidad y número de despacho."""
     proc = proc or {}
@@ -340,17 +539,9 @@ def perfil_despacho(proc):
     for e in ESPECIALIDADES_CONOCIDAS:
         if e in desp:
             especialidades.add(e)
-    m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", desp)
-    num_juzgado = int(m_num.group(1)) if m_num else None
-    if num_juzgado is None:
-        ordinales = {"primer": 1, "primero": 1, "primera": 1, "segundo": 2, "segunda": 2,
-                     "tercer": 3, "tercero": 3, "tercera": 3, "cuarto": 4, "cuarta": 4,
-                     "quinto": 5, "quinta": 5, "sexto": 6, "sexta": 6, "septimo": 7,
-                     "septima": 7, "octavo": 8, "octava": 8, "noveno": 9, "novena": 9,
-                     "decimo": 10, "decima": 10}
-        m_ord = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+(primer\w*|segund\w*|tercer\w*|cuart\w*|quint\w*|sext\w*|septim\w*|octav\w*|noven\w*|decim\w*)", desp)
-        if m_ord:
-            num_juzgado = ordinales.get(m_ord.group(1))
+    num_juzgado = extraer_numero_despacho(desp)
+    if num_juzgado is None and len(rad_d) == 23 and rad_d[9:12].isdigit() and int(rad_d[9:12]) > 0:
+        num_juzgado = int(rad_d[9:12])
     jerarquias = {j for j in ("municipal", "circuito") if re.search(rf"\b{j}\b", desp)}
     return {
         "cod12": cod12,
@@ -387,14 +578,8 @@ def _coincide_despacho_exacto(txt_norm, txt_dig, perfil):
     numero = perfil.get("num_juzgado")
     if numero is None:
         return False
-    m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", txt_norm)
-    if m_num:
-        return int(m_num.group(1)) == numero
-    ordinales = {1: "primer(?:o|a)?", 2: "segund(?:o|a)?", 3: "tercer(?:o|a)?", 4: "cuart(?:o|a)?",
-                 5: "quint(?:o|a)?", 6: "sext(?:o|a)?", 7: "septim(?:o|a)?", 8: "octav(?:o|a)?",
-                 9: "noven(?:o|a)?", 10: "decim(?:o|a)?"}
-    palabra = ordinales.get(numero)
-    return bool(palabra and re.search(rf"(?:juzgado|sala|seccion|subseccion|despacho)\s+{palabra}\b", txt_norm))
+    num_txt = extraer_numero_despacho(txt_norm)
+    return num_txt == numero
 
 
 def _tiene_conflicto_despacho(txt_norm, txt_dig, perfil):
@@ -431,14 +616,14 @@ def _coincide_despacho(txt_norm, txt_dig, perfil):
     esp_ok = any(e in txt_norm for e in perfil["especialidades"])
     if corp_ok and (esp_ok or not perfil["especialidades"]):
         if perfil["num_juzgado"] is not None:
-            m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", txt_norm)
-            if m_num and int(m_num.group(1)) != perfil["num_juzgado"]:
+            num_txt = extraer_numero_despacho(txt_norm)
+            if num_txt is not None and num_txt != perfil["num_juzgado"]:
                 return False
         return True
     if ciudad_ok and esp_ok:
         if perfil["num_juzgado"] is not None:
-            m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", txt_norm)
-            if m_num and int(m_num.group(1)) != perfil["num_juzgado"]:
+            num_txt = extraer_numero_despacho(txt_norm)
+            if num_txt is not None and num_txt != perfil["num_juzgado"]:
                 return False
         return True
     return False
@@ -738,7 +923,7 @@ def _parsear_tarjetas_inicio(html, base_url):
         bloque_txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(bloque))).strip()
 
         m_f = re.search(r"Fecha\s+de\s+Publicaci[oó]n:\s*(\d{4}-\d{2}-\d{2})", bloque_txt, re.I)
-        fecha_pub = m_f.group(1) if m_f else parsear_fecha_es(bloque_txt)
+        fecha_pub = _validar_fecha_iso(m_f.group(1)) if m_f else parsear_fecha_es(bloque_txt)
 
         m_desp = re.search(r"Despacho:\s*(.+?)(?:\s+Fecha\s+de\s+Publicaci[oó]n:|$)", bloque_txt, re.I)
         despacho_card = m_desp.group(1).strip() if m_desp else ""
@@ -980,40 +1165,26 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
         docs = [(a["enlace"], a["nombre"]) for a in adjuntos_tarjeta]
 
         hallado_en_tarjeta = False
+        fecha_tarjeta = _validar_fecha_iso(tj["fecha"])
         for href_abs, nombre_doc in docs:
             docs_revisados += 1
             nivel_fn = radicado_flexible.coincide(nombre_doc, rad, nombre_proc)
             if not nivel_fn and es_despacho_exacto and _coincide_corto_despacho_exacto(nombre_doc, rad):
                 nivel_fn = "corto"
 
-            if nivel_fn in ("completo", "corto"):
-                cand = {
-                    "titulo": nombre_doc,
-                    "enlace": href_abs,
-                    "posible": False,
-                    "largo": (nivel_fn == "completo"),
-                    "tiene_rad": True,
-                    "hits": sum(1 for t in toks if t in _norm(nombre_doc)),
-                    "fecha_iso": tj["fecha"],
-                    "adjuntos": [{"nombre": nombre_doc, "enlace": href_abs}],
-                    "texto": f"{nombre_doc} · {tj['titulo']} · {tj['despacho']} · el día {tj['fecha']}",
-                }
-                if es_despacho_exacto or elegir_por_corto([cand], len(toks), proc.get("formato", "auto"), proc=proc):
-                    confirmados = _fusionar_items(confirmados, [cand])
-                    hallado_en_tarjeta = True
-            elif nivel_fn == "partes":
-                posibles = _fusionar_items(posibles, [{
-                    "titulo": nombre_doc,
-                    "enlace": href_abs,
-                    "posible": True,
-                    "largo": False,
-                    "tiene_rad": False,
-                    "hits": sum(1 for t in toks if t in _norm(nombre_doc)),
-                    "fecha_iso": tj["fecha"],
-                    "texto": f"{nombre_doc} · {tj['titulo']} · {tj['despacho']} · el día {tj['fecha']}",
-                }])
-
-            if re.search(r"estado|traslado|fijaci|edicto|lista|planilla", _norm(nombre_doc)) and nombre_doc.lower().endswith(".pdf"):
+            es_estado_pdf = bool(
+                re.search(r"estado|traslado|fijaci|edicto|lista|planilla", _norm(nombre_doc))
+                and nombre_doc.lower().endswith(".pdf")
+            )
+            txt_pdf = ""
+            meta_pdf = {
+                "fecha_iso": "",
+                "fecha_publicacion_conocida": False,
+                "numero_estado": _extraer_numero_estado("", nombre_doc=nombre_doc),
+                "fecha_auto": "",
+            }
+            nivel_pdf = ""
+            if es_estado_pdf:
                 if href_abs in cache_pdfs:
                     txt_pdf = cache_pdfs[href_abs]
                 else:
@@ -1030,37 +1201,76 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                 pdfs_estado_leidos += 1
                 if len((txt_pdf or "").strip()) < 25:
                     pdfs_escaneados_sin_texto += 1
-                    continue
-                nivel_pdf = radicado_flexible.coincide(txt_pdf, rad, nombre_proc)
-                if not nivel_pdf and es_despacho_exacto and _coincide_corto_despacho_exacto(txt_pdf, rad):
-                    nivel_pdf = "corto"
-                if nivel_pdf in ("completo", "corto"):
-                    extracto = _extraer_ventana_coincidencia(txt_pdf, rad, nombre_proc)
-                    cand = {
-                        "titulo": nombre_doc,
-                        "enlace": href_abs,
-                        "posible": False,
-                        "largo": (nivel_pdf == "completo"),
-                        "tiene_rad": True,
-                        "hits": sum(1 for t in toks if t in _norm(extracto)),
-                        "fecha_iso": tj["fecha"],
-                        "texto": f"{nombre_doc} · {tj['titulo']} · el día {tj['fecha']} · {extracto}",
-                    }
-                    if es_despacho_exacto or elegir_por_corto([cand], len(toks), proc.get("formato", "auto"), proc=proc):
-                        confirmados = _fusionar_items(confirmados, [cand])
-                        hallado_en_tarjeta = True
-                elif nivel_pdf == "partes":
-                    extracto = _extraer_ventana_coincidencia(txt_pdf, rad, nombre_proc)
-                    posibles = _fusionar_items(posibles, [{
-                        "titulo": nombre_doc,
-                        "enlace": href_abs,
-                        "posible": True,
-                        "largo": False,
-                        "tiene_rad": False,
-                        "hits": sum(1 for t in toks if t in _norm(extracto)),
-                        "fecha_iso": tj["fecha"],
-                        "texto": f"{nombre_doc} · {tj['titulo']} · el día {tj['fecha']} · {extracto}",
-                    }])
+                else:
+                    meta_pdf = extraer_metadatos_estado_pdf(txt_pdf, rad=rad, nombre_doc=nombre_doc)
+                    nivel_pdf = radicado_flexible.coincide(txt_pdf, rad, nombre_proc)
+                    if not nivel_pdf and es_despacho_exacto and _coincide_corto_despacho_exacto(txt_pdf, rad):
+                        nivel_pdf = "corto"
+
+            fecha_eff = fecha_tarjeta or meta_pdf["fecha_iso"]
+            fecha_conocida = bool(_validar_fecha_iso(fecha_eff))
+            fecha_eff = _validar_fecha_iso(fecha_eff)
+
+            nivel_efectivo = ""
+            if nivel_pdf in ("completo", "corto") or nivel_fn in ("completo", "corto"):
+                if nivel_pdf == "completo" or nivel_fn == "completo":
+                    nivel_efectivo = "completo"
+                else:
+                    nivel_efectivo = "corto"
+            elif nivel_pdf == "partes" or nivel_fn == "partes":
+                nivel_efectivo = "partes"
+
+            if nivel_efectivo in ("completo", "corto"):
+                extracto = _extraer_ventana_coincidencia(txt_pdf, rad, nombre_proc) if nivel_pdf in ("completo", "corto") else ""
+                texto_item = (
+                    f"{nombre_doc} · {tj['titulo']} · el día {fecha_eff or tj['fecha']} · {extracto}"
+                    if extracto
+                    else f"{nombre_doc} · {tj['titulo']} · {tj['despacho']} · el día {fecha_eff or tj['fecha']}"
+                )
+                hits_fuente = _norm(extracto) if extracto else _norm(nombre_doc)
+                cand = {
+                    "titulo": nombre_doc,
+                    "enlace": href_abs,
+                    "posible": False,
+                    "largo": (nivel_efectivo == "completo"),
+                    "tiene_rad": True,
+                    "hits": sum(1 for t in toks if t in hits_fuente),
+                    "fecha_iso": fecha_eff,
+                    "fecha_publicacion_conocida": fecha_conocida,
+                    "adjuntos": [{"nombre": nombre_doc, "enlace": href_abs}],
+                    "texto": texto_item,
+                }
+                if meta_pdf.get("numero_estado"):
+                    cand["numero_estado"] = meta_pdf["numero_estado"]
+                if meta_pdf.get("fecha_auto"):
+                    cand["fecha_auto"] = meta_pdf["fecha_auto"]
+                if es_despacho_exacto or elegir_por_corto([cand], len(toks), proc.get("formato", "auto"), proc=proc):
+                    confirmados = _fusionar_items(confirmados, [cand])
+                    hallado_en_tarjeta = True
+            elif nivel_efectivo == "partes":
+                extracto = _extraer_ventana_coincidencia(txt_pdf, rad, nombre_proc) if nivel_pdf == "partes" else ""
+                texto_item = (
+                    f"{nombre_doc} · {tj['titulo']} · el día {fecha_eff or tj['fecha']} · {extracto}"
+                    if extracto
+                    else f"{nombre_doc} · {tj['titulo']} · {tj['despacho']} · el día {fecha_eff or tj['fecha']}"
+                )
+                hits_fuente = _norm(extracto) if extracto else _norm(nombre_doc)
+                cand_pos = {
+                    "titulo": nombre_doc,
+                    "enlace": href_abs,
+                    "posible": True,
+                    "largo": False,
+                    "tiene_rad": False,
+                    "hits": sum(1 for t in toks if t in hits_fuente),
+                    "fecha_iso": fecha_eff,
+                    "fecha_publicacion_conocida": fecha_conocida,
+                    "texto": texto_item,
+                }
+                if meta_pdf.get("numero_estado"):
+                    cand_pos["numero_estado"] = meta_pdf["numero_estado"]
+                if meta_pdf.get("fecha_auto"):
+                    cand_pos["fecha_auto"] = meta_pdf["fecha_auto"]
+                posibles = _fusionar_items(posibles, [cand_pos])
 
         if pdfs_escaneados_sin_texto and not hallado_en_tarjeta:
             pass
@@ -1145,6 +1355,9 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         for it in confirmados + posibles:
             if not it.get("fecha_iso"):
                 it["fecha_iso"] = parsear_fecha_es(it.get("texto", ""))
+            it["fecha_iso"] = _validar_fecha_iso(it.get("fecha_iso") or "")
+            if "fecha_publicacion_conocida" not in it:
+                it["fecha_publicacion_conocida"] = bool(it["fecha_iso"])
         confirmados.sort(key=lambda x: x.get("fecha_iso") or "", reverse=True)
         posibles.sort(key=lambda x: x.get("fecha_iso") or "", reverse=True)
         fases_ok = list(st["fases_verificadas"])
@@ -1669,27 +1882,91 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
             else:
                 verificados += 1
 
-            p["historial_portal"] = hallados[:8]
-            if hallados:
+            prev_det_hist = {
+                ((h.get("fecha_iso") or ""), (h.get("titulo") or "")): str(h.get("fecha_detectada") or "")[:10]
+                for h in (p.get("historial_portal") or [])
+                if isinstance(h, dict) and h.get("fecha_detectada")
+            }
+            hallados_norm = []
+            for item in hallados[:8]:
+                item_copy = dict(item)
+                fecha_val = _validar_fecha_iso(item_copy.get("fecha_iso") or "")
+                fecha_conocida = bool(fecha_val)
+                titulo_item = item_copy.get("titulo") or ""
+                fecha_det = str(
+                    item_copy.get("fecha_detectada")
+                    or prev_det_hist.get((fecha_val, titulo_item))
+                    or hoy
+                )[:10]
+                item_copy["fecha_iso"] = fecha_val
+                item_copy["fecha_publicacion_conocida"] = fecha_conocida
+                item_copy["fecha_detectada"] = fecha_det
+                item_copy["fecha_publicacion"] = fecha_val
+                item_copy["fecha_deteccion"] = fecha_det
+                retraso = dias_habiles_retraso(fecha_val, fecha_det) if fecha_val else 0
+                item_copy["retraso_dias"] = retraso
+                if not fecha_val:
+                    item_copy["rotulo_fecha"] = f"fecha de publicación desconocida · detectada {fecha_det}"
+                elif retraso > 1:
+                    item_copy["rotulo_fecha"] = f"Detectada con {retraso} días de retraso"
+                hallados_norm.append(item_copy)
+
+            p["historial_portal"] = hallados_norm
+            if hallados_norm:
                 visibles = p.get("ultimas_publicaciones_visibles") or []
                 claves_visibles = {(v.get("fecha"), v.get("archivo")) for v in visibles if isinstance(v, dict)}
+                items_por_clave = {
+                    (item.get("fecha_iso") or "", item.get("titulo") or ""): item
+                    for item in hallados_norm[:5]
+                }
+                for visible in visibles:
+                    if isinstance(visible, dict):
+                        clave_v = (visible.get("fecha") or "", visible.get("archivo") or "")
+                        if clave_v in items_por_clave:
+                            item_match = items_por_clave[clave_v]
+                            visible["vigente"] = True
+                            visible["fecha_consulta"] = hoy
+                            visible.setdefault("fecha_detectada", item_match["fecha_detectada"])
+                            visible["fecha_publicacion_conocida"] = item_match["fecha_publicacion_conocida"]
+                            if item_match.get("numero_estado") and not visible.get("numero_estado"):
+                                visible["numero_estado"] = item_match["numero_estado"]
+                            if item_match.get("fecha_auto") and not visible.get("fecha_auto"):
+                                visible["fecha_auto"] = item_match["fecha_auto"]
                 nuevos_visibles = []
-                for item in hallados[:5]:
+                for item in hallados_norm[:5]:
                     fecha_item = item.get("fecha_iso") or ""
                     titulo_item = item.get("titulo") or ""
                     if (fecha_item, titulo_item) not in claves_visibles:
-                        nuevos_visibles.append({
+                        nuevo_vis = {
                             "fecha": fecha_item,
                             "descripcion": (item.get("texto") or titulo_item)[:160],
                             "archivo": titulo_item,
-                        })
+                            "vigente": True,
+                            "fecha_consulta": hoy,
+                            "fecha_detectada": item["fecha_detectada"],
+                            "fecha_publicacion_conocida": item["fecha_publicacion_conocida"],
+                        }
+                        if item.get("numero_estado"):
+                            nuevo_vis["numero_estado"] = item["numero_estado"]
+                        if item.get("fecha_auto"):
+                            nuevo_vis["fecha_auto"] = item["fecha_auto"]
+                        nuevos_visibles.append(nuevo_vis)
                 if nuevos_visibles:
                     p["ultimas_publicaciones_visibles"] = (nuevos_visibles + visibles)[:6]
+            elif estado == "ok_sin_resultados":
+                for visible in p.get("ultimas_publicaciones_visibles") or []:
+                    if isinstance(visible, dict):
+                        visible["vigente"] = False
+                        visible["fecha_consulta"] = hoy
 
-            recientes = [item for item in hallados if item.get("fecha_iso") and item["fecha_iso"] >= desde]
-            ya_registradas = {(n.get("titulo"), n.get("fecha_iso")) for n in p.get("novedades", [])}
+            recientes = []
+            for item in hallados_norm:
+                fecha_ref = item.get("fecha_iso") or item.get("fecha_detectada") or ""
+                if fecha_ref and fecha_ref >= desde:
+                    recientes.append(item)
+            ya_registradas = {(n.get("titulo"), n.get("fecha_iso") or "") for n in p.get("novedades", [])}
             for item in recientes:
-                if (item["titulo"], item["fecha_iso"]) not in ya_registradas:
+                if (item["titulo"], item.get("fecha_iso") or "") not in ya_registradas:
                     p.setdefault("novedades", []).append(item)
                     nuevos_totales += 1
 

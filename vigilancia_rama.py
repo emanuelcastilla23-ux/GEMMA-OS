@@ -11,10 +11,11 @@ import tempfile
 import time
 import unicodedata
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from xml.sax.saxutils import escape
 
 import bitacora_ejecucion
+import calendario_judicial
 import degradacion_servicios
 import plataforma
 import resiliencia
@@ -49,6 +50,55 @@ def _fecha_larga_es(fecha_iso):
     anio, mes, dia = int(m.group(1)), int(m.group(2)), int(m.group(3))
     nom_mes = MESES[mes - 1] if 1 <= mes <= 12 else str(mes)
     return f"{dia:02d} de {nom_mes} de {anio}"
+
+
+def _validar_fecha_iso(valor):
+    s = str(valor or "").strip()[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return ""
+    try:
+        date.fromisoformat(s)
+        return s
+    except ValueError:
+        return ""
+
+
+def dias_habiles_retraso(fecha_publicacion_iso, fecha_deteccion_iso):
+    """Cuenta días hábiles judiciales entre fecha_publicacion y fecha_deteccion."""
+    f_pub = _validar_fecha_iso(fecha_publicacion_iso)
+    f_det = _validar_fecha_iso(fecha_deteccion_iso)
+    if not f_pub or not f_det or f_det <= f_pub:
+        return 0
+    cur = calendario_judicial.a_fecha(f_pub)
+    fin = calendario_judicial.a_fecha(f_det)
+    cuenta = 0
+    while cur < fin:
+        cur += timedelta(days=1)
+        if calendario_judicial.es_dia_habil(cur):
+            cuenta += 1
+    return cuenta
+
+
+def formatear_linea_hallazgo(h):
+    """Formatea una línea de notificación sin paréntesis vacíos y con retraso si supera 1 día hábil."""
+    h = h or {}
+    fecha_pub = _validar_fecha_iso(h.get("fecha_publicacion") or h.get("fecha"))
+    fecha_det = _validar_fecha_iso(h.get("fecha_deteccion") or h.get("fecha_detectada"))
+    if fecha_pub and fecha_det:
+        retraso = dias_habiles_retraso(fecha_pub, fecha_det)
+    else:
+        retraso = int(h.get("retraso_dias") or 0)
+    if fecha_pub:
+        rotulo = (
+            f"{fecha_pub} · Detectada con {retraso} días de retraso"
+            if retraso > 1
+            else fecha_pub
+        )
+    elif fecha_det:
+        rotulo = f"fecha de publicación desconocida · detectada {fecha_det}"
+    else:
+        rotulo = "fecha desconocida"
+    return f"• {h.get('nombre', '')} ({rotulo}): {h.get('titulo', '')}"
 
 
 def _lock_reciente(ruta_lock, seg_cooldown):
@@ -239,17 +289,40 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
     procesos_post_rev = cargar_procesos()
     despues = _huella_procesos(procesos_post_rev)
 
+    proc_post_por_rad = {
+        str(p.get("radicado") or "").strip(): p
+        for p in procesos_post_rev
+        if isinstance(p, dict) and str(p.get("radicado") or "").strip()
+    }
     hallazgos = []
     for rad, info in despues.items():
         prev_claves = set(antes.get(rad, {}).get("claves", []))
         nuevas = [c for c in info["claves"] if c not in prev_claves]
+        proc_post = proc_post_por_rad.get(rad) or {}
+        items_post = (proc_post.get("novedades") or []) + (proc_post.get("historial_portal") or [])
         for n in nuevas:
             fecha_iso, titulo = (n.split("|", 1) + [""])[:2]
+            it_match = next(
+                (
+                    it for it in items_post
+                    if isinstance(it, dict)
+                    and (it.get("fecha_iso") or "") == fecha_iso
+                    and (it.get("titulo") or "") == titulo
+                ),
+                {},
+            )
+            fecha_pub = _validar_fecha_iso(it_match.get("fecha_publicacion") or fecha_iso)
+            fecha_det = _validar_fecha_iso(it_match.get("fecha_deteccion") or it_match.get("fecha_detectada"))
+            retraso = dias_habiles_retraso(fecha_pub, fecha_det) if (fecha_pub and fecha_det) else int(it_match.get("retraso_dias") or 0)
             hallazgos.append({
                 "nombre": info["nombre"],
                 "radicado": rad,
                 "despacho": info["despacho"],
-                "fecha": fecha_iso,
+                "fecha": fecha_pub,
+                "fecha_publicacion": fecha_pub,
+                "fecha_deteccion": fecha_det,
+                "fecha_publicacion_conocida": bool(fecha_pub),
+                "retraso_dias": retraso,
                 "titulo": titulo,
             })
 
@@ -371,7 +444,7 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
     ]
     bloques_alerta = []
     if hallazgos:
-        resumen_lineas = [f"• {h['nombre']} ({h['fecha']}): {h['titulo']}" for h in hallazgos]
+        resumen_lineas = [formatear_linea_hallazgo(h) for h in hallazgos]
         bloques_alerta.append("Novedad detectada en Rama Judicial:\n" + "\n".join(resumen_lineas))
     if parciales_post:
         parciales_lineas = [
@@ -600,7 +673,13 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
         novedades_rad = [
             h for h in hallazgos
             if str(h.get("radicado", "")).strip() == rad
-            and str(h.get("fecha_iso") or h.get("fecha") or "").strip()[:10] == hoy_iso
+            and str(
+                h.get("fecha_iso")
+                or h.get("fecha")
+                or h.get("fecha_deteccion")
+                or h.get("fecha_detectada")
+                or ""
+            ).strip()[:10] == hoy_iso
         ]
         pubs_de_hoy = [x for x in pubs_ord if str(x.get("fecha_iso", "")).strip()[:10] == hoy_iso]
 

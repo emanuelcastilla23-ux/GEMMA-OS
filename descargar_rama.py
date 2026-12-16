@@ -1,4 +1,5 @@
 import bitacora_ejecucion
+import calendario_judicial
 import degradacion_servicios
 import plataforma
 import radicado_flexible
@@ -20,6 +21,9 @@ RUTA_JSON = os.path.join(BASE, "radicados.json")
 CARPETA_DESCARGAS = plataforma.carpeta_asistente("Descargas_Rama")
 RUTA_LOG = plataforma.tmp("descargar_rama.log")
 URL_INICIO = "https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/inicio"
+MENSAJE_ESTADOS_NO_LEIDOS = (
+    "No pude leer los estados de ese despacho; no significa que no existan. Ábrelos manualmente."
+)
 
 DEPTOS = {k: v.upper() for k, v in radicado_flexible.DEPTOS_COLOMBIA.items()}
 MUNICIPIOS = {k: v.upper() for k, v in radicado_flexible.MUNICIPIOS_COLOMBIA.items()}
@@ -204,6 +208,101 @@ def extraer_pista_desde_estado(texto_estado, radicado, nombre_cliente):
     m_auto = re.search(r"\b(AUTO\s+[A-ZÁÉÍÓÚÑ]+(?:\s+[A-ZÁÉÍÓÚÑ]+){0,3}|SENTENCIA(?:\s+[A-ZÁÉÍÓÚÑ]+){0,2})\b", _norm(ventana))
     return (m_auto.group(1) if m_auto else ""), ventana
 
+
+def _validar_fecha_iso(valor):
+    s = str(valor or "").strip()[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return ""
+    try:
+        datetime.strptime(s, "%Y-%m-%d")
+        return s
+    except ValueError:
+        return ""
+
+
+def extraer_fecha_detectada(proc):
+    """Obtiene la fecha_detectada más reciente cuando la publicación no tiene fecha propia."""
+    if not isinstance(proc, dict):
+        return ""
+    fuentes = (
+        (proc.get("historial_portal") or [])
+        + (proc.get("ultimas_publicaciones_visibles") or [])
+        + (proc.get("novedades") or [])
+    )
+    fechas = []
+    for item in fuentes:
+        if not isinstance(item, dict):
+            continue
+        for clave in ("fecha_detectada", "fecha_deteccion"):
+            f_val = _validar_fecha_iso(item.get(clave))
+            if f_val:
+                fechas.append(f_val)
+    return max(fechas) if fechas else ""
+
+
+def calcular_rango_busqueda_fechas(fecha_obj="", fecha_detectada=""):
+    """Devuelve (fecha_ini_iso, fecha_fin_iso). Sin fecha_obj usa fecha_detectada hasta 7 días hábiles atrás."""
+    f_obj = _validar_fecha_iso(fecha_obj)
+    if f_obj:
+        dt = datetime.strptime(f_obj, "%Y-%m-%d")
+        return (dt - timedelta(days=1)).strftime("%Y-%m-%d"), (dt + timedelta(days=2)).strftime("%Y-%m-%d")
+    f_det = _validar_fecha_iso(fecha_detectada)
+    if f_det:
+        f_ini = calendario_judicial.sumar_dias_habiles(f_det, -7)
+        return f_ini.isoformat(), f_det
+    return "", ""
+
+
+def extraer_encabezado_despacho(texto_estado):
+    """Extrae el nombre del despacho desde el encabezado del PDF de estado."""
+    lineas = [re.sub(r"\s+", " ", ln).strip() for ln in (texto_estado or "").splitlines() if ln.strip()]
+    for ln in lineas[:15]:
+        norm_ln = _norm(ln)
+        if re.search(r"\b(?:JUZGADO|TRIBUNAL|CORTE|CONSEJO|DESPACHO)\b", norm_ln):
+            limpio = re.sub(r"^(?:SECRETARIA\s+(?:DEL?\s+)?)", "", ln.strip(), flags=re.I)
+            limpio = re.sub(r"\s*[-–—]?\s*ESTADO\b.*$", "", limpio, flags=re.I).strip(" -–—:")
+            return limpio or ln.strip()
+    return ""
+
+
+def verificar_despacho_estado(texto_estado, proc):
+    """Comprueba si el encabezado del estado corresponde al despacho del proceso."""
+    despacho_leido = extraer_encabezado_despacho(texto_estado)
+    if not despacho_leido:
+        return {"ok": True, "despacho_leido": ""}
+    import revisar_rama
+
+    perfil = revisar_rama.perfil_despacho(proc or {})
+    norm_leido = revisar_rama._norm(despacho_leido)
+    dig_leido = re.sub(r"\D", "", norm_leido)
+    if revisar_rama._tiene_conflicto_despacho(norm_leido, dig_leido, perfil):
+        return {
+            "ok": False,
+            "despacho_leido": despacho_leido,
+            "motivo": f"El estado leído corresponde a '{despacho_leido}', no al despacho del proceso.",
+        }
+    num_leido = revisar_rama.extraer_numero_despacho(norm_leido)
+    if perfil.get("num_juzgado") is not None and num_leido is not None and num_leido != perfil["num_juzgado"]:
+        return {
+            "ok": False,
+            "despacho_leido": despacho_leido,
+            "motivo": f"El estado leído corresponde a '{despacho_leido}', no al despacho del proceso.",
+        }
+    jerarquias = perfil.get("jerarquias") or set()
+    if "municipal" in jerarquias and "circuito" in norm_leido and "municipal" not in norm_leido:
+        return {
+            "ok": False,
+            "despacho_leido": despacho_leido,
+            "motivo": f"El estado leído corresponde a '{despacho_leido}', no al despacho del proceso.",
+        }
+    if "circuito" in jerarquias and "municipal" in norm_leido and "circuito" not in norm_leido:
+        return {
+            "ok": False,
+            "despacho_leido": despacho_leido,
+            "motivo": f"El estado leído corresponde a '{despacho_leido}', no al despacho del proceso.",
+        }
+    return {"ok": True, "despacho_leido": despacho_leido}
+
 JS_SELECT_FILTER = r"""(function(p) {
   const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
   const v1 = norm(p.v1), v2 = norm(p.v2);
@@ -323,12 +422,14 @@ JS_FILTER_DOCS = r"""(function(q) {
   return true;
 })"""
 
-def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
+def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""):
     log("Iniciando sesión de descarga en Publicaciones Procesales", nivel="INFO")
     filtros = derivar_filtros(proc)
     rad = filtros["radicado"]
     os.makedirs(CARPETA_DESCARGAS, exist_ok=True)
-    log(f"Inicio incógnito | rad={rad} | fecha={fecha_obj} | filtros={filtros}")
+    fecha_obj = _validar_fecha_iso(fecha_obj)
+    fecha_detectada = _validar_fecha_iso(fecha_detectada) or extraer_fecha_detectada(proc)
+    log(f"Inicio incógnito | rad={rad} | fecha={fecha_obj} | detectada={fecha_detectada} | filtros={filtros}")
 
     app = QApplication.instance() or QApplication(sys.argv)
     profile = QWebEngineProfile()
@@ -444,16 +545,16 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
     def aplicar_fechas_y_buscar(usar_fechas=True):
         st["cat_clicks"] = 0
         f_ini_iso = f_fin_iso = f_ini_es = f_fin_es = ""
-        if fecha_obj and usar_fechas:
-            try:
-                dt = datetime.strptime(fecha_obj, "%Y-%m-%d")
-                d1, d2 = dt - timedelta(days=1), dt + timedelta(days=2)
-                f_ini_iso, f_fin_iso = d1.strftime("%Y-%m-%d"), d2.strftime("%Y-%m-%d")
-                f_ini_es, f_fin_es = d1.strftime("%d/%m/%Y"), d2.strftime("%d/%m/%Y")
-            except Exception:
-                pass
+        if usar_fechas:
+            f_ini_iso, f_fin_iso = calcular_rango_busqueda_fechas(fecha_obj, fecha_detectada)
+            if f_ini_iso and f_fin_iso:
+                try:
+                    f_ini_es = datetime.strptime(f_ini_iso, "%Y-%m-%d").strftime("%d/%m/%Y")
+                    f_fin_es = datetime.strptime(f_fin_iso, "%Y-%m-%d").strftime("%d/%m/%Y")
+                except Exception:
+                    f_ini_iso = f_fin_iso = ""
         params = {
-            "usar_fechas": bool(fecha_obj) and usar_fechas,
+            "usar_fechas": bool(f_ini_iso and f_fin_iso) and usar_fechas,
             "f_ini_iso": f_ini_iso, "f_fin_iso": f_fin_iso,
             "f_ini_es": f_ini_es, "f_fin_es": f_fin_es,
         }
@@ -478,11 +579,11 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
                 if st["cat_clicks"] <= 2:
                     log("Entrando en categoría 'Notificaciones por Estados'...")
                     QTimer.singleShot(3500, lambda: revisar_resultados_filtro(0, con_fechas, pagina))
-                elif con_fechas and fecha_obj:
+                elif con_fechas and (fecha_obj or fecha_detectada):
                     log("Sin resultados tras entrar en categoría; reintentando BUSCAR sin filtro de fechas...")
                     aplicar_fechas_y_buscar(usar_fechas=False)
                 else:
-                    terminar("El despacho no mostró publicaciones en 'Notificaciones por Estados'.")
+                    terminar(MENSAJE_ESTADOS_NO_LEIDOS)
                 return
             if data.get("count", 0) > 0:
                 if data.get("matched"):
@@ -495,11 +596,11 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
                     terminar(f"No encontré publicación del despacho con fecha {fecha_obj}.")
             elif intentos < 12:
                 QTimer.singleShot(1500, lambda: revisar_resultados_filtro(intentos + 1, con_fechas, pagina))
-            elif con_fechas and fecha_obj:
+            elif con_fechas and (fecha_obj or fecha_detectada):
                 log("0 tarjetas con filtro de fecha; reintentando BUSCAR sin filtro de fechas...")
                 aplicar_fechas_y_buscar(usar_fechas=False)
             else:
-                terminar("El despacho no mostró publicaciones en Publicaciones Procesales.")
+                terminar(MENSAJE_ESTADOS_NO_LEIDOS)
         page.runJavaScript(js, tras_cards)
 
     def recolectar_docs_detalle(intentos=0):
@@ -555,6 +656,10 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra):
         anotacion, fila = "", ""
         if ruta_est and os.path.exists(ruta_est):
             txt_est = leer_pdf_completo(ruta_est)
+            verif_desp = verificar_despacho_estado(txt_est, proc)
+            if not verif_desp.get("ok"):
+                terminar(verif_desp.get("motivo") or f"El estado leído corresponde a '{verif_desp.get('despacho_leido', '')}'.")
+                return
             anotacion, fila = extraer_pista_desde_estado(txt_est, rad, proc.get("nombre", ""))
             log(f"Pista en tabla de estado: anotacion='{anotacion}' | fila='{fila[:140]}'")
         pistas = set(_norm(anotacion + " " + palabras_extra).split())
@@ -745,13 +850,27 @@ def ejecutar_solicitud(consulta):
     proc, err = seleccionar_proceso(consulta)
     if err:
         return {"ok": False, "mensaje": err}
-    fecha_obj = extraer_fecha_consulta(consulta)
+    fecha_obj = _validar_fecha_iso(extraer_fecha_consulta(consulta))
     if not fecha_obj:
-        pubs = (proc.get("historial_portal") or []) + (proc.get("novedades") or [])
-        fechas = sorted([p.get("fecha_iso", "") for p in pubs if p.get("fecha_iso")], reverse=True)
+        pubs = (
+            (proc.get("historial_portal") or [])
+            + (proc.get("novedades") or [])
+            + (proc.get("ultimas_publicaciones_visibles") or [])
+        )
+        fechas = sorted(
+            [
+                f_v
+                for p in pubs
+                if isinstance(p, dict)
+                for f_v in (_validar_fecha_iso(p.get("fecha_iso") or p.get("fecha")),)
+                if f_v
+            ],
+            reverse=True,
+        )
         if fechas:
             fecha_obj = fechas[0]
-    return navegar_y_descargar_auto(proc, fecha_obj, consulta)
+    fecha_detectada = "" if fecha_obj else extraer_fecha_detectada(proc)
+    return navegar_y_descargar_auto(proc, fecha_obj, consulta, fecha_detectada=fecha_detectada)
 
 if __name__ == "__main__":
     q = " ".join(sys.argv[1:]).strip()

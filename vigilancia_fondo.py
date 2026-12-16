@@ -31,13 +31,14 @@ def main():
     meta = est.get("resumen_excel") or {}
     errores = int(meta.get("errores_portal", 0) or 0)
     if h:
-        cuerpo = "\n".join("- %s: %s" % (x["nombre"], x["titulo"]) for x in h[:3])
+        cuerpo = "\n".join(vr.formatear_linea_hallazgo(x) for x in h[:3])
         try:
             vr._notificar_escritorio("Novedad en Rama Judicial", cuerpo)
         except Exception:
             pass
     payload = {
         "ok": bool(est.get("revisar_ok", False)),
+        "ultima_revision": str(est.get("ultima_revision") or ""),
         "en_curso": bool(est.get("en_curso", False)),
         "degradado": bool(est.get("degradado", False)),
         "reanudable": bool(est.get("reanudable", False)),
