@@ -627,13 +627,13 @@ def frase_apellidos(proc):
     parte_ppal = re.split(r"\b(?:contra|vs\.?|versus)\b", nombre_raw, maxsplit=1, flags=re.I)[0]
     toks_ppal = tokens_nombre(parte_ppal)
     if len(toks_ppal) >= 3:
-        return '"' + " ".join(toks_ppal[-2:]) + '"'
+        return '"' + " ".join(t.title() for t in toks_ppal[-2:]) + '"'
     if len(toks_ppal) == 2:
-        return '"' + " ".join(toks_ppal) + '"'
+        return '"' + " ".join(t.title() for t in toks_ppal) + '"'
     toks = tokens_partes(proc or {})
     if len(toks) >= 2:
-        return '"' + " ".join(toks[:2]) + '"'
-    return " ".join(toks[:4])
+        return '"' + " ".join(t.title() for t in toks[:2]) + '"'
+    return " ".join(t.title() for t in toks[:4])
 
 
 def consultas_rescate_search(proc, fase):
@@ -663,9 +663,9 @@ def consultas_rescate_search(proc, fase):
         parte_ppal = re.split(r"\b(?:contra|vs\.?|versus)\b", nombre_raw, maxsplit=1, flags=re.I)[0]
         toks_ppal = tokens_nombre(parte_ppal)
         if len(toks_ppal) >= 3:
-            out.append('"' + " ".join(toks_ppal[:4]) + '"')
+            out.append('"' + " ".join(t.title() for t in toks_ppal[:4]) + '"')
         if ciudad and len(toks_ppal) >= 2:
-            out.append(f'"{" ".join(toks_ppal[-2:])}" {ciudad}')
+            out.append(f'"{" ".join(t.title() for t in toks_ppal[-2:])}" {ciudad}')
 
     unicas = []
     for q in out:
@@ -1110,6 +1110,14 @@ def consultar_todos(procesos, fecha_inicio_global=""):
     def terminar():
         if not st["listo"]:
             st["listo"] = True
+            if (
+                st["idx"] < len(procesos)
+                and fase_actual() == "nombre"
+                and _puede_degradar_error_nombre(
+                    procesos[st["idx"]], st["fases_plan"], st["fases_verificadas"], st["fases_error"]
+                )
+            ):
+                cerrar_proceso()
             for p in procesos[st["idx"]:]:
                 rad = str(p["radicado"]).strip()
                 st["res"].setdefault(rad, {
@@ -1145,11 +1153,13 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         metrica_nombre = st["metricas_fases"].get("nombre")
         nombre_fallo = any(fase == "nombre" for fase, _ in fases_err)
         if (
-            _puede_degradar_error_nombre(
+            "nombre" in st["fases_plan"]
+            and _puede_degradar_error_nombre(
                 proc_actual, st["fases_plan"], fases_ok, fases_err
             )
-            and (metrica_nombre is None or nombre_fallo or "nombre" not in fases_ok)
+            and (nombre_fallo or "nombre" not in fases_ok)
         ):
+            fases_err = [(f, m) for f, m in fases_err if f != "nombre"]
             metrica_nombre = dict(metrica_nombre or {})
             metrica_nombre["degradada"] = True
             metrica_nombre.setdefault(
@@ -1336,17 +1346,6 @@ def consultar_todos(procesos, fecha_inicio_global=""):
     def manejar_fallo_intento(motivo):
         if st.get("listo") or st["idx"] >= len(procesos):
             return
-        fase = fase_actual()
-        proc_actual = procesos[st["idx"]]
-        puede_degradar_nombre = fase == "nombre" and _puede_degradar_error_nombre(
-            proc_actual, st["fases_plan"], st["fases_verificadas"], st["fases_error"]
-        )
-        if puede_degradar_nombre:
-            metrica_nombre = st["metricas_fases"].setdefault("nombre", {})
-            metrica_nombre["degradada"] = True
-            metrica_nombre.setdefault(
-                "motivo", f"{motivo}; se conserva la verificación por radicado."
-            )
         if st["intento"] < 3:
             st["token"] += 1
             tok = st["token"]
@@ -1355,15 +1354,27 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                 lambda: lanzar_intento() if st.get("token") == tok and not st.get("listo") else None,
             )
         else:
-            if puede_degradar_nombre:
+            fase = fase_actual()
+            proc_actual = procesos[st["idx"]]
+            if fase == "nombre" and _puede_degradar_error_nombre(
+                proc_actual, st["fases_plan"], st["fases_verificadas"], st["fases_error"]
+            ):
+                if st["es_rescate"] and st["queries_pendientes"]:
+                    st["items_query_actual"] = []
+                    st.setdefault("errores_rescate_fase", []).append(
+                        f"{st['query_actual']}: {motivo} tras 3 intentos."
+                    )
+                    sig_q = st["queries_pendientes"].pop(0)
+                    iniciar_consulta_search(sig_q, es_rescate=True)
+                    return
                 parciales = _fusionar_items(st.get("items_fase", []), st.get("items_query_actual", []))
                 con_rad, posibles = filtrar_por_nombre(parciales, proc_actual)
                 st["confirmados"] = _fusionar_items(st["confirmados"], con_rad)
                 st["posibles"] = _fusionar_items(st["posibles"], posibles)
-                st["metricas_fases"]["nombre"] = {
-                    "degradada": True,
-                    "motivo": f"{motivo} tras 3 intentos; fases de radicado verificadas.",
-                }
+                metrica_nombre = dict(st["metricas_fases"].get("nombre") or {})
+                metrica_nombre["degradada"] = True
+                metrica_nombre["motivo"] = f"{motivo} tras 3 intentos; fases de radicado verificadas."
+                st["metricas_fases"]["nombre"] = metrica_nombre
                 st["items_query_actual"] = []
                 avanzar_fase()
                 return
@@ -1436,11 +1447,7 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         query_truncada = (quedan_paginas or faltan_resultados) and not st["corte_fecha_query"]
 
         if not st["es_rescate"]:
-            metrica_nombre_degradada = (
-                fase == "nombre"
-                and (st["metricas_fases"].get("nombre") or {}).get("degradada") is True
-            )
-            metrica = {
+            st["metricas_fases"][fase] = {
                 "modo": "portal_search",
                 "consulta": st["query_actual"],
                 "portal_total": total,
@@ -1452,9 +1459,6 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                 "corte_fecha_seguro": bool(st["corte_fecha_query"]),
                 "truncada": bool(query_truncada),
             }
-            if metrica_nombre_degradada:
-                metrica["degradada"] = True
-            st["metricas_fases"][fase] = metrica
             if query_truncada:
                 st["primaria_truncada_info"] = {
                     "fase": fase,
