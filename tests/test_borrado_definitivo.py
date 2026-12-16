@@ -312,6 +312,22 @@ class BorradoDefinitivoTests(unittest.TestCase):
         self.assertEqual(casos._terminos(), [])
         self.assertEqual(casos.agenda(dias=90), [])
 
+    def test_termino_vencido_subsanado_deja_de_generar_alerta_activa(self):
+        self._escribir_json(self.ruta_rad, {"procesos": [
+            {"radicado": RADICADO_OBJETIVO, "activo": True, "nombre": "Proceso sintético"},
+        ]})
+        self._escribir_json(self.ruta_terminos, {"terminos": [{
+            "id": "termino-vencido", "radicado": RADICADO_OBJETIVO,
+            "proceso": "Proceso sintético", "fecha_vencimiento": "2020-01-01",
+            "dias_habiles": 5, "concepto": "Subsanar", "estado": "activo",
+        }]})
+
+        self.assertTrue(terminos_rama.alertas_terminos_radicado())
+        terminos_rama.cambiar_estado_termino("termino-vencido", "subsanado")
+
+        self.assertEqual(terminos_rama.alertas_terminos_radicado(), [])
+        self.assertEqual(casos._terminos(), [])
+
     def test_reconciliacion_no_borra_carpetas_huerfanas(self):
         self._escribir_json(self.ruta_rad, {"procesos": [
             {"radicado": RADICADO_OTRO, "activo": True},

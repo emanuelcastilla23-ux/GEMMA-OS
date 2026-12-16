@@ -336,6 +336,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         <button type="button" data-tab="nuevo" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap">
           Nuevo Radicado
         </button>
+        <button type="button" data-tab="terminos" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap flex items-center gap-1.5">Términos <span id="terminosBadge" class="font-mono text-[10px] px-1.5 py-0.2 rounded" style="background-color: var(--danger-soft); color: var(--danger);">0</span></button>
         <button type="button" data-tab="agenda" class="tab-btn px-3 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap">
           Agenda
         </button>
@@ -571,6 +572,21 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         </div>
       </div>
 
+      <div id="view-terminos" class="tab-view hidden p-5 space-y-4 fade-in">
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          <section class="theme-card rounded-xl p-4 space-y-3" style="border:1px solid var(--border-hairline)">
+            <h2 class="text-[14px] font-semibold" style="color:var(--text-primary)">Nuevo término procesal</h2>
+            <p class="text-[11.5px]" style="color:var(--text-muted)">Paso 1 · Documento del juzgado (PDF, DOCX o TXT)</p>
+            <button id="terminosAnalizar" type="button" class="px-3 py-2 rounded-lg text-[12px]" style="background:var(--accent-soft);color:var(--accent)">Analizar con IA</button>
+            <label class="block text-[11.5px]" style="color:var(--text-muted)">Paso 2 · Proceso / Radicado<select id="terminosProceso" class="block w-full mt-1 px-2 py-2 rounded-lg" style="background:var(--bg-elevated);color:var(--text-primary);border:1px solid var(--border-hairline)"></select></label>
+            <div class="flex gap-2"><button type="button" data-termestado="activo" class="ctl-btn on">Pendiente</button><button type="button" data-termestado="subsanado" class="ctl-btn">Ya subsanado</button></div>
+            <label class="block text-[11.5px]" style="color:var(--text-muted)">Concepto / orden del juzgado<textarea id="terminosConcepto" rows="3" class="block w-full mt-1 px-2 py-2 rounded-lg" style="background:var(--bg-elevated);color:var(--text-primary);border:1px solid var(--border-hairline)"></textarea></label>
+            <div class="grid grid-cols-2 gap-2"><label class="text-[11.5px]" style="color:var(--text-muted)">Paso 5 · Notificación<input id="terminosFecha" type="date" class="block w-full mt-1 px-2 py-2 rounded-lg" style="background:var(--bg-elevated);color:var(--text-primary);border:1px solid var(--border-hairline)"></label><label class="text-[11.5px]" style="color:var(--text-muted)">Paso 6 · Días hábiles<input id="terminosDias" type="number" min="1" value="10" class="block w-full mt-1 px-2 py-2 rounded-lg" style="background:var(--bg-elevated);color:var(--text-primary);border:1px solid var(--border-hairline)"></label></div><p id="terminosVencimiento" class="text-[11.5px]" style="color:var(--text-secondary)">Vencimiento: —</p>
+            <div class="flex gap-2"><button id="terminosLimpiar" type="button" class="ctl-btn">Limpiar</button><button id="terminosGuardar" type="button" class="ctl-btn on">Guardar término</button></div>
+          </section>
+          <section class="theme-card rounded-xl p-4 space-y-3" style="border:1px solid var(--border-hairline)"><h2 class="text-[14px] font-semibold" style="color:var(--text-primary)">Control de términos</h2><div class="flex gap-2"><button data-termfilter="todos" class="ctl-btn on">Todos</button><button data-termfilter="activo" class="ctl-btn">Pendientes</button><button data-termfilter="subsanado" class="ctl-btn">Subsanados</button></div><div id="terminosLista" class="space-y-2"></div></section>
+        </div>
+      </div>
       <div id="view-agenda" class="tab-view hidden p-5 space-y-4 fade-in">
         <div class="flex items-center justify-between gap-3">
           <h2 class="text-[14.5px] font-semibold" style="color: var(--text-primary);">Agenda de casos</h2>
@@ -2584,8 +2600,26 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   window.gemmaPy.procesos = function (l) { _pp(l); kpiRender(); send({ a: 'resumen' }); };
   var _aa = window.gemmaPy.addAssistant, _kt = null;
   window.gemmaPy.addAssistant = function (t, f) { _aa(t, f); clearTimeout(_kt); _kt = setTimeout(function () { send({ a: 'resumen' }); }, 800); };
+  var terminosData = { terminos: [], procesos: [] }, termFilter = 'todos', termEstadoNuevo = 'activo';
+  function renderTerminos() {
+    var sel=document.getElementById('terminosProceso'), lista=document.getElementById('terminosLista');
+    sel.innerHTML=terminosData.procesos.map(function(p){return '<option value="'+esc(p.radicado||'')+'" data-despacho="'+esc(p.despacho||'')+'" data-nombre="'+esc(p.partes||p.nombre||'')+'">'+esc(p.partes||p.nombre||p.radicado)+' · '+esc(p.radicado)+'</option>';}).join('');
+    var activos=terminosData.terminos.filter(function(t){return t.estado==='activo'||!t.estado;}); document.getElementById('terminosBadge').textContent=activos.length;
+    var rows=terminosData.terminos.filter(function(t){return termFilter==='todos'||(termFilter==='activo'?(!t.estado||t.estado==='activo'):t.estado===termFilter||(termFilter==='subsanado'&&t.estado==='cumplido'));});
+    lista.innerHTML=rows.length?rows.map(function(t){var vencido=(!t.estado||t.estado==='activo')&&t.fecha_vencimiento<new Date().toISOString().slice(0,10);var estado=t.estado==='subsanado'||t.estado==='cumplido'?'Subsanado':vencido?'VENCIDO':'Quedan '+(t.dias_restantes||0)+' días';return '<article class="rounded-lg p-3 space-y-2" style="background:var(--bg-elevated);border:1px solid var(--border-hairline)"><div class="flex justify-between gap-2"><strong class="text-[12px]" style="color:var(--text-primary)">'+esc(t.proceso||t.radicado)+'</strong><span class="text-[10.5px]" style="color:'+(vencido?'var(--danger)':'var(--accent)')+'">'+estado+'</span></div><p class="text-[11.5px]" style="color:var(--text-secondary)">'+esc(t.concepto||'')+'</p><p class="text-[10.5px]" style="color:var(--text-muted)">Vence: '+esc(t.fecha_vencimiento||'—')+'</p><div class="flex gap-2"><button data-termid="'+esc(t.id)+'" data-terma="activo" class="ctl-btn">Pendiente</button><button data-termid="'+esc(t.id)+'" data-terma="subsanado" class="ctl-btn">Subsanado</button><button data-termid="'+esc(t.id)+'" data-terma="eliminar" class="ctl-btn">Eliminar</button></div></article>';}).join(''):'<p class="text-[12px]" style="color:var(--text-muted)">Sin términos.</p>';
+  }
+  window.gemmaPy.terminosLista=function(d){terminosData=d||terminosData;renderTerminos();};
+  window.gemmaPy.terminosAnalisis=function(d){document.getElementById('terminosConcepto').value=d.concepto||'';document.getElementById('terminosDias').value=d.dias_habiles||10;};
+  window.gemmaPy.terminosVencimiento=function(f){document.getElementById('terminosVencimiento').textContent='Vencimiento: '+(f||'—');};
+  document.getElementById('terminosAnalizar').onclick=function(){send({a:'terminos_analizar'});};
+  document.getElementById('terminosGuardar').onclick=function(){var sel=document.getElementById('terminosProceso'),op=sel.options[sel.selectedIndex];if(!op||!document.getElementById('terminosFecha').value)return;send({a:'terminos_crear',radicado:sel.value,proceso:op.dataset.nombre,despacho:op.dataset.despacho,fecha_notificacion:document.getElementById('terminosFecha').value,dias_habiles:document.getElementById('terminosDias').value,concepto:document.getElementById('terminosConcepto').value,estado:termEstadoNuevo});};
+  document.getElementById('terminosLimpiar').onclick=function(){document.getElementById('terminosConcepto').value='';document.getElementById('terminosFecha').value='';document.getElementById('terminosDias').value=10;};
+  document.querySelectorAll('[data-termestado]').forEach(function(b){b.onclick=function(){termEstadoNuevo=b.dataset.termestado;document.querySelectorAll('[data-termestado]').forEach(function(x){x.classList.toggle('on',x===b);});};});
+  document.querySelectorAll('[data-termfilter]').forEach(function(b){b.onclick=function(){termFilter=b.dataset.termfilter;document.querySelectorAll('[data-termfilter]').forEach(function(x){x.classList.toggle('on',x===b);});renderTerminos();};});
+  document.getElementById('terminosLista').addEventListener('click',function(e){var b=e.target.closest('[data-termid]');if(!b)return;if(b.dataset.terma==='eliminar')send({a:'terminos_eliminar',id:b.dataset.termid});else send({a:'terminos_estado',id:b.dataset.termid,estado:b.dataset.terma});});
+  ['terminosFecha','terminosDias'].forEach(function(id){document.getElementById(id).addEventListener('change',function(){var f=document.getElementById('terminosFecha').value,d=document.getElementById('terminosDias').value;if(f&&d)send({a:'terminos_calcular',fecha:f,dias:d});});});
   var sw3 = window.switchTab;
-  window.switchTab = function (n) { sw3(n); if (n === 'asistente') send({ a: 'resumen' }); };
+  window.switchTab = function (n) { sw3(n); if (n === 'asistente') send({ a: 'resumen' }); if (n === 'terminos') send({a:'terminos_listar'}); };
   var actBox = document.getElementById('actividadBox');
   if (actBox) actBox.addEventListener('click', function (e) {
     var cpBtn = e.target.closest('[data-carpeta]'); if (cpBtn) { send({ a: 'carpeta_probatoria_abrir', rad: cpBtn.dataset.carpeta || '' }); return; }
@@ -2593,6 +2627,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   });
   kpiRender();
 
+  send({ a: 'terminos_listar' });
   send({ a: 'listo' });
 })();
 

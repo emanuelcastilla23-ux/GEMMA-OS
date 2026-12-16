@@ -152,6 +152,33 @@ def eliminar_terminos_radicado(radicado):
         return _eliminar_terminos_radicado_bloqueado(radicado)
 
 
+def cambiar_estado_termino(identificador, estado):
+    """Actualiza el estado de un término sin alterar el esquema legado."""
+    if estado not in {"activo", "subsanado", "cumplido"}:
+        raise ValueError("Estado de término no válido.")
+    data = cargar_terminos()
+    lista = data.get("terminos", data.get("items", []))
+    for termino in lista:
+        if str(termino.get("id", "")) == str(identificador):
+            termino["estado"] = estado
+            guardar_terminos(data)
+            return termino
+    raise ValueError("No se encontró el término solicitado.")
+
+
+def eliminar_termino(identificador):
+    """Elimina un término individual identificado por su id."""
+    data = cargar_terminos()
+    clave = "terminos" if "terminos" in data or "items" not in data else "items"
+    lista = data.get(clave, [])
+    nueva = [t for t in lista if str(t.get("id", "")) != str(identificador)]
+    if len(nueva) == len(lista):
+        return False
+    data[clave] = nueva
+    guardar_terminos(data)
+    return True
+
+
 def _eliminar_terminos_radicado_bloqueado(radicado):
     """Elimina atómicamente los términos de un radicado y actualiza su exportación."""
     objetivo = re.sub(r"\D", "", str(radicado or ""))

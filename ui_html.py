@@ -395,6 +395,43 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     self.temas.set_modo(modo)
             elif accion == "procesos":
                 self._js("procesos", self._lista_procesos())
+            elif accion == "terminos_listar":
+                self._listar_terminos_ui()
+            elif accion == "terminos_analizar":
+                rutas, _ = QFileDialog.getOpenFileNames(self, "Analizar documento del juzgado", "", "Documentos (*.pdf *.docx *.txt)")
+                if rutas:
+                    import auditor_memorial
+                    import terminos_rama
+                    texto = auditor_memorial._leer_documento(rutas[0])
+                    borrador = terminos_rama.extraer_terminos_de_texto(texto)
+                    self._js("terminosAnalisis", {
+                        "concepto": borrador[0].get("contexto", "") if borrador else texto[:4000],
+                        "dias_habiles": borrador[0].get("dias_habiles", 10) if borrador else 10,
+                    })
+            elif accion == "terminos_calcular":
+                import terminos_rama
+                _, vencimiento = terminos_rama.calcular_vencimiento(str(d.get("fecha", "")), int(d.get("dias", 0)))
+                self._js("terminosVencimiento", vencimiento)
+            elif accion == "terminos_crear":
+                import terminos_rama
+                creado = terminos_rama.registrar_termino(
+                    str(d.get("proceso", "")), str(d.get("radicado", "")),
+                    str(d.get("despacho", "")), str(d.get("fecha_notificacion", "")),
+                    int(d.get("dias_habiles", 0)), str(d.get("concepto", "")),
+                )
+                if d.get("estado") == "subsanado":
+                    terminos_rama.cambiar_estado_termino(creado["id"], "subsanado")
+                self._listar_terminos_ui()
+                self._js("toast", "Término guardado", "accent")
+            elif accion == "terminos_estado":
+                import terminos_rama
+                terminos_rama.cambiar_estado_termino(d.get("id"), d.get("estado"))
+                self._listar_terminos_ui()
+                self._cargar_novedades()
+            elif accion == "terminos_eliminar":
+                import terminos_rama
+                terminos_rama.eliminar_termino(d.get("id"))
+                self._listar_terminos_ui()
             elif accion == "formato":
                 self._guardar_formatos({str(d.get("r", "")): d.get("f", "auto")})
             elif accion == "revisar_formatos":
