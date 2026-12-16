@@ -605,6 +605,15 @@ def _tiene_conflicto_despacho(txt_norm, txt_dig, perfil):
             for oe in otras_esp:
                 if re.search(rf"\b(?:juzgado|tribunal|sala|seccion|corte|consejo)\b[^.\n]{{0,55}}\b{re.escape(oe)}\b", txt_norm):
                     return True
+    if perfil.get("num_juzgado") is not None:
+        num_txt = extraer_numero_despacho(txt_norm)
+        if num_txt is not None and num_txt != perfil["num_juzgado"]:
+            return True
+    jerarquias = perfil.get("jerarquias") or set()
+    if "municipal" in jerarquias and "circuito" in txt_norm and "municipal" not in txt_norm:
+        return True
+    if "circuito" in jerarquias and "municipal" in txt_norm and "circuito" not in txt_norm:
+        return True
     return False
 
 
@@ -629,12 +638,11 @@ def _coincide_despacho(txt_norm, txt_dig, perfil):
     return False
 
 
-def elegir_por_corto(items, ntok=None, formato="auto", proc=None):
-    """Filtra coincidencias por radicado corto cruzando partes y despacho para evitar falsos positivos nacionales."""
+def elegir_por_corto(items, ntok=None, formato="auto", proc=None, devolver_posibles=False):
+    """Filtra coincidencias por radicado corto exigiendo confirmación de despacho."""
     toks = tokens_partes(proc or {})
-    ntok_eff = len(toks) if toks else int(ntok or 0)
     perfil = perfil_despacho(proc)
-    confirmados = []
+    confirmados, posibles = [], []
     for it in items or []:
         txt_norm = _norm((it.get("titulo") or "") + " " + (it.get("texto") or ""))
         txt_dig = re.sub(r"\D", "", txt_norm)
@@ -645,20 +653,75 @@ def elegir_por_corto(items, ntok=None, formato="auto", proc=None):
             continue
         hits = sum(1 for t in toks if t in txt_norm) if toks else int(it.get("hits", 0))
         desp_ok = _coincide_despacho(txt_norm, txt_dig, perfil)
-        if ntok_eff >= 2:
-            if hits >= 2 or (hits >= 1 and desp_ok):
-                confirmados.append(it)
-            elif hits == 0 and desp_ok:
-                confirmados.append(it)
-        elif ntok_eff == 1:
-            if hits >= 1 and (desp_ok or formato == "corto"):
-                confirmados.append(it)
-            elif hits == 0 and desp_ok:
-                confirmados.append(it)
-        else:
-            if desp_ok:
-                confirmados.append(it)
+        if desp_ok:
+            confirmados.append(it)
+        elif hits >= 2:
+            posibles.append(it)
+    if devolver_posibles:
+        return confirmados, posibles
     return confirmados
+
+
+def _etiquetar_item_fase(item, fase, proc, despacho_confirmado=None):
+    """Adjunta fase, despacho_confirmado y radicado_completo al item hallado."""
+    out = dict(item)
+    rad_dig = re.sub(r"\D", "", str((proc or {}).get("radicado") or ""))
+    txt_norm = _norm((out.get("titulo") or "") + " " + (out.get("texto") or ""))
+    txt_dig = re.sub(r"\D", "", txt_norm)
+    rad_comp = bool(out.get("largo") or (len(rad_dig) == 23 and rad_dig in txt_dig))
+    if despacho_confirmado is None:
+        perfil = perfil_despacho(proc)
+        desp_ok = bool(
+            rad_comp
+            or (
+                not _tiene_conflicto_despacho(txt_norm, txt_dig, perfil)
+                and _coincide_despacho(txt_norm, txt_dig, perfil)
+            )
+        )
+    else:
+        desp_ok = bool(despacho_confirmado)
+    out.setdefault("fase", fase)
+    out.setdefault("radicado_completo", rad_comp)
+    out.setdefault("despacho_confirmado", desp_ok)
+    return out
+
+
+def _metadatos_verificacion_publicacion(item, proc, res, verificado_en):
+    """Construye los metadatos de trazabilidad exigidos para publicaciones visibles."""
+    rad_dig = re.sub(r"\D", "", str((proc or {}).get("radicado") or ""))
+    txt_norm = _norm((item.get("titulo") or "") + " " + (item.get("texto") or ""))
+    txt_dig = re.sub(r"\D", "", txt_norm)
+    rad_comp = (
+        bool(item["radicado_completo"])
+        if "radicado_completo" in item
+        else bool(item.get("largo") or (len(rad_dig) == 23 and rad_dig in txt_dig))
+    )
+    fases_ok = [str(f).strip() for f in ((res or {}).get("fases_verificadas") or []) if str(f).strip()]
+    fase = str(item.get("fase") or "").strip()
+    if not fase:
+        if rad_comp:
+            fase = "largo"
+        elif "corto" in fases_ok:
+            fase = "corto"
+        elif fases_ok:
+            fase = fases_ok[0]
+    if "despacho_confirmado" in item:
+        desp_conf = bool(item["despacho_confirmado"])
+    else:
+        perfil = perfil_despacho(proc)
+        desp_conf = bool(
+            rad_comp
+            or (
+                not _tiene_conflicto_despacho(txt_norm, txt_dig, perfil)
+                and _coincide_despacho(txt_norm, txt_dig, perfil)
+            )
+        )
+    return {
+        "fase": fase,
+        "despacho_confirmado": desp_conf,
+        "radicado_completo": rad_comp,
+        "verificado_en": str(item.get("verificado_en") or verificado_en or "").strip(),
+    }
 
 
 def filtrar_por_nombre(items, proc):
@@ -1244,9 +1307,23 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                     cand["numero_estado"] = meta_pdf["numero_estado"]
                 if meta_pdf.get("fecha_auto"):
                     cand["fecha_auto"] = meta_pdf["fecha_auto"]
-                if es_despacho_exacto or elegir_por_corto([cand], len(toks), proc.get("formato", "auto"), proc=proc):
+                cand["fase"] = "corto"
+                cand["radicado_completo"] = (nivel_efectivo == "completo")
+                if es_despacho_exacto:
+                    cand["despacho_confirmado"] = True
                     confirmados = _fusionar_items(confirmados, [cand])
                     hallado_en_tarjeta = True
+                else:
+                    conf_c, pos_c = elegir_por_corto(
+                        [cand], len(toks), proc.get("formato", "auto"), proc=proc, devolver_posibles=True
+                    )
+                    if conf_c:
+                        cand["despacho_confirmado"] = True
+                        confirmados = _fusionar_items(confirmados, [cand])
+                        hallado_en_tarjeta = True
+                    elif pos_c:
+                        cand_pos = dict(cand, posible=True, despacho_confirmado=False)
+                        posibles = _fusionar_items(posibles, [cand_pos])
             elif nivel_efectivo == "partes":
                 extracto = _extraer_ventana_coincidencia(txt_pdf, rad, nombre_proc) if nivel_pdf == "partes" else ""
                 texto_item = (
@@ -1582,7 +1659,10 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                     return
                 parciales = _fusionar_items(st.get("items_fase", []), st.get("items_query_actual", []))
                 con_rad, posibles = filtrar_por_nombre(parciales, proc_actual)
-                st["confirmados"] = _fusionar_items(st["confirmados"], con_rad)
+                st["confirmados"] = _fusionar_items(
+                    st["confirmados"],
+                    [_etiquetar_item_fase(it, "nombre", proc_actual) for it in con_rad],
+                )
                 st["posibles"] = _fusionar_items(st["posibles"], posibles)
                 metrica_nombre = dict(st["metricas_fases"].get("nombre") or {})
                 metrica_nombre["degradada"] = True
@@ -1628,10 +1708,15 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         if st["primaria_truncada_info"]:
             st["fases_truncadas"].append(st["primaria_truncada_info"])
         if fase == "largo":
-            st["confirmados"] = _fusionar_items(st["confirmados"], items_totales)
+            st["confirmados"] = _fusionar_items(
+                st["confirmados"],
+                [_etiquetar_item_fase(it, "largo", proc_actual) for it in items_totales],
+            )
         elif fase == "corto":
             fmt = str(proc_actual.get("formato", "auto")).lower()
-            elegidos = elegir_por_corto(items_totales, len(tokens_partes(proc_actual)), fmt, proc=proc_actual)
+            elegidos, pos_corto = elegir_por_corto(
+                items_totales, len(tokens_partes(proc_actual)), fmt, proc=proc_actual, devolver_posibles=True
+            )
             metrica_corto = st["metricas_fases"].get("corto") or {}
             print(
                 f"[rama] corto (search): {len(items_totales)} candidatos "
@@ -1640,10 +1725,24 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                 f"{' [PARCIAL]' if st['primaria_truncada_info'] else ''}",
                 file=sys.stderr,
             )
-            st["confirmados"] = _fusionar_items(st["confirmados"], elegidos)
+            st["confirmados"] = _fusionar_items(
+                st["confirmados"],
+                [_etiquetar_item_fase(it, "corto", proc_actual, despacho_confirmado=True) for it in elegidos],
+            )
+            if pos_corto:
+                st["posibles"] = _fusionar_items(
+                    st["posibles"],
+                    [
+                        _etiquetar_item_fase(dict(it, posible=True), "corto", proc_actual, despacho_confirmado=False)
+                        for it in pos_corto
+                    ],
+                )
         else:
             con_rad, solo_nom = filtrar_por_nombre(items_totales, proc_actual)
-            st["confirmados"] = _fusionar_items(st["confirmados"], con_rad)
+            st["confirmados"] = _fusionar_items(
+                st["confirmados"],
+                [_etiquetar_item_fase(it, "nombre", proc_actual) for it in con_rad],
+            )
             st["posibles"] = _fusionar_items(st["posibles"], solo_nom)
         avanzar_fase()
 
@@ -1924,10 +2023,12 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                         clave_v = (visible.get("fecha") or "", visible.get("archivo") or "")
                         if clave_v in items_por_clave:
                             item_match = items_por_clave[clave_v]
+                            meta_verif = _metadatos_verificacion_publicacion(item_match, p, res, hora or hoy)
                             visible["vigente"] = True
                             visible["fecha_consulta"] = hoy
                             visible.setdefault("fecha_detectada", item_match["fecha_detectada"])
                             visible["fecha_publicacion_conocida"] = item_match["fecha_publicacion_conocida"]
+                            visible.update(meta_verif)
                             if item_match.get("numero_estado") and not visible.get("numero_estado"):
                                 visible["numero_estado"] = item_match["numero_estado"]
                             if item_match.get("fecha_auto") and not visible.get("fecha_auto"):
@@ -1937,6 +2038,7 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                     fecha_item = item.get("fecha_iso") or ""
                     titulo_item = item.get("titulo") or ""
                     if (fecha_item, titulo_item) not in claves_visibles:
+                        meta_verif = _metadatos_verificacion_publicacion(item, p, res, hora or hoy)
                         nuevo_vis = {
                             "fecha": fecha_item,
                             "descripcion": (item.get("texto") or titulo_item)[:160],
@@ -1945,6 +2047,7 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                             "fecha_consulta": hoy,
                             "fecha_detectada": item["fecha_detectada"],
                             "fecha_publicacion_conocida": item["fecha_publicacion_conocida"],
+                            **meta_verif,
                         }
                         if item.get("numero_estado"):
                             nuevo_vis["numero_estado"] = item["numero_estado"]

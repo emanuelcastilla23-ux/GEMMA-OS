@@ -1245,11 +1245,14 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
                     <span class="w-1 h-1 rounded-full" style="background-color: var(--active-state);"></span>
                     ${textoChip}
                   </span>
-                ` : esPublicacion && publicacionReciente(p) ? `
+                ` : esPublicacion && publicacionReciente(p) && !p.sinVerificarDespacho ? `
                   <span class="text-[10.5px] font-mono px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${textoChip}</span>
                 ` : `
                   <span class="text-[10.5px] font-mono px-2 py-0.5 rounded-md" style="color: var(--text-muted); border: 1px solid var(--border-hairline);">${textoChip}</span>
                 `}
+                ${p.sinVerificarDespacho ? `
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-muted); border: 1px solid var(--border-hairline);">sin verificar despacho</span>
+                ` : ''}
               </div>
               <p class="text-[12.5px] truncate" style="color: var(--text-secondary);">
                 <strong style="color: var(--text-primary);">${p.despacho}</strong> · ${p.partes}
@@ -2266,7 +2269,10 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         '<div class="flex justify-end"><button type="button" data-cx="guardar" class="' + CBTN + '" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Guardar</button></div>' +
         '<section class="space-y-1.5"><p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Publicaciones del estado</p>' +
         ((p.publicacionesHistoricas || []).length ? p.publicacionesHistoricas.map(function (pub) {
-          return '<div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);"><span class="text-[11.5px] truncate" style="color: var(--text-secondary);">' + esc(pub.titulo || 'Publicación procesal') + '</span><span class="text-[10.5px] shrink-0" style="color: var(--text-muted);">' + (pub.vigente ? 'Vigente' : 'Histórico') + (pub.fecha ? ' · ' + esc(pub.fecha) : '') + '</span></div>';
+          var sinVerif = !!pub.sinVerificarDespacho;
+          var colorTit = sinVerif ? 'var(--text-muted)' : 'var(--text-secondary)';
+          var etq = sinVerif ? 'sin verificar despacho' : (pub.vigente ? 'Vigente' : 'Histórico');
+          return '<div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);' + (sinVerif ? ' color: var(--text-muted); opacity: 0.85;' : '') + '"><span class="text-[11.5px] truncate" style="color: ' + colorTit + ';">' + esc(pub.titulo || 'Publicación procesal') + '</span><span class="text-[10.5px] shrink-0" style="color: var(--text-muted);">' + esc(etq) + (pub.fecha ? ' · ' + esc(pub.fecha) : '') + '</span></div>';
         }).join('') : '<p class="text-[11.5px]" style="color: var(--text-muted);">Sin publicaciones registradas.</p>') + '</section>';
     } else if (casoSub === 'archivos') {
       cuerpo = '<div class="flex flex-wrap items-center gap-2">' +

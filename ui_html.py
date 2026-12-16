@@ -62,6 +62,35 @@ def _novedad_en_rango(fecha_iso, hoy=None):
     return 0 <= diferencia <= 3
 
 
+_CAMPOS_VERIF_PUBLICACION = ("fase", "despacho_confirmado", "radicado_completo", "verificado_en")
+
+
+def _es_publicacion_sin_verificar_despacho(item):
+    """Indica si una publicación visible carece de trazabilidad o confirmación de despacho."""
+    if not isinstance(item, dict):
+        return True
+    return not all(k in item for k in _CAMPOS_VERIF_PUBLICACION) or item.get("despacho_confirmado") is False
+
+
+def _formatear_publicacion_visible_ui(item):
+    """Prepara una publicación visible para la UI marcando entradas antiguas sin verificar despacho."""
+    sin_verificar = _es_publicacion_sin_verificar_despacho(item)
+    vigente = item.get("vigente") is not False
+    fecha_txt = _fecha_es(str(item.get("fecha") or item.get("fecha_iso") or "")[:10])
+    return {
+        "titulo": str(item.get("archivo") or item.get("descripcion") or "Publicación procesal"),
+        "fecha": fecha_txt,
+        "vigente": vigente,
+        "fase": str(item.get("fase") or ""),
+        "despachoConfirmado": False if sin_verificar else bool(item.get("despacho_confirmado")),
+        "radicadoCompleto": bool(item.get("radicado_completo")),
+        "verificadoEn": str(item.get("verificado_en") or ""),
+        "sinVerificarDespacho": sin_verificar,
+        "estadoEtiqueta": "sin verificar despacho" if sin_verificar else ("Vigente" if vigente else "Histórico"),
+        "tono": "gris" if sin_verificar else "normal",
+    }
+
+
 def _resumen_rama_proceso(proceso):
     """Resume la consulta actual sin confundir publicaciones visibles con actuaciones."""
     estado = str(proceso.get("estado_consulta") or "")
@@ -124,6 +153,7 @@ def _resumen_rama_proceso(proceso):
             "numeroEstado": str(visible.get("numero_estado") or "").strip(),
             "fechaDetectada": fecha_det if _fecha_iso_valida(fecha_det) else "",
             "fechaPublicacionConocida": bool(fecha_valida),
+            "sinVerificarDespacho": _es_publicacion_sin_verificar_despacho(visible),
         }
     return {
         "actuacion": "Sin actuaciones registradas",
@@ -808,12 +838,9 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 "alertas_terminos": _als_proc,
                 "alertaTexto": _als_proc[0]["etiqueta"] if _als_proc else "",
                 "carpetaProbatoria": _carp_info,
+                "sinVerificarDespacho": bool(resumen_rama.get("sinVerificarDespacho")),
                 "publicacionesHistoricas": [
-                    {
-                        "titulo": str(item.get("archivo") or item.get("descripcion") or "Publicación procesal"),
-                        "fecha": _fecha_es(str(item.get("fecha") or item.get("fecha_iso") or "")[:10]),
-                        "vigente": item.get("vigente") is not False,
-                    }
+                    _formatear_publicacion_visible_ui(item)
                     for item in (base_vr.get(crudo, p).get("ultimas_publicaciones_visibles") or [])
                     if isinstance(item, dict)
                 ],
