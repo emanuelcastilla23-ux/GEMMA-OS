@@ -65,6 +65,22 @@ class _MockRetryHandler(BaseHTTPRequestHandler):
         cur = int((qs.get("cur") or ["1"])[0])
         base = f"http://127.0.0.1:{self.server.server_port}/search"
 
+        if self.modo == "nombre_falla_despues_radicado":
+            if "Quintana" in q or "Izquierdo" in q:
+                self.send_response(503)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(b"<html><head><title>503 Service Unavailable</title></head><body>503 Service Unavailable</body></html>")
+                return
+            items = ""
+            if RAD_23 in q:
+                items = f'<li class="list-group-item"><a href="{base}#rad">AUTO RADICADO</a> Radicado {RAD_23} JORGE QUINTANA el día 09 Dic 2026</li>'
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(_pagina_html("Publicaciones", items, 1 if items else 0).encode("utf-8"))
+            return
+
         if self.modo == "fallo_mitad_luego_ok":
             if "2023-00411" in q:
                 if cur == 2:
@@ -233,6 +249,20 @@ print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
         self.assertTrue(datos["fases_truncadas"])
         self.assertTrue(any(f["fase"] == "corto" for f in datos["fases_error"]))
         self.assertTrue(any(t["fase"] == "corto" for t in datos["fases_truncadas"]))
+
+    def test_timeout_aislado_nombre_no_invalida_fases_de_radicado_en_auto(self):
+        codigo = f"""
+import json, revisar_rama
+proc = {{"radicado":"{RAD_23}", "nombre":"JORGE LUIS QUINTANA IZQUIERDO", "despacho":"JUZGADO 07 DE FAMILIA DE CARTAGENA", "formato":"auto"}}
+res = revisar_rama.consultar_todos([proc])
+print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
+"""
+        salida = self._correr_con_portal("nombre_falla_despues_radicado", codigo)
+        datos = json.loads(salida.splitlines()[-1])
+        self.assertEqual(datos["estado"], "ok_con_resultados")
+        self.assertEqual(datos["fases_error"], [])
+        self.assertIn("largo", datos["fases_verificadas"])
+        self.assertTrue(datos["metricas_fases"]["nombre"]["degradada"])
 
 
 if __name__ == "__main__":

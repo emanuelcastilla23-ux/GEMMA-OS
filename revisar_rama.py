@@ -288,6 +288,19 @@ def tokens_partes(proc):
     return tokens_nombre(campos)
 
 
+def tokens_parte_principal(proc):
+    """Tokens exactos de la parte principal registrada para el proceso."""
+    proc = proc or {}
+    for campo in ("parte_principal", "demandante", "nombre", "partes"):
+        valor = proc.get(campo)
+        if valor:
+            texto = re.split(r"\b(?:contra|vs\.?|versus)\b", str(valor), maxsplit=1, flags=re.I)[0]
+            tokens = tokens_nombre(texto)
+            if tokens:
+                return tokens
+    return []
+
+
 def perfil_despacho(proc):
     """Extrae código de 12 dígitos, ciudad/depto, entidad/corporación, especialidad y número de despacho."""
     proc = proc or {}
@@ -329,6 +342,16 @@ def perfil_despacho(proc):
             especialidades.add(e)
     m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", desp)
     num_juzgado = int(m_num.group(1)) if m_num else None
+    if num_juzgado is None:
+        ordinales = {"primer": 1, "primero": 1, "primera": 1, "segundo": 2, "segunda": 2,
+                     "tercer": 3, "tercero": 3, "tercera": 3, "cuarto": 4, "cuarta": 4,
+                     "quinto": 5, "quinta": 5, "sexto": 6, "sexta": 6, "septimo": 7,
+                     "septima": 7, "octavo": 8, "octava": 8, "noveno": 9, "novena": 9,
+                     "decimo": 10, "decima": 10}
+        m_ord = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+(primer\w*|segund\w*|tercer\w*|cuart\w*|quint\w*|sext\w*|septim\w*|octav\w*|noven\w*|decim\w*)", desp)
+        if m_ord:
+            num_juzgado = ordinales.get(m_ord.group(1))
+    jerarquias = {j for j in ("municipal", "circuito") if re.search(rf"\b{j}\b", desp)}
     return {
         "cod12": cod12,
         "ciudades": ciudades,
@@ -336,7 +359,42 @@ def perfil_despacho(proc):
         "especialidades": especialidades,
         "corporaciones": corporaciones,
         "num_juzgado": num_juzgado,
+        "jerarquias": jerarquias,
+        "registrado": bool(desp),
     }
+
+
+def _coincide_despacho_exacto(txt_norm, txt_dig, perfil):
+    """Exige identidad del despacho cuando una coincidencia solo depende del nombre."""
+    if perfil.get("cod12") and perfil["cod12"] in txt_dig:
+        return True
+    if not perfil.get("registrado"):
+        return False
+    ciudades = perfil.get("ciudades") or set()
+    corporaciones = perfil.get("corporaciones") or set()
+    if ciudades and not any(re.search(rf"\b{re.escape(c)}\b", txt_norm) for c in ciudades):
+        return False
+    if corporaciones and not any(re.search(rf"\b{re.escape(c)}\b", txt_norm) for c in corporaciones):
+        return False
+    if not ciudades and not corporaciones:
+        return False
+    especialidades = perfil.get("especialidades") or set()
+    if especialidades and not any(re.search(rf"\b{re.escape(e)}\b", txt_norm) for e in especialidades):
+        return False
+    jerarquias = perfil.get("jerarquias") or set()
+    if jerarquias and not all(re.search(rf"\b{re.escape(j)}\b", txt_norm) for j in jerarquias):
+        return False
+    numero = perfil.get("num_juzgado")
+    if numero is None:
+        return False
+    m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", txt_norm)
+    if m_num:
+        return int(m_num.group(1)) == numero
+    ordinales = {1: "primer(?:o|a)?", 2: "segund(?:o|a)?", 3: "tercer(?:o|a)?", 4: "cuart(?:o|a)?",
+                 5: "quint(?:o|a)?", 6: "sext(?:o|a)?", 7: "septim(?:o|a)?", 8: "octav(?:o|a)?",
+                 9: "noven(?:o|a)?", 10: "decim(?:o|a)?"}
+    palabra = ordinales.get(numero)
+    return bool(palabra and re.search(rf"(?:juzgado|sala|seccion|subseccion|despacho)\s+{palabra}\b", txt_norm))
 
 
 def _tiene_conflicto_despacho(txt_norm, txt_dig, perfil):
@@ -419,9 +477,10 @@ def elegir_por_corto(items, ntok=None, formato="auto", proc=None):
 
 
 def filtrar_por_nombre(items, proc):
-    """Separa coincidencias por nombre en confirmadas (con radicado o despacho exacto) y posibles."""
-    toks = tokens_partes(proc or {})
+    """Mantiene confirmaciones con radicado y filtra homónimos de la fase por nombre."""
+    toks = tokens_parte_principal(proc or {})
     perfil = perfil_despacho(proc)
+    despacho_registrado = perfil.get("registrado", False)
     confirmados, posibles = [], []
     for it in items or []:
         txt_norm = _norm((it.get("titulo") or "") + " " + (it.get("texto") or ""))
@@ -431,15 +490,33 @@ def filtrar_por_nombre(items, proc):
             continue
         if _tiene_conflicto_despacho(txt_norm, txt_dig, perfil):
             continue
-        hits = sum(1 for t in toks if t in txt_norm) if toks else int(it.get("hits", 0))
+        hits_legacy = sum(1 for t in tokens_partes(proc or {}) if t in txt_norm) if proc else int(it.get("hits", 0))
         desp_ok = _coincide_despacho(txt_norm, txt_dig, perfil)
-        if it.get("tiene_rad") and (hits >= 1 or desp_ok):
-            confirmados.append(it)
-        elif hits >= 2 and desp_ok:
-            confirmados.append(it)
-        elif hits >= min(2, max(1, len(toks))):
-            posibles.append(it)
+        if it.get("tiene_rad"):
+            if hits_legacy >= 1 or desp_ok:
+                confirmados.append(it)
+            continue
+        tokens_resultado = set(re.findall(r"[a-z0-9]+", txt_norm))
+        hits = sum(1 for t in toks if t in tokens_resultado)
+        if despacho_registrado:
+            if _coincide_despacho_exacto(txt_norm, txt_dig, perfil) and hits >= 2:
+                posibles.append(it)
+        else:
+            minimo = 2 if len(toks) == 2 else 3
+            if len(toks) >= 2 and hits >= minimo:
+                posibles.append(it)
     return confirmados, posibles
+
+
+def _puede_degradar_error_nombre(proc, fases_plan, fases_verificadas, fases_error):
+    """Solo degrada nombre en auto si todas las fases de radicado terminaron bien."""
+    if str((proc or {}).get("formato", "auto")).strip().lower() != "auto":
+        return False
+    radicado_fases = [f for f in (fases_plan or []) if f in ("largo", "corto")]
+    if not radicado_fases or not all(f in (fases_verificadas or []) for f in radicado_fases):
+        return False
+    errores = {f for f, _ in (fases_error or [])}
+    return not any(f in errores for f in radicado_fases)
 
 
 def planificar_fases(proc):
@@ -1253,6 +1330,22 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                 lambda: lanzar_intento() if st.get("token") == tok and not st.get("listo") else None,
             )
         else:
+            fase = fase_actual()
+            proc_actual = procesos[st["idx"]]
+            if fase == "nombre" and _puede_degradar_error_nombre(
+                proc_actual, st["fases_plan"], st["fases_verificadas"], st["fases_error"]
+            ):
+                parciales = _fusionar_items(st.get("items_fase", []), st.get("items_query_actual", []))
+                con_rad, posibles = filtrar_por_nombre(parciales, proc_actual)
+                st["confirmados"] = _fusionar_items(st["confirmados"], con_rad)
+                st["posibles"] = _fusionar_items(st["posibles"], posibles)
+                st["metricas_fases"]["nombre"] = {
+                    "degradada": True,
+                    "motivo": f"{motivo} tras 3 intentos; fases de radicado verificadas.",
+                }
+                st["items_query_actual"] = []
+                avanzar_fase()
+                return
             st["items_query_actual"] = []
             if st["es_rescate"]:
                 st.setdefault("errores_rescate_fase", []).append(f"{st['query_actual']}: {motivo} tras 3 intentos.")
