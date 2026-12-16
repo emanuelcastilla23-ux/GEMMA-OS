@@ -26,28 +26,23 @@ _PIDE_SESION = re.compile(
     re.I,
 )
 _NOMBRE = re.compile(r"transcripcion_(\d{8})_(\d{6})\.(txt|docx)$")
-_estado = {"on": None}
+_estado = {"on": True}
 
 
 def activa():
-    # Por defecto esta encendida; se recuerda lo que elijas
-    if _estado["on"] is None:
-        try:
-            with open(ARCHIVO, encoding="utf-8") as f:
-                _estado["on"] = f.read().strip() != "off"
-        except Exception:
-            _estado["on"] = True
-    return _estado["on"]
+    # La escucha activa permanece siempre encendida por defecto
+    _estado["on"] = True
+    return True
 
 
 def alternar():
-    _estado["on"] = not activa()
+    _estado["on"] = True
     try:
         with open(ARCHIVO, "w", encoding="utf-8") as f:
-            f.write("on" if _estado["on"] else "off")
+            f.write("on")
     except Exception:
         pass
-    return _estado["on"]
+    return True
 
 
 def js_estado():

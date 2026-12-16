@@ -319,8 +319,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             "fuente": self.system_mode.currentData(),
             "mensajes": self._mensajes_js(),
         })
-        for nombre, boton in (("active", self.active_button), ("voice", self.voice_button), ("companion", self.companion_button)):
+        for nombre, boton in (("voice", self.voice_button), ("companion", self.companion_button)):
             self._js_estado("setControl", nombre, boton.isChecked())
+        self.set_control("active", True)
+        self._js_estado("setControl", "active", True)
         self._js_estado("setMira", self.mira_button.text())
         self._js_estado("setListening", self.mic_button.isChecked())
 
@@ -351,7 +353,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             elif accion == "razon":
                 self._ciclar_razonamiento()
             elif accion == "ctl":
-                self._control(str(d.get("n", "")))
+                self._control(str(d.get("n", "")), d)
             elif accion == "fuente":
                 indice = self.system_mode.findData(d.get("v"))
                 if indice >= 0 and indice != self.system_mode.currentIndex():
@@ -432,9 +434,24 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             print("[ui_html] error en '%s': %s" % (accion, error), flush=True)
             self._js("toast", "No pude completar la acción (%s)" % accion, "accent")
 
-    def _control(self, nombre):
+    def _control(self, nombre, datos=None):
         if nombre == "listen":
-            self._call("listen", self.system_mode.currentData())
+            modo_req = (datos or {}).get("modo") if isinstance(datos, dict) else None
+            if modo_req:
+                indice = self.system_mode.findData(modo_req)
+                if indice >= 0 and indice != self.system_mode.currentIndex():
+                    self.system_mode.setCurrentIndex(indice)
+            self._call("listen", modo_req or self.system_mode.currentData())
+        elif nombre == "listen_start":
+            modo_req = ((datos or {}).get("modo") if isinstance(datos, dict) else None) or self.system_mode.currentData()
+            indice = self.system_mode.findData(modo_req)
+            if indice >= 0 and indice != self.system_mode.currentIndex():
+                self.system_mode.setCurrentIndex(indice)
+            if not self.mic_button.isChecked():
+                self._call("listen", modo_req)
+        elif nombre == "listen_stop":
+            if self.mic_button.isChecked():
+                self._call("listen", self.system_mode.currentData())
         elif nombre == "paste":
             self._call("paste")
             self._push_adjuntos()
