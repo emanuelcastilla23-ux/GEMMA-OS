@@ -1103,11 +1103,57 @@ def _http_get_bytes(
     ) from ultimo_exc
 
 
+def _registrar_ocr_pendiente_bitacora(
+    nombre_doc,
+    motivo,
+    paginas,
+    max_paginas,
+    max_segundos,
+    *,
+    enlace="",
+    radicado="",
+    ruta_bitacora=None,
+):
+    """Registra en la bitácora cuando se omite el OCR de un PDF por tamaño o tiempo agotado."""
+    ctx = {
+        "documento": str(nombre_doc or "").strip(),
+        "motivo": str(motivo or "tamano").strip(),
+        "paginas": int(paginas or 0),
+        "max_paginas": int(max_paginas or 0),
+        "max_segundos": int(max_segundos or 0),
+    }
+    if enlace:
+        ctx["enlace"] = str(enlace).strip()
+    if radicado:
+        ctx["radicado"] = str(radicado).strip()
+    msg = (
+        f"OCR pendiente (omitido en ciclo) | doc={ctx['documento']} | motivo={ctx['motivo']} | "
+        f"paginas={ctx['paginas']} | tope_paginas={ctx['max_paginas']} | tope_segundos={ctx['max_segundos']}"
+    )
+    try:
+        bitacora_ejecucion.registrar(
+            "WARN",
+            "revisar_rama",
+            msg,
+            evento="ocr_pendiente",
+            contexto=ctx,
+            ruta=ruta_bitacora,
+        )
+    except Exception:
+        pass
+    return ctx
+
+
 def _extraer_texto_pdf_bytes(raw_bytes):
     if not raw_bytes:
         return ""
     import ocr_pdf_rama
-    return ocr_pdf_rama.leer_texto_pdf(raw_bytes)
+    return ocr_pdf_rama.leer_texto_pdf(
+        raw_bytes,
+        max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+        max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+        saltar_si_excede_paginas=True,
+    )
 
 
 def _extraer_ventana_coincidencia(texto, rad, nombre=""):
@@ -1422,6 +1468,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
     docs_revisados = 0
     pdfs_estado_leidos = 0
     pdfs_ocr_aplicados = 0
+    pdfs_ocr_pendientes = []
     pdfs_escaneados_sin_texto = 0
     with _LOCK_CACHE_PORTAL:
         cache_pdfs = cache_portal.setdefault("pdfs", {})
@@ -1475,6 +1522,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                 if en_cache:
                     txt_pdf = txt_cached
                 else:
+                    ocr_pendiente_doc = False
                     try:
                         import ocr_pdf_rama
                         raw_pdf = _http_get_bytes(
@@ -1482,14 +1530,41 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                         )
                         with _LOCK_CACHE_PORTAL:
                             cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
-                        info_pdf = ocr_pdf_rama.extraer_texto_pdf(raw_pdf)
+                        info_pdf = ocr_pdf_rama.extraer_texto_pdf(
+                            raw_pdf,
+                            max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                            max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                            saltar_si_excede_paginas=True,
+                        )
                         txt_pdf = info_pdf.get("texto") or ""
                         if info_pdf.get("ocr_aplicado"):
                             pdfs_ocr_aplicados += 1
+                        if info_pdf.get("ocr_pendiente"):
+                            ocr_pendiente_doc = True
+                            motivo_ocr = info_pdf.get("ocr_omitido_motivo") or "tamano"
+                            pags_doc = int(info_pdf.get("paginas") or 0)
+                            pdfs_ocr_pendientes.append(
+                                {
+                                    "titulo": nombre_doc,
+                                    "enlace": href_abs,
+                                    "paginas": pags_doc,
+                                    "motivo": motivo_ocr,
+                                }
+                            )
+                            _registrar_ocr_pendiente_bitacora(
+                                nombre_doc,
+                                motivo_ocr,
+                                pags_doc,
+                                ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                                ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                                enlace=href_abs,
+                                radicado=rad,
+                            )
                     except Exception:
                         txt_pdf = ""
-                    with _LOCK_CACHE_PORTAL:
-                        cache_pdfs[href_abs] = txt_pdf
+                    if not ocr_pendiente_doc:
+                        with _LOCK_CACHE_PORTAL:
+                            cache_pdfs[href_abs] = txt_pdf
                 pdfs_estado_leidos += 1
                 if len((txt_pdf or "").strip()) < 25:
                     pdfs_escaneados_sin_texto += 1
@@ -1582,6 +1657,9 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
         if pdfs_escaneados_sin_texto and not hallado_en_tarjeta:
             pass
 
+    if pdfs_ocr_pendientes:
+        truncado = True
+        motivos_trunc.append(f"{len(pdfs_ocr_pendientes)} PDF(s) con OCR pendiente para paso aparte")
     if pdfs_escaneados_sin_texto > 0 and not confirmados:
         truncado = True
         motivos_trunc.append(f"{pdfs_escaneados_sin_texto} PDF(s) de estado escaneados sin texto seleccionable")
@@ -1612,6 +1690,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
         "docs_revisados": docs_revisados,
         "pdfs_estado_leidos": pdfs_estado_leidos,
         "pdfs_ocr_aplicados": pdfs_ocr_aplicados,
+        "pdfs_ocr_pendientes": pdfs_ocr_pendientes,
         "pdfs_escaneados_sin_texto": pdfs_escaneados_sin_texto,
         "paginas": paginas_leidas,
         "corte_fecha_seguro": corte_fecha_seguro,
@@ -1935,20 +2014,45 @@ def leer_estado_pdf_cacheado(origen_pdf, nombre_doc="", ruta_cache=None, lector_
             copia["numero_estado"] = _extraer_numero_estado("", nombre_doc=nombre_doc)
         return copia, True
 
+    ocr_pendiente_doc = False
+    ocr_omitido_motivo = ""
     if es_bytes:
         if lector_pdf is not None:
             res_lectura = lector_pdf(bytes(origen_pdf))
-            texto_pdf = res_lectura.get("texto", "") if isinstance(res_lectura, dict) else str(res_lectura or "")
+            if isinstance(res_lectura, dict):
+                texto_pdf = res_lectura.get("texto", "")
+                ocr_pendiente_doc = bool(res_lectura.get("ocr_pendiente"))
+                ocr_omitido_motivo = str(res_lectura.get("ocr_omitido_motivo") or "")
+            else:
+                texto_pdf = str(res_lectura or "")
         else:
             import ocr_pdf_rama
-            info_pdf = ocr_pdf_rama.extraer_texto_pdf(bytes(origen_pdf))
+            info_pdf = ocr_pdf_rama.extraer_texto_pdf(
+                bytes(origen_pdf),
+                max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                saltar_si_excede_paginas=True,
+            )
             texto_pdf = info_pdf.get("texto") or ""
+            if info_pdf.get("ocr_pendiente"):
+                ocr_pendiente_doc = True
+                ocr_omitido_motivo = str(info_pdf.get("ocr_omitido_motivo") or "tamano")
+                _registrar_ocr_pendiente_bitacora(
+                    nombre_doc,
+                    ocr_omitido_motivo,
+                    int(info_pdf.get("paginas") or 0),
+                    ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                    ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                )
     else:
         texto_pdf = str(origen_pdf)
 
     parsed = parsear_texto_estado_despacho(texto_pdf, nombre_doc=nombre_doc)
     parsed["sha256"] = digest
-    if len((texto_pdf or "").strip()) >= 20:
+    if ocr_pendiente_doc:
+        parsed["ocr_pendiente"] = True
+        parsed["ocr_omitido_motivo"] = ocr_omitido_motivo or "tamano"
+    elif len((texto_pdf or "").strip()) >= 20:
         with _LOCK_CACHE_PORTAL:
             entradas = _cargar_cache_estados_hash(ruta=ruta_cache)
             entradas[digest] = parsed

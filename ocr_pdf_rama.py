@@ -12,13 +12,17 @@ import io
 import os
 import re
 import shutil
+import subprocess
 import tempfile
+import time
 import warnings
 from functools import lru_cache
 
 import resiliencia
 
 MAX_PAGINAS_OCR_DEFECTO = 15
+MAX_PAGINAS_OCR_CICLO = 10
+MAX_SEGUNDOS_OCR_CICLO = 60
 MIN_CHARS_PAGINA_DEFECTO = 25
 
 
@@ -78,43 +82,86 @@ def _ocr_imagen(ruta_png, bin_tesseract, idioma, timeout=30):
     return ""
 
 
-def _extraer_con_pymupdf(origen, es_bytes, max_paginas_ocr, dpi, min_chars_pagina, habilitar_ocr):
+def _extraer_con_pymupdf(
+    origen,
+    es_bytes,
+    max_paginas_ocr,
+    dpi,
+    min_chars_pagina,
+    habilitar_ocr,
+    max_segundos_ocr=None,
+    saltar_si_excede_paginas=False,
+):
     mod = _importar_pymupdf()
     if mod is None:
         return None
     doc = mod.open(stream=origen, filetype="pdf") if es_bytes else mod.open(origen)
     try:
         total = len(doc)
-        partes = []
+        textos_por_pag = {}
+        indices_ocr = []
         pags_embebido = 0
         pags_ocr = 0
-        bin_tess = shutil.which("tesseract") if habilitar_ocr else None
-        idioma = _idioma_tesseract(bin_tess) if bin_tess else None
+        ocr_pendiente = False
+        ocr_omitido_motivo = ""
 
-        with tempfile.TemporaryDirectory(prefix="gemma_ocr_") as tmp_dir:
-            for idx in range(total):
-                pg = doc[idx]
-                txt_emb = (pg.get_text("text") or "").strip()
-                if len(txt_emb) >= min_chars_pagina:
-                    pags_embebido += 1
-                    partes.append(txt_emb)
-                    continue
+        for idx in range(total):
+            txt_emb = (doc[idx].get_text("text") or "").strip()
+            textos_por_pag[idx] = txt_emb
+            if len(txt_emb) >= min_chars_pagina:
+                pags_embebido += 1
+            else:
+                indices_ocr.append(idx)
 
-                txt_ocr = ""
-                if bin_tess and idioma and pags_ocr < max_paginas_ocr:
-                    img_path = os.path.join(tmp_dir, f"pag_{idx + 1}.png")
-                    try:
-                        pg.get_pixmap(dpi=dpi).save(img_path)
-                        txt_ocr = _ocr_imagen(img_path, bin_tess, idioma)
-                    except Exception:
-                        txt_ocr = ""
-                    if txt_ocr:
-                        pags_ocr += 1
-                        partes.append(txt_ocr)
-                        continue
+        if indices_ocr and habilitar_ocr:
+            if saltar_si_excede_paginas and total > max_paginas_ocr:
+                ocr_pendiente = True
+                ocr_omitido_motivo = "tamano"
+            else:
+                bin_tess = shutil.which("tesseract")
+                idioma = _idioma_tesseract(bin_tess) if bin_tess else None
+                deadline = (
+                    time.monotonic() + max(0.0, float(max_segundos_ocr))
+                    if max_segundos_ocr is not None
+                    else None
+                )
+                if bin_tess and idioma:
+                    with tempfile.TemporaryDirectory(prefix="gemma_ocr_") as tmp_dir:
+                        for idx in indices_ocr:
+                            if pags_ocr >= max_paginas_ocr:
+                                if saltar_si_excede_paginas:
+                                    ocr_pendiente = True
+                                    ocr_omitido_motivo = "tamano"
+                                break
+                            if deadline is not None:
+                                restante = deadline - time.monotonic()
+                                if restante <= 0:
+                                    ocr_pendiente = True
+                                    ocr_omitido_motivo = "tiempo"
+                                    break
+                                timeout_pg = min(30.0, restante)
+                            else:
+                                timeout_pg = 30.0
 
-                if txt_emb:
-                    partes.append(txt_emb)
+                            img_path = os.path.join(tmp_dir, f"pag_{idx + 1}.png")
+                            try:
+                                doc[idx].get_pixmap(dpi=dpi).save(img_path)
+                                txt_ocr = _ocr_imagen(img_path, bin_tess, idioma, timeout=timeout_pg)
+                            except (TimeoutError, subprocess.TimeoutExpired):
+                                ocr_pendiente = True
+                                ocr_omitido_motivo = "tiempo"
+                                break
+                            except Exception:
+                                txt_ocr = ""
+                            if txt_ocr:
+                                pags_ocr += 1
+                                textos_por_pag[idx] = txt_ocr
+                            if deadline is not None and time.monotonic() >= deadline:
+                                ocr_pendiente = True
+                                ocr_omitido_motivo = "tiempo"
+                                break
+
+        partes = [textos_por_pag[idx] for idx in range(total) if textos_por_pag.get(idx)]
     finally:
         try:
             doc.close()
@@ -139,10 +186,46 @@ def _extraer_con_pymupdf(origen, es_bytes, max_paginas_ocr, dpi, min_chars_pagin
         "ocr_aplicado": pags_ocr > 0,
         "es_escaneado": (total > 0 and pags_embebido == 0),
         "metodo": metodo,
+        "ocr_pendiente": ocr_pendiente,
+        "ocr_omitido_motivo": ocr_omitido_motivo,
     }
 
 
-def _extraer_con_herramientas_cli(origen, es_bytes, max_paginas_ocr, dpi, min_chars_pagina, habilitar_ocr):
+def _contar_paginas_cli(origen, es_bytes, ruta_pdf):
+    for mod_name in ("pypdf", "PyPDF2"):
+        try:
+            mod = __import__(mod_name)
+            reader = mod.PdfReader(io.BytesIO(origen) if es_bytes else ruta_pdf)
+            return len(reader.pages)
+        except Exception:
+            pass
+    if shutil.which("pdfinfo"):
+        try:
+            r = resiliencia.ejecutar_proceso_auxiliar(
+                ["pdfinfo", ruta_pdf],
+                timeout=10,
+                servicio="ocr_poppler",
+                operacion="pdfinfo",
+            )
+            if r.returncode == 0:
+                m = re.search(r"^Pages:\s*(\d+)", r.stdout or "", re.MULTILINE)
+                if m:
+                    return int(m.group(1))
+        except Exception:
+            pass
+    return 0
+
+
+def _extraer_con_herramientas_cli(
+    origen,
+    es_bytes,
+    max_paginas_ocr,
+    dpi,
+    min_chars_pagina,
+    habilitar_ocr,
+    max_segundos_ocr=None,
+    saltar_si_excede_paginas=False,
+):
     with tempfile.TemporaryDirectory(prefix="gemma_pdf_cli_") as tmp_dir:
         if es_bytes:
             ruta_pdf = os.path.join(tmp_dir, "doc.pdf")
@@ -186,6 +269,24 @@ def _extraer_con_herramientas_cli(origen, es_bytes, max_paginas_ocr, dpi, min_ch
                 "ocr_aplicado": False,
                 "es_escaneado": False,
                 "metodo": "embebido",
+                "ocr_pendiente": False,
+                "ocr_omitido_motivo": "",
+            }
+
+        total_cli = _contar_paginas_cli(origen, es_bytes, ruta_pdf) if habilitar_ocr else 0
+        ocr_pendiente = False
+        ocr_omitido_motivo = ""
+        if habilitar_ocr and saltar_si_excede_paginas and total_cli > max_paginas_ocr:
+            return {
+                "texto": texto,
+                "paginas": total_cli,
+                "paginas_embebido": 0,
+                "paginas_ocr": 0,
+                "ocr_aplicado": False,
+                "es_escaneado": True,
+                "metodo": "sin_texto",
+                "ocr_pendiente": True,
+                "ocr_omitido_motivo": "tamano",
             }
 
         pags_ocr = 0
@@ -193,34 +294,70 @@ def _extraer_con_herramientas_cli(origen, es_bytes, max_paginas_ocr, dpi, min_ch
         bin_tess = shutil.which("tesseract") if habilitar_ocr else None
         bin_ppm = shutil.which("pdftoppm") if habilitar_ocr else None
         idioma = _idioma_tesseract(bin_tess) if bin_tess else None
+        deadline = (
+            time.monotonic() + max(0.0, float(max_segundos_ocr))
+            if max_segundos_ocr is not None
+            else None
+        )
         if bin_tess and bin_ppm and idioma:
             pref = os.path.join(tmp_dir, "pag")
             try:
-                resiliencia.ejecutar_proceso_auxiliar(
-                    ["pdftoppm", "-png", "-r", str(dpi), "-f", "1", "-l", str(max_paginas_ocr), ruta_pdf, pref],
-                    timeout=45,
-                    servicio="ocr_poppler",
-                    operacion="pdftoppm",
-                    text=False,
-                )
-                for fn in sorted(os.listdir(tmp_dir)):
-                    if fn.startswith("pag") and fn.endswith(".png"):
-                        t_pg = _ocr_imagen(os.path.join(tmp_dir, fn), bin_tess, idioma)
+                if deadline is not None and deadline - time.monotonic() <= 0:
+                    ocr_pendiente = True
+                    ocr_omitido_motivo = "tiempo"
+                else:
+                    t_ppm = min(45.0, deadline - time.monotonic()) if deadline is not None else 45.0
+                    resiliencia.ejecutar_proceso_auxiliar(
+                        ["pdftoppm", "-png", "-r", str(dpi), "-f", "1", "-l", str(max_paginas_ocr), ruta_pdf, pref],
+                        timeout=t_ppm,
+                        servicio="ocr_poppler",
+                        operacion="pdftoppm",
+                        text=False,
+                    )
+                    for fn in sorted(os.listdir(tmp_dir)):
+                        if not (fn.startswith("pag") and fn.endswith(".png")):
+                            continue
+                        if deadline is not None:
+                            restante = deadline - time.monotonic()
+                            if restante <= 0:
+                                ocr_pendiente = True
+                                ocr_omitido_motivo = "tiempo"
+                                break
+                            timeout_pg = min(30.0, restante)
+                        else:
+                            timeout_pg = 30.0
+                        try:
+                            t_pg = _ocr_imagen(os.path.join(tmp_dir, fn), bin_tess, idioma, timeout=timeout_pg)
+                        except (TimeoutError, subprocess.TimeoutExpired):
+                            ocr_pendiente = True
+                            ocr_omitido_motivo = "tiempo"
+                            break
                         if t_pg:
                             pags_ocr += 1
                             partes_ocr.append(t_pg)
+                        if deadline is not None and time.monotonic() >= deadline:
+                            ocr_pendiente = True
+                            ocr_omitido_motivo = "tiempo"
+                            break
+            except (TimeoutError, subprocess.TimeoutExpired):
+                ocr_pendiente = True
+                ocr_omitido_motivo = "tiempo"
             except Exception:
-                pass
+                if deadline is not None and time.monotonic() >= deadline:
+                    ocr_pendiente = True
+                    ocr_omitido_motivo = "tiempo"
 
         texto_final = re.sub(r"\n{3,}", "\n\n", "\n\n".join(partes_ocr) or texto).strip()
         return {
             "texto": texto_final,
-            "paginas": max(1, pags_ocr) if texto_final else 0,
+            "paginas": total_cli or (max(1, pags_ocr) if texto_final else 0),
             "paginas_embebido": 0,
             "paginas_ocr": pags_ocr,
             "ocr_aplicado": pags_ocr > 0,
             "es_escaneado": True,
             "metodo": "ocr" if pags_ocr > 0 else "sin_texto",
+            "ocr_pendiente": ocr_pendiente,
+            "ocr_omitido_motivo": ocr_omitido_motivo,
         }
 
 
@@ -230,6 +367,8 @@ def extraer_texto_pdf(
     dpi=200,
     min_chars_pagina=MIN_CHARS_PAGINA_DEFECTO,
     habilitar_ocr=True,
+    max_segundos_ocr=None,
+    saltar_si_excede_paginas=False,
 ):
     """Extrae texto de un PDF (bytes o ruta) aplicando OCR automáticamente en páginas escaneadas."""
     if not origen_bytes_o_ruta:
@@ -241,6 +380,8 @@ def extraer_texto_pdf(
             "ocr_aplicado": False,
             "es_escaneado": False,
             "metodo": "sin_texto",
+            "ocr_pendiente": False,
+            "ocr_omitido_motivo": "",
         }
 
     es_bytes = isinstance(origen_bytes_o_ruta, (bytes, bytearray))
@@ -249,7 +390,14 @@ def extraer_texto_pdf(
     res = None
     try:
         res = _extraer_con_pymupdf(
-            origen, es_bytes, int(max_paginas_ocr), int(dpi), int(min_chars_pagina), bool(habilitar_ocr)
+            origen,
+            es_bytes,
+            int(max_paginas_ocr),
+            int(dpi),
+            int(min_chars_pagina),
+            bool(habilitar_ocr),
+            max_segundos_ocr=max_segundos_ocr,
+            saltar_si_excede_paginas=bool(saltar_si_excede_paginas),
         )
     except Exception:
         res = None
@@ -258,7 +406,14 @@ def extraer_texto_pdf(
         return res
 
     return _extraer_con_herramientas_cli(
-        origen, es_bytes, int(max_paginas_ocr), int(dpi), int(min_chars_pagina), bool(habilitar_ocr)
+        origen,
+        es_bytes,
+        int(max_paginas_ocr),
+        int(dpi),
+        int(min_chars_pagina),
+        bool(habilitar_ocr),
+        max_segundos_ocr=max_segundos_ocr,
+        saltar_si_excede_paginas=bool(saltar_si_excede_paginas),
     )
 
 
@@ -268,6 +423,8 @@ def leer_texto_pdf(
     dpi=200,
     min_chars_pagina=MIN_CHARS_PAGINA_DEFECTO,
     habilitar_ocr=True,
+    max_segundos_ocr=None,
+    saltar_si_excede_paginas=False,
 ):
     """Devuelve solo el texto extraído (con respaldo OCR si no hay texto embebido)."""
     return extraer_texto_pdf(
@@ -276,4 +433,6 @@ def leer_texto_pdf(
         dpi=dpi,
         min_chars_pagina=min_chars_pagina,
         habilitar_ocr=habilitar_ocr,
+        max_segundos_ocr=max_segundos_ocr,
+        saltar_si_excede_paginas=saltar_si_excede_paginas,
     )["texto"]
