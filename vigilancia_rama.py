@@ -8,6 +8,7 @@ import re
 import subprocess_compat as subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import zipfile
@@ -28,6 +29,9 @@ RUTA_ALERTA = os.path.join(BASE, "alerta_rama_pendiente.txt")
 RUTA_LOCK = os.path.join(BASE, ".vigilancia.lock")
 RUTA_CHAT_LOCK = os.path.join(BASE, ".vigilancia_chat.lock")
 CARPETA_INFORMES = plataforma.carpeta_asistente("Informes_Rama")
+
+ESPERAS_REINTENTO_CICLO_S = (120, 300)
+_LOCK_CICLO_MEMORIA = threading.Lock()
 
 MESES = [
     "enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -224,6 +228,14 @@ def _persistir_estado_vigilancia(estado):
             rad for rad in estado.get("radicados_pendientes", [])
             if re.sub(r"\D", "", str(rad)) in activos
         ]
+        resultado["radicados_no_confirmados"] = [
+            rad for rad in estado.get("radicados_no_confirmados", [])
+            if re.sub(r"\D", "", str(rad)) in activos
+        ]
+        resultado["procesos_no_confirmados"] = [
+            item for item in estado.get("procesos_no_confirmados", [])
+            if isinstance(item, dict) and re.sub(r"\D", "", str(item.get("radicado", ""))) in activos
+        ]
         resultado["descargas_pendientes"] = [
             pendiente for pendiente in estado.get("descargas_pendientes", [])
             if re.sub(r"\D", "", str(pendiente).split("|", 1)[0]) in activos
@@ -252,34 +264,128 @@ def _persistir_estado_vigilancia(estado):
     return resultado
 
 
-def ciclo_vigilancia(notificar=True, forzar_completo=False, solo_pendientes=False):
-    import plataforma
-    candado = open(RUTA_LOCK, "w", encoding="utf-8")
-    try:
-        plataforma.bloquear(candado, no_bloquear=True)
-    except (BlockingIOError, OSError):
-        candado.close()
-        if os.path.exists(RUTA_ESTADO):
-            try:
-                est_prev = json.load(open(RUTA_ESTADO, encoding="utf-8"))
-                est_prev["en_curso"] = True
-                return est_prev
-            except Exception:
-                pass
-        return {"revisar_ok": False, "en_curso": True, "hallazgos_nuevos": [], "resumen_excel": {"errores_portal": 0}}
-    try:
-        return _ciclo_vigilancia_bloqueado(
-            notificar=notificar, forzar_completo=forzar_completo, solo_pendientes=solo_pendientes
-        )
-    finally:
+def construir_procesos_no_confirmados(procesos):
+    """Extrae los procesos activos que quedaron sin confirmar (tras 3 fallos) con su nombre y desde cuándo no se verifican."""
+    salida = []
+    for p in procesos or []:
+        if not isinstance(p, dict) or p.get("activo", True) is False:
+            continue
+        if p.get("estado_consulta") != "error_portal":
+            continue
+        rad = str(p.get("radicado") or "").strip()
+        nom = str(p.get("nombre") or rad or "Proceso").strip()
+        desde = str(
+            p.get("sin_verificar_desde")
+            or p.get("ultima_verificacion")
+            or "sin verificación previa"
+        ).strip()
+        salida.append({
+            "radicado": rad,
+            "nombre": nom,
+            "sin_verificar_desde": desde,
+        })
+    return salida
+
+
+def formatear_alerta_no_confirmados(procesos_no_confirmados):
+    """Construye texto legible de alerta nombrando cada proceso no confirmado y desde cuándo no se verifica."""
+    items = [x for x in (procesos_no_confirmados or []) if isinstance(x, dict)]
+    if not items:
+        return ""
+    partes = [
+        f"{x.get('nombre') or x.get('radicado') or 'Proceso'} (no se verifica desde {x.get('sin_verificar_desde') or x.get('desde') or 'sin verificación previa'})"
+        for x in items
+    ]
+    if len(partes) == 1:
+        return f"Proceso sin confirmar: {partes[0]}"
+    return f"{len(partes)} procesos sin confirmar: " + "; ".join(partes)
+
+
+def _estado_ciclo_en_curso():
+    if os.path.exists(RUTA_ESTADO):
         try:
-            plataforma.desbloquear(candado)
+            with open(RUTA_ESTADO, encoding="utf-8") as f_est:
+                est_prev = json.load(f_est)
+            est_prev["en_curso"] = True
+            est_prev["omitido_por_ciclo_activo"] = True
+            return est_prev
         except Exception:
             pass
-        candado.close()
+    return {
+        "revisar_ok": False,
+        "en_curso": True,
+        "omitido_por_ciclo_activo": True,
+        "hallazgos_nuevos": [],
+        "resumen_excel": {"errores_portal": 0},
+    }
 
 
-def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pendientes=False):
+def ciclo_vigilancia(
+    notificar=True,
+    forzar_completo=False,
+    solo_pendientes=False,
+    esperas_reintento_ciclo=None,
+    sleep_fn=time.sleep,
+):
+    if not _LOCK_CICLO_MEMORIA.acquire(blocking=False):
+        return _estado_ciclo_en_curso()
+    candado = None
+    try:
+        candado = open(RUTA_LOCK, "a+", encoding="utf-8")
+        try:
+            plataforma.bloquear(candado, no_bloquear=True)
+        except (BlockingIOError, OSError):
+            candado.close()
+            candado = None
+            return _estado_ciclo_en_curso()
+        try:
+            candado.seek(0)
+            candado.truncate()
+            candado.write(json.dumps({"pid": os.getpid(), "inicio": datetime.now().isoformat()}))
+            candado.flush()
+        except Exception:
+            pass
+        return _ciclo_vigilancia_bloqueado(
+            notificar=notificar,
+            forzar_completo=forzar_completo,
+            solo_pendientes=solo_pendientes,
+            esperas_reintento_ciclo=esperas_reintento_ciclo,
+            sleep_fn=sleep_fn,
+        )
+    finally:
+        if candado is not None:
+            try:
+                plataforma.desbloquear(candado)
+            except Exception:
+                pass
+            candado.close()
+        _LOCK_CICLO_MEMORIA.release()
+
+
+def _radicados_con_reintento_ciclo(procesos):
+    return [
+        str(p.get("radicado") or "").strip()
+        for p in (procesos or [])
+        if isinstance(p, dict)
+        and p.get("activo", True) is not False
+        and str(p.get("radicado") or "").strip()
+        and (
+            p.get("estado_consulta") == "reintento_pendiente"
+            or (
+                p.get("estado_consulta") == "error_portal"
+                and int(p.get("fallos_consecutivos", 0) or 0) < 3
+            )
+        )
+    ]
+
+
+def _ciclo_vigilancia_bloqueado(
+    notificar=True,
+    forzar_completo=False,
+    solo_pendientes=False,
+    esperas_reintento_ciclo=None,
+    sleep_fn=time.sleep,
+):
     antes = _huella_procesos(cargar_procesos())
 
     # 1. Revisar publicaciones en el portal (completa o reanudando solo pendientes degradados)
@@ -287,6 +393,26 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
     ok_rev, salida_rev = _ejecutar_script("revisar_rama.py", args=args_rev, timeout=720)
 
     procesos_post_rev = cargar_procesos()
+
+    # Reintentos a los 2 y 5 minutos antes del siguiente ciclo para procesos que aún no completan 3 fallos
+    if esperas_reintento_ciclo is None:
+        esperas_ciclo = () if solo_pendientes else ESPERAS_REINTENTO_CICLO_S
+    else:
+        esperas_ciclo = tuple(float(x) for x in esperas_reintento_ciclo)
+
+    for espera_s in esperas_ciclo:
+        rads_reintento = _radicados_con_reintento_ciclo(procesos_post_rev)
+        if not rads_reintento and ok_rev:
+            break
+        if espera_s > 0:
+            sleep_fn(espera_s)
+        args_retry = ["--radicados", ",".join(rads_reintento)] if rads_reintento else ["--solo-pendientes"]
+        ok_rev_i, sal_rev_i = _ejecutar_script("revisar_rama.py", args=args_retry, timeout=720)
+        ok_rev = ok_rev_i
+        if sal_rev_i:
+            salida_rev = sal_rev_i
+        procesos_post_rev = cargar_procesos()
+
     despues = _huella_procesos(procesos_post_rev)
 
     proc_post_por_rad = {
@@ -324,6 +450,7 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
                 "fecha_publicacion_conocida": bool(fecha_pub),
                 "retraso_dias": retraso,
                 "titulo": titulo,
+                "tiene_providencia_suelta": it_match.get("tiene_providencia_suelta"),
             })
 
     # 2. Descargar PDFs para cada hallazgo nuevo + reanudar descargas que quedaron pendientes
@@ -334,7 +461,7 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
             r_p, f_p = item_p.split("|", 1)
             pend_desc_prev.append({"radicado": r_p, "fecha": f_p})
 
-    cola_descargas = list(hallazgos) + pend_desc_prev
+    cola_descargas = [h for h in hallazgos if h.get("tiene_providencia_suelta") is not False] + pend_desc_prev
     hubo_descargas = False
     ok_desc = True
     descargas_fallidas = []
@@ -351,7 +478,16 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
             token_d = f"{clave_d[0]}|{clave_d[1]}"
             consulta_d = f"Descarga el auto del radicado {clave_d[0]}" + (f" del {clave_d[1]}" if clave_d[1] else "")
             ok_i, sal_i = _ejecutar_script("descargar_rama.py", args=[consulta_d], timeout=320)
-            if ok_i:
+            es_sin_suelta = False
+            if sal_i:
+                try:
+                    pos_json = sal_i.find("{")
+                    if pos_json >= 0:
+                        obj_sal = json.loads(sal_i[pos_json:])
+                        es_sin_suelta = bool(isinstance(obj_sal, dict) and obj_sal.get("sin_providencia_suelta"))
+                except Exception:
+                    es_sin_suelta = "no tiene providencia suelta" in sal_i.lower()
+            if ok_i or es_sin_suelta:
                 descargas_ok.append(token_d)
             else:
                 ok_desc = False
@@ -379,8 +515,11 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
     rad_pendientes_portal = [
         str(p.get("radicado") or "").strip()
         for p in procesos_post_rev
-        if p.get("activo", True) is not False and p.get("estado_consulta") in ("error_portal", "revision_parcial")
+        if p.get("activo", True) is not False
+        and p.get("estado_consulta") in ("error_portal", "reintento_pendiente", "revision_parcial")
     ]
+    procesos_no_conf = construir_procesos_no_confirmados(procesos_post_rev)
+    radicados_no_conf = [x["radicado"] for x in procesos_no_conf]
     causa_real_ciclo = ""
     if not ok_rev:
         diag_rev = degradacion_servicios.diagnosticar_fallo_externo(
@@ -390,9 +529,10 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
     elif rad_pendientes_portal:
         det_p = next(
             (
-                p.get("detalle_estado")
+                (p.get("causa_degradacion") or p.get("detalle_estado"))
                 for p in procesos_post_rev
-                if str(p.get("radicado") or "").strip() in set(rad_pendientes_portal) and p.get("detalle_estado")
+                if str(p.get("radicado") or "").strip() in set(rad_pendientes_portal)
+                and (p.get("causa_degradacion") or p.get("detalle_estado"))
             ),
             "Consultas parciales o sin respuesta del portal.",
         )
@@ -410,6 +550,8 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
         "degradado": degradado_ciclo,
         "reanudable": bool(rad_pendientes_portal or descargas_fallidas or not ok_rev),
         "radicados_pendientes": rad_pendientes_portal,
+        "radicados_no_confirmados": radicados_no_conf,
+        "procesos_no_confirmados": procesos_no_conf,
         "descargas_pendientes": descargas_fallidas,
         "causa_real": causa_real_ciclo,
         "hallazgos_nuevos": hallazgos,
@@ -420,6 +562,8 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
     estado = _persistir_estado_vigilancia(estado)
     hallazgos = estado["hallazgos_nuevos"]
     alertas_terminos = estado["alertas_terminos"]
+    procesos_no_conf = estado.get("procesos_no_confirmados") or []
+    txt_no_conf = formatear_alerta_no_confirmados(procesos_no_conf)
     ruta_xlsx = estado["excel_generado"]
     total = estado["total_excel"]
     con_nov = estado["con_novedad_excel"]
@@ -455,6 +599,14 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
             "⚠️ Revisión parcial/incompleta en Rama Judicial (requiere verificación manual o ajuste de filtro):\n"
             + "\n".join(parciales_lineas)
         )
+    if procesos_no_conf:
+        no_conf_lineas = [
+            f"• {x['nombre']} (no se verifica desde {x['sin_verificar_desde']})"
+            for x in procesos_no_conf
+        ]
+        bloques_alerta.append(
+            "⚠️ Procesos sin confirmar en Rama Judicial:\n" + "\n".join(no_conf_lineas)
+        )
     if bloques_alerta:
         with open(RUTA_ALERTA, "w", encoding="utf-8") as f:
             f.write("\n\n".join(bloques_alerta))
@@ -466,13 +618,19 @@ def _ciclo_vigilancia_bloqueado(notificar=True, forzar_completo=False, solo_pend
             cuerpo.extend(["", "Términos procesales:", *alertas_terminos[:3]])
         if parciales_post:
             cuerpo.append(f"⚠️ Revisión parcial/incompleta en {len(parciales_post)} proceso(s): verificar manualmente.")
+        if txt_no_conf:
+            cuerpo.append(f"⚠️ {txt_no_conf}")
         _notificar_escritorio(titulo, "\n".join(cuerpo))
     elif notificar and parciales_post:
-        _notificar_escritorio(
-            "⚠️ Revisión parcial Rama Judicial",
+        cuerpo_parc = (
             f"{len(parciales_post)} proceso(s) con consulta truncada/incompleta (requiere verificación manual): "
-            + ", ".join(p.get("nombre", p.get("radicado", "")) for p in parciales_post[:3]),
+            + ", ".join(p.get("nombre", p.get("radicado", "")) for p in parciales_post[:3])
         )
+        if txt_no_conf:
+            cuerpo_parc += f"\n⚠️ {txt_no_conf}"
+        _notificar_escritorio("⚠️ Revisión parcial Rama Judicial", cuerpo_parc)
+    elif notificar and procesos_no_conf:
+        _notificar_escritorio("⚠️ Procesos sin confirmar en Rama Judicial", txt_no_conf)
     elif notificar and alertas_terminos:
         _notificar_escritorio("⏳ Términos Procesales", "\n".join(alertas_terminos[:2]))
     elif notificar and ruta_xlsx:
@@ -710,12 +868,22 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
             nov_txt = f"No (vigilado desde {desde})" if desde else "No"
 
         if estado_consulta == "error_portal":
-            estado_lbl = "CONSULTA NO CONFIRMADA (revisar)"
+            desde_no_verif = proc.get("sin_verificar_desde") or proc.get("ultima_verificacion") or "sin verificación previa"
+            estado_lbl = f"CONSULTA NO CONFIRMADA (desde {desde_no_verif})"
             st_estado = 9  # Rojo suave
             cnt_error_portal += 1
             explicacion = (
-                f"No se pudo confirmar la lectura de Publicaciones Procesales ({detalle_estado or 'sin detalle'}). "
-                f"Se conservan los datos históricos previos; no confirma ausencia de autos hoy."
+                f"No se pudo confirmar la lectura de Publicaciones Procesales tras 3 intentos (no se verifica desde {desde_no_verif}; "
+                f"{detalle_estado or 'sin detalle'}). Se conservan los datos históricos previos; no confirma ausencia de autos hoy."
+            )
+        elif estado_consulta == "reintento_pendiente":
+            intentos_f = int(proc.get("fallos_consecutivos", 1) or 1)
+            estado_lbl = f"REINTENTO EN CURSO ({intentos_f}/3)"
+            st_estado = 8  # Ámbar
+            cnt_pendientes += 1
+            explicacion = (
+                f"Intento {intentos_f}/3 con fallo temporal ({proc.get('causa_degradacion') or detalle_estado or 'sin respuesta'}); "
+                f"pendiente de reintento antes de marcar sin confirmar."
             )
         elif estado_consulta == "revision_parcial":
             estado_lbl = "REVISIÓN PARCIAL / INCOMPLETA (verificar manual)"
@@ -1151,6 +1319,7 @@ def _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, modo_nota=""
             n_docs = carp_al.get("total_documentos", 0)
             suf_c = f" | Carpeta probatoria ({n_docs} doc(s)): {ruta_c}" if ruta_c else ""
             lineas.append(f"  • {al.get('proceso', 'Proceso')} ({al.get('radicado', '')}): {etq_al}{suf_c}")
+    reintentos_pend = sum(1 for p in procesos if p.get("estado_consulta") == "reintento_pendiente")
     for p in procesos[:6]:
         nom = p.get("nombre", "Proceso")
         rad_p = str(p.get("radicado") or "").strip()
@@ -1165,7 +1334,16 @@ def _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, modo_nota=""
         )
         if ec == "error_portal":
             causa_p = p.get("causa_degradacion") or p.get("detalle_estado") or "portal sin respuesta"
-            lineas.append(f"  • {nom}: ⚠️ consulta no confirmada — {causa_p} (último registro conservado: {ult_txt}).{suf_carp_p}")
+            desde_p = p.get("sin_verificar_desde") or p.get("ultima_verificacion") or "sin verificación previa"
+            lineas.append(
+                f"  • {nom}: ⚠️ consulta no confirmada (no se verifica desde {desde_p}) — {causa_p} (último registro conservado: {ult_txt}).{suf_carp_p}"
+            )
+        elif ec == "reintento_pendiente":
+            causa_p = p.get("causa_degradacion") or p.get("detalle_estado") or "portal sin respuesta"
+            n_int = int(p.get("fallos_consecutivos", 1) or 1)
+            lineas.append(
+                f"  • {nom}: ⏳ reintento programado ({n_int}/3) — {causa_p} (último registro conservado: {ult_txt}).{suf_carp_p}"
+            )
         elif ec == "revision_parcial":
             det = p.get("detalle_estado") or "requiere verificación manual o ajuste de filtro"
             lineas.append(f"  • {nom}: ⚠️ REVISIÓN PARCIAL/INCOMPLETA — {det} (último registro: {ult_txt}).{suf_carp_p}")
@@ -1175,7 +1353,7 @@ def _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, modo_nota=""
             lineas.append(f"  • {nom}: 0 resultados indexados hoy (no garantiza ausencia de autos; último registro: {ult_txt}).{suf_carp_p}")
         else:
             lineas.append(f"  • {nom}: verificado — {ult_txt}.{suf_carp_p}")
-    if errores > 0 or parciales > 0:
+    if errores > 0 or parciales > 0 or reintentos_pend > 0:
         lineas.append(
             "⚠️ Modo degradado activo: el estado previo de tus procesos se conservó sin pérdidas. "
             "Di «reanuda pendientes de la rama» para reintentar únicamente los procesos que quedaron pendientes."
@@ -1249,7 +1427,12 @@ def interceptar_chat(texto):
             forzar_vivo=False,
         )
 
-    est = ciclo_vigilancia(notificar=False, forzar_completo=forzar_vivo, solo_pendientes=es_reanudacion)
+    est = ciclo_vigilancia(
+        notificar=False,
+        forzar_completo=forzar_vivo,
+        solo_pendientes=es_reanudacion,
+        esperas_reintento_ciclo=(),
+    )
     ruta_xlsx = est.get("excel_generado")
     total = est.get("total_excel", len(procesos))
     con_nov = est.get("con_novedad_excel", 0)

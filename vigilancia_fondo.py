@@ -44,6 +44,8 @@ def main():
         "reanudable": bool(est.get("reanudable", False)),
         "causa_real": str(est.get("causa_real") or "")[:320],
         "errores_portal": errores,
+        "radicados_no_confirmados": est.get("radicados_no_confirmados") or [],
+        "procesos_no_confirmados": est.get("procesos_no_confirmados") or [],
         "procesos_activos": int(est.get("procesos_activos", 0) or 0),
         "hallazgos": h,
         "detalle_error": str(est.get("detalle_error") or "")[:400],

@@ -240,6 +240,76 @@ def extraer_fecha_detectada(proc):
     return max(fechas) if fechas else ""
 
 
+def es_documento_estado_general(nombre_doc):
+    """Identifica planillas/estados generales del despacho (no providencias sueltas de un proceso)."""
+    u = _norm(nombre_doc)
+    if not u:
+        return False
+    return bool(
+        re.search(
+            r"(?<![A-Z0-9])(?:ESTADO|ESTADOS|TRASLADO|FIJACI[A-Z]*|EDICTO|LISTA|LISTADO|PLANILLA)(?![A-Z])",
+            u,
+        )
+    )
+
+
+def proceso_sin_providencia_suelta(proc, fecha_obj=""):
+    """Indica si el proceso o la publicación objetivo ya constan sin providencia suelta en el portal."""
+    if not isinstance(proc, dict):
+        return False, ""
+    if proc.get("tiene_providencia_suelta") is False or proc.get("providencia_suelta") is False:
+        return True, ""
+    fecha_norm = _validar_fecha_iso(fecha_obj)
+    fuentes = (
+        (proc.get("novedades") or [])
+        + (proc.get("historial_portal") or [])
+        + (proc.get("ultimas_publicaciones_visibles") or [])
+    )
+    candidatos = []
+    for item in fuentes:
+        if not isinstance(item, dict):
+            continue
+        f_it = _validar_fecha_iso(item.get("fecha_iso") or item.get("fecha"))
+        if fecha_norm and f_it and f_it != fecha_norm:
+            continue
+        if "tiene_providencia_suelta" in item:
+            candidatos.append(item)
+    if candidatos and all(it.get("tiene_providencia_suelta") is False for it in candidatos):
+        arch = str(candidatos[0].get("titulo") or candidatos[0].get("archivo") or "").strip()
+        return True, arch
+    return False, ""
+
+
+def mensaje_sin_providencia_suelta(proc, filtros=None, archivos_visibles=None, anotacion=""):
+    """Construye mensaje claro cuando el proceso no tiene providencia suelta publicada para descargar."""
+    flt = filtros or derivar_filtros(proc or {})
+    etq_proc = (
+        f"{flt['anio']}-{flt['consecutivo']}"
+        if flt.get("anio") and flt.get("consecutivo")
+        else str((proc or {}).get("radicado") or (proc or {}).get("nombre") or "este proceso").strip()
+    )
+    visibles = [str(x).strip() for x in (archivos_visibles or []) if str(x).strip()]
+    solo_estados = bool(visibles) and all(es_documento_estado_general(v) for v in visibles)
+    if solo_estados:
+        msg = (
+            f"El proceso {etq_proc} no tiene providencia suelta en esta publicación: "
+            f"el despacho solo subió el estado general ({', '.join(visibles[:5])}), sin adjuntar el auto por separado."
+        )
+    elif visibles:
+        msg = (
+            f"El proceso {etq_proc} no tiene providencia suelta adjunta en esta publicación del despacho "
+            f"(archivos publicados: {', '.join(visibles[:10])})."
+        )
+    else:
+        msg = (
+            f"El proceso {etq_proc} no tiene providencia suelta publicada en el portal; "
+            f"solo registra notificación en estado general sin auto adjunto por separado."
+        )
+    if anotacion:
+        msg += f" Anotación registrada en el estado: {anotacion}."
+    return msg
+
+
 def calcular_rango_busqueda_fechas(fecha_obj="", fecha_detectada=""):
     """Devuelve (fecha_ini_iso, fecha_fin_iso). Sin fecha_obj usa fecha_detectada hasta 7 días hábiles atrás."""
     f_obj = _validar_fecha_iso(fecha_obj)
@@ -423,11 +493,30 @@ JS_FILTER_DOCS = r"""(function(q) {
 })"""
 
 def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""):
-    log("Iniciando sesión de descarga en Publicaciones Procesales", nivel="INFO")
     filtros = derivar_filtros(proc)
     rad = filtros["radicado"]
-    os.makedirs(CARPETA_DESCARGAS, exist_ok=True)
     fecha_obj = _validar_fecha_iso(fecha_obj)
+    sin_suelta, arch_estado = proceso_sin_providencia_suelta(proc, fecha_obj=fecha_obj)
+    if sin_suelta:
+        msg_claro = mensaje_sin_providencia_suelta(
+            proc,
+            filtros=filtros,
+            archivos_visibles=[arch_estado] if arch_estado else None,
+        )
+        log(f"Sin providencia suelta para rad={rad}: {msg_claro}", nivel="INFO")
+        return {
+            "ok": False,
+            "sin_providencia_suelta": True,
+            "degradado": False,
+            "reanudable": False,
+            "radicado": rad,
+            "causa_real": msg_claro,
+            "mensaje": msg_claro,
+            "mensaje_usuario": msg_claro,
+        }
+
+    log("Iniciando sesión de descarga en Publicaciones Procesales", nivel="INFO")
+    os.makedirs(CARPETA_DESCARGAS, exist_ok=True)
     fecha_detectada = _validar_fecha_iso(fecha_detectada) or extraer_fecha_detectada(proc)
     log(f"Inicio incógnito | rad={rad} | fecha={fecha_obj} | detectada={fecha_detectada} | filtros={filtros}")
 
@@ -617,34 +706,44 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
             elif not docs:
                 terminar("Abrí el detalle de la publicación pero no aparecieron PDFs adjuntos.")
                 return
-            pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})" if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad) if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad)
-            ya_esta_auto = any(re.search(pat_rad, _norm(d["nombre"])) and not re.match(r"^\d+\s+ESTADO\b", _norm(d["nombre"])) for d in docs)
-            if not ya_esta_auto and not st["busqueda_interna_hecha"] and filtros["consecutivo"]:
-                st["busqueda_interna_hecha"] = True
-                st["docs_tabla"] = docs
-                log(f"Filtrando tabla interna por consecutivo {filtros['consecutivo']}...")
-                page.runJavaScript(
-                    f"{JS_FILTER_DOCS}({json.dumps(filtros['consecutivo'])})",
-                    lambda ok: QTimer.singleShot(2500 if ok else 300, lambda: recolectar_docs_detalle(0))
-                )
-                return
-            if not ya_esta_auto and st["busqueda_interna_hecha"] and not st.get("busqueda_nombre_hecha"):
-                ap_toks = [w for w in _norm(proc.get("nombre", "")).split() if len(w) >= 4]
-                if ap_toks:
-                    st["busqueda_nombre_hecha"] = True
-                    log(f"Filtrando tabla interna por apellido/parte {ap_toks[-1]}...")
+            pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})" if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad)
+            solo_estados_sin_paginar = (
+                bool(docs)
+                and len(docs) < 10
+                and all(es_documento_estado_general(d["nombre"]) for d in docs)
+                and not st["busqueda_interna_hecha"]
+            )
+            ya_esta_auto = any(
+                re.search(pat_rad, _norm(d["nombre"])) and not es_documento_estado_general(d["nombre"])
+                for d in docs
+            )
+            if not solo_estados_sin_paginar:
+                if not ya_esta_auto and not st["busqueda_interna_hecha"] and filtros["consecutivo"]:
+                    st["busqueda_interna_hecha"] = True
+                    st["docs_tabla"] = docs
+                    log(f"Filtrando tabla interna por consecutivo {filtros['consecutivo']}...")
                     page.runJavaScript(
-                        f"{JS_FILTER_DOCS}({json.dumps(ap_toks[-1])})",
+                        f"{JS_FILTER_DOCS}({json.dumps(filtros['consecutivo'])})",
                         lambda ok: QTimer.singleShot(2500 if ok else 300, lambda: recolectar_docs_detalle(0))
                     )
                     return
+                if not ya_esta_auto and st["busqueda_interna_hecha"] and not st.get("busqueda_nombre_hecha"):
+                    ap_toks = [w for w in _norm(proc.get("nombre", "")).split() if len(w) >= 4]
+                    if ap_toks:
+                        st["busqueda_nombre_hecha"] = True
+                        log(f"Filtrando tabla interna por apellido/parte {ap_toks[-1]}...")
+                        page.runJavaScript(
+                            f"{JS_FILTER_DOCS}({json.dumps(ap_toks[-1])})",
+                            lambda ok: QTimer.singleShot(2500 if ok else 300, lambda: recolectar_docs_detalle(0))
+                        )
+                        return
             vistos = {d["nombre"] for d in st["docs_tabla"]}
             for d in docs:
                 if d["nombre"] not in vistos:
                     st["docs_tabla"].append(d)
                     vistos.add(d["nombre"])
             log(f"Documentos recolectados ({len(st['docs_tabla'])}): {[d['nombre'] for d in st['docs_tabla']]}")
-            estado_doc = next((d for d in st["docs_tabla"] if re.search(r"\bestado\b", d["nombre"], re.I)), None)
+            estado_doc = next((d for d in st["docs_tabla"] if es_documento_estado_general(d["nombre"])), None)
             if estado_doc:
                 tmp_est = plataforma.tmp("estado_rama_tmp.pdf")
                 bajar_archivo(estado_doc["href"], tmp_est, lambda ok: procesar_estado_y_elegir_auto(tmp_est if ok else ""))
@@ -662,18 +761,30 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
                 return
             anotacion, fila = extraer_pista_desde_estado(txt_est, rad, proc.get("nombre", ""))
             log(f"Pista en tabla de estado: anotacion='{anotacion}' | fila='{fila[:140]}'")
+
+        nombres_visibles = [d["nombre"] for d in st["docs_tabla"]]
+        candidatos_sueltos = [d for d in st["docs_tabla"] if not es_documento_estado_general(d["nombre"])]
+        if not candidatos_sueltos:
+            st["sin_providencia_suelta"] = True
+            terminar(
+                mensaje_sin_providencia_suelta(
+                    proc,
+                    filtros=filtros,
+                    archivos_visibles=nombres_visibles,
+                    anotacion=anotacion,
+                )
+            )
+            return
+
         pistas = set(_norm(anotacion + " " + palabras_extra).split())
         pistas -= {"AUTO", "DE", "DEL", "LA", "EL", "LOS", "LAS", "POR", "CON", "PARA", "QUE", "DOCUMENTO", "DESCARGA", "RESUMEN"}
         apellidos = [w for w in _norm(proc.get("nombre", "")).split() if len(w) >= 4]
         pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})" if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad)
 
         mejor_doc, mejor_pts = None, -999
-        for d in st["docs_tabla"]:
+        for d in candidatos_sueltos:
             u = _norm(d["nombre"])
             pts = 0
-            es_lista_estado = bool(re.match(r"^\d+\s+ESTADO\b", u))
-            if es_lista_estado:
-                pts -= 100
             if re.search(pat_rad, u):
                 pts += 130
             if any(ap in u for ap in apellidos):
@@ -681,14 +792,21 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
             for p in pistas:
                 if len(p) >= 4 and p in u:
                     pts += 35
-            if "AUTO" in u and not es_lista_estado:
+            if "AUTO" in u:
                 pts += 15
             if pts > mejor_pts:
                 mejor_pts, mejor_doc = pts, d
 
         if not mejor_doc or mejor_pts < 40:
-            nombres_disp = ", ".join(d["nombre"] for d in st["docs_tabla"][:15])
-            terminar(f"No hallé un Auto individual para {filtros['anio']}-{filtros['consecutivo']}. Archivos visibles: {nombres_disp}")
+            st["sin_providencia_suelta"] = True
+            terminar(
+                mensaje_sin_providencia_suelta(
+                    proc,
+                    filtros=filtros,
+                    archivos_visibles=nombres_visibles,
+                    anotacion=anotacion,
+                )
+            )
             return
 
         fecha_tag = fecha_obj or "sin_fecha"
@@ -753,6 +871,19 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
         if st["resultado"]:
             degradacion_servicios.limpiar_checkpoint(f"descargar_rama:{rad}")
             res_final = st["resultado"]
+        elif st.get("sin_providencia_suelta"):
+            degradacion_servicios.limpiar_checkpoint(f"descargar_rama:{rad}")
+            motivo_claro = st["err"] or mensaje_sin_providencia_suelta(proc, filtros=filtros)
+            res_final = {
+                "ok": False,
+                "sin_providencia_suelta": True,
+                "degradado": False,
+                "reanudable": False,
+                "radicado": rad,
+                "causa_real": motivo_claro,
+                "mensaje": motivo_claro,
+                "mensaje_usuario": motivo_claro,
+            }
         else:
             motivo_err = st["err"] or "No se pudo completar la descarga."
             diag = degradacion_servicios.diagnosticar_fallo_externo(motivo_err, servicio="descarga")

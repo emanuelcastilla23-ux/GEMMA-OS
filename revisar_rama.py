@@ -1,3 +1,4 @@
+import bitacora_ejecucion
 import calendario_judicial
 import degradacion_servicios
 import plataforma
@@ -9,8 +10,11 @@ import json
 import os
 import re
 import sys
+import threading
+import time
 import unicodedata
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from html import unescape
 from urllib.parse import quote, urlencode, urljoin
@@ -18,7 +22,7 @@ from urllib.parse import quote, urlencode, urljoin
 if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtCore import QEventLoop, QTimer, QUrl
+from PySide6.QtCore import QEventLoop, QObject, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PySide6.QtWidgets import QApplication
@@ -27,7 +31,19 @@ import memoria_agente
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
+RUTA_LOCK_REVISION = os.path.join(BASE, ".revisar_rama.lock")
 URL_BUSQUEDA = os.environ.get("RAMA_URL_TEST") or "https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/search?q="
+
+TIMEOUT_MAX_PORTAL_S = 90
+ESPERAS_REINTENTO_S = (2.0, 5.0, 10.0)
+MAX_REINTENTOS_PORTAL = len(ESPERAS_REINTENTO_S)
+MAX_CONSULTAS_SIMULTANEAS = 2
+UMBRAL_FALLOS_SIN_CONFIRMAR = 3
+ENV_TIMEOUT_BUSQUEDA_MS = "GEMMA_RAMA_TIMEOUT_BUSQUEDA_MS"
+
+_LOCK_REVISION_MEMORIA = threading.Lock()
+_LOCK_CACHE_PORTAL = threading.Lock()
+_SEMAFORO_CONSULTAS_RAMA = threading.BoundedSemaphore(MAX_CONSULTAS_SIMULTANEAS)
 
 MESES = {
     "ene": 1, "jan": 1, "feb": 2, "mar": 3, "abr": 4, "apr": 4,
@@ -51,19 +67,98 @@ ENV_RETRY_MS = "GEMMA_RAMA_RETRY_MS"
 
 
 def _espera_reintento_ms(intento=1):
-    try:
-        val = int(os.environ.get(ENV_RETRY_MS, "") or 1500)
-    except ValueError:
-        val = 1500
-    base_s = max(0.02, val / 1000.0)
-    espera_s = resiliencia.calcular_backoff(
-        max(1, int(intento or 1)),
-        base_delay=base_s,
-        factor_backoff=2.0,
-        max_delay=max(base_s, 15.0),
-        jitter=0.0,
+    raw_override = os.environ.get(ENV_RETRY_MS, "").strip()
+    if raw_override:
+        try:
+            val = int(raw_override)
+        except ValueError:
+            val = 1500
+        base_s = max(0.02, val / 1000.0)
+        espera_s = resiliencia.calcular_backoff(
+            max(1, int(intento or 1)),
+            base_delay=base_s,
+            factor_backoff=2.0,
+            max_delay=max(base_s, 15.0),
+            jitter=0.0,
+        )
+        return max(20, int(round(espera_s * 1000)))
+    idx = min(max(1, int(intento or 1)), len(ESPERAS_REINTENTO_S)) - 1
+    return max(20, int(round(ESPERAS_REINTENTO_S[idx] * 1000)))
+
+
+def _timeout_busqueda_ms():
+    raw = os.environ.get(ENV_TIMEOUT_BUSQUEDA_MS, "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val > 0:
+                return max(50, val)
+        except ValueError:
+            pass
+    return int(TIMEOUT_MAX_PORTAL_S * 1000)
+
+
+def _ts_bitacora():
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def registrar_consulta_bitacora(
+    proceso,
+    fase,
+    inicio_ts,
+    fin_ts,
+    segundos,
+    resultado,
+    *,
+    radicado="",
+    nivel="INFO",
+    ruta_bitacora=None,
+):
+    """Registra cada consulta a la Rama en la bitácora con inicio, fin, segundos, proceso, fase y resultado."""
+    proc_txt = str(proceso or radicado or "proceso").strip()
+    fase_txt = str(fase or "").strip()
+    res_txt = str(resultado or "").strip()
+    dur = round(max(0.0, float(segundos or 0.0)), 3)
+    ini_txt = str(inicio_ts or fin_ts or _ts_bitacora())
+    fin_txt = str(fin_ts or _ts_bitacora())
+    ctx = {
+        "inicio": ini_txt,
+        "fin": fin_txt,
+        "segundos": dur,
+        "proceso": proc_txt,
+        "fase": fase_txt,
+        "resultado": res_txt,
+    }
+    if radicado:
+        ctx["radicado"] = str(radicado).strip()
+    msg = (
+        f"Consulta Rama | proceso={proc_txt} | fase={fase_txt} | "
+        f"inicio={ini_txt} | fin={fin_txt} | segundos={dur:.3f} | resultado={res_txt}"
     )
-    return max(20, int(round(espera_s * 1000)))
+    try:
+        bitacora_ejecucion.registrar(
+            nivel,
+            "revisar_rama",
+            msg,
+            evento="consulta_rama",
+            contexto=ctx,
+            ruta=ruta_bitacora,
+        )
+    except Exception:
+        pass
+    return ctx
+
+
+def _es_doc_estado_general(nombre_doc):
+    norm_doc = _norm(nombre_doc)
+    if not norm_doc:
+        return False
+    return bool(
+        re.search(
+            r"(?<![a-z0-9])(?:estado|estados|traslado|fijaci[a-z]*|edicto|lista|listado|planilla)(?![a-z])",
+            norm_doc,
+        )
+    )
 
 
 def reiniciar_estado_consulta_query(st):
@@ -800,16 +895,18 @@ def notificar_avatar(mensaje):
 
 
 def _destruir_webengine(page, profile, app):
-    """Destruye QWebEnginePage estrictamente antes que QWebEngineProfile para evitar fugas y avisos de QtWebEngine."""
-    try:
-        if page is not None and shiboken6.isValid(page):
-            try:
-                page.triggerAction(QWebEnginePage.WebAction.Stop)
-            except Exception:
-                pass
-            shiboken6.delete(page)
-    except Exception:
-        pass
+    """Destruye QWebEnginePage(s) estrictamente antes que QWebEngineProfile para evitar fugas y avisos de QtWebEngine."""
+    paginas = list(page) if isinstance(page, (list, tuple, set)) else [page]
+    for pg in paginas:
+        try:
+            if pg is not None and shiboken6.isValid(pg):
+                try:
+                    pg.triggerAction(QWebEnginePage.WebAction.Stop)
+                except Exception:
+                    pass
+                shiboken6.delete(pg)
+        except Exception:
+            pass
     try:
         if app is not None:
             app.sendPostedEvents(None, QEventLoop.ProcessEventsFlag.DeferredDeletion)
@@ -929,17 +1026,72 @@ def _crear_opener_portal():
     return opener
 
 
-def _http_get_bytes(opener, url, timeout=30, reintentos=2):
-    t_eff = resiliencia.validar_timeout(timeout, defecto=resiliencia.TIMEOUT_DEFECTO_PORTAL)
-    max_int = max(1, int(reintentos or 0) + 1)
-    return resiliencia.http_get_bytes(
-        url,
-        opener=opener,
-        timeout=t_eff,
+def _http_get_bytes(
+    opener,
+    url,
+    timeout=TIMEOUT_MAX_PORTAL_S,
+    reintentos=MAX_REINTENTOS_PORTAL,
+    esperas_reintento=ESPERAS_REINTENTO_S,
+    sleep_fn=time.sleep,
+):
+    t_eff = resiliencia.validar_timeout(timeout, defecto=float(TIMEOUT_MAX_PORTAL_S))
+    n_reintentos = max(0, int(MAX_REINTENTOS_PORTAL if reintentos is None else reintentos))
+    if esperas_reintento is None:
+        esperas = ESPERAS_REINTENTO_S
+    else:
+        esperas = tuple(max(0.0, float(x)) for x in esperas_reintento) or ESPERAS_REINTENTO_S
+    raw_override_ms = os.environ.get(ENV_RETRY_MS, "").strip()
+    if raw_override_ms and esperas_reintento is ESPERAS_REINTENTO_S and sleep_fn is time.sleep:
+        try:
+            base_override = max(0.02, int(raw_override_ms) / 1000.0)
+            esperas = tuple(round(base_override * (2 ** i), 4) for i in range(len(ESPERAS_REINTENTO_S)))
+        except ValueError:
+            pass
+
+    max_intentos = n_reintentos + 1
+    ultimo_exc = None
+    t0 = time.monotonic()
+    for intento in range(1, max_intentos + 1):
+        _SEMAFORO_CONSULTAS_RAMA.acquire()
+        try:
+            return resiliencia.http_get_bytes(
+                url,
+                opener=opener,
+                timeout=t_eff,
+                servicio="rama_portal",
+                operacion="portal_publicaciones_get",
+                max_intentos=1,
+            )
+        except BaseException as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            ultimo_exc = exc
+            es_trans = resiliencia.es_error_transitorio(exc)
+            if not es_trans or intento >= max_intentos:
+                break
+            espera_s = esperas[min(intento - 1, len(esperas) - 1)]
+        finally:
+            _SEMAFORO_CONSULTAS_RAMA.release()
+        if espera_s > 0:
+            sleep_fn(espera_s)
+
+    info_err = resiliencia.clasificar_error_externo(ultimo_exc) if ultimo_exc is not None else {}
+    if isinstance(ultimo_exc, resiliencia.ErrorResiliencia):
+        ultimo_exc.intentos = max(ultimo_exc.intentos, intento)
+        ultimo_exc.duracion_s = round(time.monotonic() - t0, 4)
+        raise ultimo_exc
+    cls_err = resiliencia.ErrorServicioTimeout if info_err.get("es_timeout") else resiliencia.ErrorResiliencia
+    raise cls_err(
+        f"[rama_portal] portal_publicaciones_get falló tras {intento} intento(s): {info_err.get('motivo') or ultimo_exc}",
         servicio="rama_portal",
         operacion="portal_publicaciones_get",
-        max_intentos=max_int,
-    )
+        intentos=intento,
+        transitorio=bool(info_err.get("transitorio")),
+        es_timeout=bool(info_err.get("es_timeout")),
+        codigo_http=info_err.get("codigo_http"),
+        causa=ultimo_exc,
+        duracion_s=time.monotonic() - t0,
+    ) from ultimo_exc
 
 
 def _extraer_texto_pdf_bytes(raw_bytes):
@@ -1027,30 +1179,38 @@ def resolver_filtros_inicio(proc, url_inicio, cache_portal, opener):
     if not perfil["ciudades"] and not perfil["deptos"] and not perfil["especialidades"]:
         return {"soportado": False}
 
-    if cache_portal.get("inicio_html") is None:
+    with _LOCK_CACHE_PORTAL:
+        html_cat = cache_portal.get("inicio_html")
+    if html_cat is None:
         try:
-            html_cat = _http_get_bytes(opener, url_inicio, timeout=30, reintentos=2).decode("utf-8", "ignore")
+            html_cat = _http_get_bytes(
+                opener, url_inicio, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+            ).decode("utf-8", "ignore")
         except Exception as exc:
             return {"soportado": True, "error": f"Error cargando catálogo de despachos: {exc}"}
-        cache_portal["inicio_html"] = html_cat
-    else:
-        html_cat = cache_portal["inicio_html"]
+        with _LOCK_CACHE_PORTAL:
+            if cache_portal.get("inicio_html") is None:
+                cache_portal["inicio_html"] = html_cat
+            else:
+                html_cat = cache_portal["inicio_html"]
 
     if "PublicacionesEfectosProcesalesPortletV2" not in html_cat:
         return {"soportado": False}
 
-    if cache_portal.get("catalogo_despachos") is None:
-        cat = []
-        for m in re.finditer(r"<option[^>]*value=[\"']\s*(\d{12})\s*[\"'][^>]*>([^<]+)</option>", html_cat, re.I):
-            cat.append((m.group(1).strip(), _norm(unescape(m.group(2)))))
-        cache_portal["catalogo_despachos"] = cat
+    with _LOCK_CACHE_PORTAL:
+        if cache_portal.get("catalogo_despachos") is None:
+            cat = []
+            for m in re.finditer(r"<option[^>]*value=[\"']\s*(\d{12})\s*[\"'][^>]*>([^<]+)</option>", html_cat, re.I):
+                cat.append((m.group(1).strip(), _norm(unescape(m.group(2)))))
+            cache_portal["catalogo_despachos"] = cat
+        catalogo_despachos = list(cache_portal["catalogo_despachos"])
 
     desp_txt = _norm((proc or {}).get("despacho") or (proc or {}).get("juzgado") or "")
     quiere_muni = "municipal" in desp_txt
     quiere_circ = "circuito" in desp_txt
     quiere_admin = "administrativ" in desp_txt
     candidatos = []
-    for cod12, lbl in cache_portal["catalogo_despachos"]:
+    for cod12, lbl in catalogo_despachos:
         if perfil["ciudades"] and not any(c in lbl for c in perfil["ciudades"]):
             continue
         if not perfil["ciudades"] and perfil["deptos"] and not any(d in lbl for d in perfil["deptos"]):
@@ -1098,15 +1258,31 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
     if not url_inicio:
         return {"soportado": False}
 
-    opener = cache_portal.setdefault("opener", _crear_opener_portal())
+    rad = str(proc.get("radicado") or "").strip()
+    nombre_proc = str(proc.get("nombre") or "").strip()
+    proc_lbl = nombre_proc or rad or "proceso"
+    inicio_ts = _ts_bitacora()
+    t0_mono = time.monotonic()
+
+    opener = _crear_opener_portal()
     filtros = resolver_filtros_inicio(proc, url_inicio, cache_portal, opener)
     if not filtros.get("soportado"):
         return {"soportado": False}
     if filtros.get("error"):
-        return {"soportado": True, "ok": False, "error": filtros["error"]}
+        err_msg = filtros["error"]
+        es_to = "timeout" in err_msg.lower() or "tiempo" in err_msg.lower() or "timed out" in err_msg.lower()
+        registrar_consulta_bitacora(
+            proc_lbl,
+            "corto",
+            inicio_ts,
+            _ts_bitacora(),
+            time.monotonic() - t0_mono,
+            "timeout" if es_to else f"error: {err_msg[:140]}",
+            radicado=rad,
+            nivel="ERROR",
+        )
+        return {"soportado": True, "ok": False, "error": err_msg}
 
-    rad = str(proc.get("radicado") or "").strip()
-    nombre_proc = str(proc.get("nombre") or "").strip()
     perfil = perfil_despacho(proc)
     toks = tokens_partes(proc)
     hoy_iso = str(proc.get("_fecha_fin_test") or datetime.now().strftime("%Y-%m-%d")).strip()[:10]
@@ -1151,9 +1327,23 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
 
             url_pag = url_inicio + ("&" if "?" in url_inicio else "?") + urlencode(params)
             try:
-                html_pag = _http_get_bytes(opener, url_pag, timeout=35, reintentos=2).decode("utf-8", "ignore")
+                html_pag = _http_get_bytes(
+                    opener, url_pag, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                ).decode("utf-8", "ignore")
             except Exception as exc:
-                return {"soportado": True, "ok": False, "error": f"Error consultando /inicio (pág {cur}): {exc}"}
+                err_txt = f"Error consultando /inicio (pág {cur}): {exc}"
+                es_to = resiliencia._es_timeout_exc(exc)
+                registrar_consulta_bitacora(
+                    proc_lbl,
+                    "corto",
+                    inicio_ts,
+                    _ts_bitacora(),
+                    time.monotonic() - t0_mono,
+                    "timeout" if es_to else f"error: {err_txt[:140]}",
+                    radicado=rad,
+                    nivel="ERROR",
+                )
+                return {"soportado": True, "ok": False, "error": err_txt}
 
             if cur == 1:
                 if "PublicacionesEfectosProcesalesPortletV2" not in html_pag:
@@ -1213,11 +1403,14 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
     pdfs_estado_leidos = 0
     pdfs_ocr_aplicados = 0
     pdfs_escaneados_sin_texto = 0
-    cache_pdfs = cache_portal.setdefault("pdfs", {})
+    with _LOCK_CACHE_PORTAL:
+        cache_pdfs = cache_portal.setdefault("pdfs", {})
 
     for tj in tarjetas_a_revisar:
         try:
-            html_det = _http_get_bytes(opener, tj["detail_url"], timeout=35, reintentos=2).decode("utf-8", "ignore")
+            html_det = _http_get_bytes(
+                opener, tj["detail_url"], timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+            ).decode("utf-8", "ignore")
         except Exception as exc:
             truncado = True
             motivos_trunc.append(f"no se pudo abrir detalle {tj['titulo']}: {exc}")
@@ -1226,6 +1419,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
         import adjuntos_actuaciones
         adjuntos_tarjeta = adjuntos_actuaciones.extraer_adjuntos_html(html_det, tj["detail_url"])
         docs = [(a["enlace"], a["nombre"]) for a in adjuntos_tarjeta]
+        tiene_suelta_tarjeta = any(not _es_doc_estado_general(n_doc) for _, n_doc in docs)
 
         hallado_en_tarjeta = False
         fecha_tarjeta = _validar_fecha_iso(tj["fecha"])
@@ -1248,19 +1442,25 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
             }
             nivel_pdf = ""
             if es_estado_pdf:
-                if href_abs in cache_pdfs:
-                    txt_pdf = cache_pdfs[href_abs]
+                with _LOCK_CACHE_PORTAL:
+                    en_cache = href_abs in cache_pdfs
+                    txt_cached = cache_pdfs.get(href_abs, "")
+                if en_cache:
+                    txt_pdf = txt_cached
                 else:
                     try:
                         import ocr_pdf_rama
-                        raw_pdf = _http_get_bytes(opener, href_abs, timeout=35, reintentos=2)
+                        raw_pdf = _http_get_bytes(
+                            opener, href_abs, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                        )
                         info_pdf = ocr_pdf_rama.extraer_texto_pdf(raw_pdf)
                         txt_pdf = info_pdf.get("texto") or ""
                         if info_pdf.get("ocr_aplicado"):
                             pdfs_ocr_aplicados += 1
                     except Exception:
                         txt_pdf = ""
-                    cache_pdfs[href_abs] = txt_pdf
+                    with _LOCK_CACHE_PORTAL:
+                        cache_pdfs[href_abs] = txt_pdf
                 pdfs_estado_leidos += 1
                 if len((txt_pdf or "").strip()) < 25:
                     pdfs_escaneados_sin_texto += 1
@@ -1308,6 +1508,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                 if meta_pdf.get("fecha_auto"):
                     cand["fecha_auto"] = meta_pdf["fecha_auto"]
                 cand["fase"] = "corto"
+                cand["tiene_providencia_suelta"] = bool(tiene_suelta_tarjeta)
                 cand["radicado_completo"] = (nivel_efectivo == "completo")
                 if es_despacho_exacto:
                     cand["despacho_confirmado"] = True
@@ -1356,6 +1557,22 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
         truncado = True
         motivos_trunc.append(f"{pdfs_escaneados_sin_texto} PDF(s) de estado escaneados sin texto seleccionable")
 
+    res_bit = (
+        "truncada"
+        if truncado
+        else ("ok_con_resultados" if confirmados else ("posible_coincidencia" if posibles else "ok_sin_resultados"))
+    )
+    registrar_consulta_bitacora(
+        proc_lbl,
+        "corto",
+        inicio_ts,
+        _ts_bitacora(),
+        time.monotonic() - t0_mono,
+        res_bit,
+        radicado=rad,
+        nivel="WARN" if truncado else "INFO",
+    )
+
     return {
         "soportado": True,
         "ok": True,
@@ -1374,57 +1591,162 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
     }
 
 
-def consultar_todos(procesos, fecha_inicio_global=""):
+class _PuenteCortoAsync(QObject):
+    terminado = Signal(int, int, object)
+
+
+def consultar_todos(procesos, fecha_inicio_global="", max_simultaneas=MAX_CONSULTAS_SIMULTANEAS):
+    if not procesos:
+        return {}
     url_base = os.environ.get("RAMA_URL_TEST") or URL_BUSQUEDA
     url_inicio = _derivar_url_inicio(url_base)
     cache_portal = {"inicio_html": None, "catalogo_despachos": None, "pdfs": {}}
+    cupo = max(1, min(int(max_simultaneas or MAX_CONSULTAS_SIMULTANEAS), MAX_CONSULTAS_SIMULTANEAS, len(procesos)))
+    timeout_carga_ms = _timeout_busqueda_ms()
+    timeout_carga_s = max(1, int(round(timeout_carga_ms / 1000.0)))
+
     app = QApplication.instance() or QApplication(sys.argv)
     profile = QWebEngineProfile()
     profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
     profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
-    page = QWebEnginePage(profile)
-    st = {
-        "idx": 0, "intento": 0, "chequeos": 0, "token": 0, "res": {}, "listo": False,
-        "fases_plan": [], "fase_pos": 0, "pagina": 1, "items_fase": [], "items_query_actual": [], "urls_fase": set(),
-        "confirmados": [], "posibles": [], "fases_verificadas": [], "fases_error": [],
-        "fases_truncadas": [], "metricas_fases": {},
-        "query_actual": "", "es_rescate": False, "queries_pendientes": [], "rescate_encolado": False,
-        "raw_leidos_query": 0, "fechas_stream_query": [], "todas_pags_con_fecha": True,
-        "corte_fecha_query": False, "total_query": None, "tam_pagina_query": 0, "primaria_truncada_info": None,
-        "url_pagina_actual": "", "urls_contadas_query": set(), "errores_rescate_fase": [],
-    }
+    puente_async = _PuenteCortoAsync()
+    executor = ThreadPoolExecutor(max_workers=cupo, thread_name_prefix="rama_corto")
 
-    def terminar():
-        if not st["listo"]:
-            st["listo"] = True
-            if (
-                st["idx"] < len(procesos)
-                and fase_actual() == "nombre"
-                and _puede_degradar_error_nombre(
-                    procesos[st["idx"]], st["fases_plan"], st["fases_verificadas"], st["fases_error"]
-                )
-            ):
-                cerrar_proceso()
-            for p in procesos[st["idx"]:]:
-                rad = str(p["radicado"]).strip()
-                st["res"].setdefault(rad, {
-                    "estado": "error_portal",
-                    "detalle": "Tiempo máximo global agotado esperando respuesta del portal.",
-                    "items": [],
-                    "posibles": [],
-                    "fases_verificadas": [],
-                    "fases_truncadas": [],
-                    "metricas_fases": {},
-                })
-            app.quit()
+    estado_global = {"cola_idx": 0, "listo": False, "res": {}}
+    slots = []
+    paginas_creadas = []
 
-    def fase_actual():
+    def _nuevo_estado_slot(slot_id, page_slot):
+        return {
+            "slot_id": slot_id,
+            "page": page_slot,
+            "activo": False,
+            "proc": None,
+            "slot_semaforo": False,
+            "async_tok": 0,
+            "intento": 0,
+            "chequeos": 0,
+            "token": 0,
+            "fases_plan": [],
+            "fase_pos": 0,
+            "pagina": 1,
+            "items_fase": [],
+            "items_query_actual": [],
+            "urls_fase": set(),
+            "confirmados": [],
+            "posibles": [],
+            "fases_verificadas": [],
+            "fases_error": [],
+            "fases_truncadas": [],
+            "metricas_fases": {},
+            "query_actual": "",
+            "es_rescate": False,
+            "queries_pendientes": [],
+            "rescate_encolado": False,
+            "raw_leidos_query": 0,
+            "fechas_stream_query": [],
+            "todas_pags_con_fecha": True,
+            "corte_fecha_query": False,
+            "total_query": None,
+            "tam_pagina_query": 0,
+            "primaria_truncada_info": None,
+            "url_pagina_actual": "",
+            "urls_contadas_query": set(),
+            "errores_rescate_fase": [],
+            "consulta_inicio_mono": 0.0,
+            "consulta_inicio_ts": "",
+            "consulta_registrada": False,
+        }
+
+    def liberar_semaforo_slot(st):
+        if st.get("slot_semaforo"):
+            st["slot_semaforo"] = False
+            _SEMAFORO_CONSULTAS_RAMA.release()
+
+    def fase_actual(st):
         if st["fase_pos"] < len(st["fases_plan"]):
             return st["fases_plan"][st["fase_pos"]]
         return ""
 
-    def cerrar_proceso():
-        proc_actual = procesos[st["idx"]]
+    def etiqueta_fase_actual(st):
+        f = fase_actual(st)
+        return f"{f}:rescate" if (f and st.get("es_rescate")) else f
+
+    def registrar_fin_consulta_slot(st, resultado_txt, nivel="INFO"):
+        if st.get("consulta_registrada") or not st.get("proc"):
+            return
+        st["consulta_registrada"] = True
+        proc_actual = st["proc"]
+        rad = str(proc_actual.get("radicado") or "").strip()
+        proc_lbl = str(proc_actual.get("nombre") or rad or "proceso").strip()
+        dur = time.monotonic() - float(st.get("consulta_inicio_mono") or time.monotonic())
+        registrar_consulta_bitacora(
+            proc_lbl,
+            etiqueta_fase_actual(st) or fase_actual(st) or "busqueda",
+            st.get("consulta_inicio_ts") or _ts_bitacora(),
+            _ts_bitacora(),
+            dur,
+            resultado_txt,
+            radicado=rad,
+            nivel=nivel,
+        )
+
+    def verificar_fin_global():
+        if estado_global["listo"]:
+            return
+        if estado_global["cola_idx"] >= len(procesos) and all(not s["activo"] for s in slots):
+            estado_global["listo"] = True
+            app.quit()
+
+    def terminar():
+        if estado_global["listo"]:
+            return
+        estado_global["listo"] = True
+        for s in slots:
+            liberar_semaforo_slot(s)
+            if s["activo"] and s["proc"] is not None:
+                if not s.get("consulta_registrada") and s.get("consulta_inicio_ts"):
+                    registrar_fin_consulta_slot(s, "timeout_global", nivel="ERROR")
+                if (
+                    fase_actual(s) == "nombre"
+                    and _puede_degradar_error_nombre(
+                        s["proc"], s["fases_plan"], s["fases_verificadas"], s["fases_error"]
+                    )
+                ):
+                    cerrar_proceso(s, avanzar_cola=False)
+                else:
+                    rad_s = str(s["proc"]["radicado"]).strip()
+                    estado_global["res"].setdefault(rad_s, {
+                        "estado": "error_portal",
+                        "detalle": "Tiempo máximo global agotado esperando respuesta del portal.",
+                        "items": [],
+                        "posibles": [],
+                        "fases_verificadas": [],
+                        "fases_truncadas": [],
+                        "metricas_fases": {},
+                    })
+                s["activo"] = False
+        for p in procesos[estado_global["cola_idx"]:]:
+            rad = str(p["radicado"]).strip()
+            estado_global["res"].setdefault(rad, {
+                "estado": "error_portal",
+                "detalle": "Tiempo máximo global agotado esperando respuesta del portal.",
+                "items": [],
+                "posibles": [],
+                "fases_verificadas": [],
+                "fases_truncadas": [],
+                "metricas_fases": {},
+            })
+        app.quit()
+
+    def cerrar_proceso(st, avanzar_cola=True):
+        liberar_semaforo_slot(st)
+        proc_actual = st["proc"]
+        if proc_actual is None:
+            st["activo"] = False
+            if avanzar_cola:
+                verificar_fin_global()
+            return
         rad = str(proc_actual["radicado"]).strip()
         confirmados = list(st["confirmados"])
         vistos_conf = {_clave_item(i) for i in confirmados}
@@ -1501,7 +1823,7 @@ def consultar_todos(procesos, fecha_inicio_global=""):
             diag_err = degradacion_servicios.diagnosticar_fallo_externo(motivo, servicio="rama_portal")
             detalle = f"{diag_err['causa_real']} ({motivo})"
 
-        st["res"][rad] = {
+        estado_global["res"][rad] = {
             "estado": estado,
             "detalle": detalle,
             "items": confirmados,
@@ -1511,55 +1833,141 @@ def consultar_todos(procesos, fecha_inicio_global=""):
             "fases_truncadas": fases_trunc,
             "metricas_fases": dict(st["metricas_fases"]),
         }
-        st["idx"] += 1
-        iniciar_radicado()
+        st["proc"] = None
+        st["activo"] = False
+        if avanzar_cola:
+            iniciar_radicado(st)
 
-    def avanzar_fase():
+    def avanzar_fase(st):
+        liberar_semaforo_slot(st)
         st["fase_pos"] += 1
         if st["fase_pos"] < len(st["fases_plan"]):
-            iniciar_fase()
+            iniciar_fase(st)
         else:
-            cerrar_proceso()
+            cerrar_proceso(st)
 
-    def cargar_url(url):
+    def cargar_url(st, url):
+        liberar_semaforo_slot(st)
         st["chequeos"] = 0
         st["url_pagina_actual"] = url
         st["token"] += 1
         tok = st["token"]
-        page.load(QUrl(url))
-        QTimer.singleShot(
-            45000,
-            lambda: manejar_fallo_intento("Tiempo de carga excedido (45s)")
-            if st.get("token") == tok and not st.get("listo") else None,
-        )
 
-    def lanzar_intento():
-        if st["listo"] or st["idx"] >= len(procesos):
-            terminar()
+        def _intentar_adquirir_y_cargar():
+            if estado_global["listo"] or st.get("token") != tok or not st.get("activo"):
+                return
+            if not _SEMAFORO_CONSULTAS_RAMA.acquire(blocking=False):
+                QTimer.singleShot(50, _intentar_adquirir_y_cargar)
+                return
+            st["slot_semaforo"] = True
+            st["page"].load(QUrl(url))
+            QTimer.singleShot(
+                timeout_carga_ms,
+                lambda: manejar_fallo_intento(st, f"Tiempo de carga excedido ({timeout_carga_s}s)")
+                if st.get("token") == tok and not estado_global["listo"] and st.get("activo")
+                else None,
+            )
+
+        _intentar_adquirir_y_cargar()
+
+    def lanzar_intento(st):
+        if estado_global["listo"] or not st.get("activo") or st.get("proc") is None:
+            verificar_fin_global()
             return
         reiniciar_estado_consulta_query(st)
         st["intento"] += 1
-        fase = fase_actual()
+        fase = fase_actual(st)
         q = st["query_actual"]
         url = _url_busqueda(url_base, q, delta=DELTA_BUSQUEDA)
         st["urls_fase"].add(url)
         etq = f"{fase}:rescate" if st["es_rescate"] else fase
         print(f"[rama] fase={etq} intento={st['intento']} pag={st['pagina']} -> {q}", file=sys.stderr)
-        cargar_url(url)
+        cargar_url(st, url)
 
-    def iniciar_consulta_search(q, es_rescate=False):
+    def iniciar_consulta_search(st, q, es_rescate=False):
         st["intento"] = 0
         st["query_actual"] = q
         st["es_rescate"] = es_rescate
-        lanzar_intento()
+        st["consulta_inicio_mono"] = time.monotonic()
+        st["consulta_inicio_ts"] = _ts_bitacora()
+        st["consulta_registrada"] = False
+        lanzar_intento(st)
 
-    def iniciar_fase():
-        if st["listo"] or st["idx"] >= len(procesos):
-            terminar()
+    def _lanzar_busqueda_fase_search(st):
+        if estado_global["listo"] or not st.get("activo") or st.get("proc") is None:
             return
-        proc_actual = procesos[st["idx"]]
+        proc_actual = st["proc"]
         rad = str(proc_actual["radicado"]).strip()
-        fase = fase_actual()
+        fase = fase_actual(st)
+        if fase == "largo":
+            q = re.sub(r"\D", "", rad)
+        elif fase == "corto":
+            q = '"' + rad_corto(rad) + '"'
+        else:
+            q = frase_apellidos(proc_actual)
+        iniciar_consulta_search(st, q, es_rescate=False)
+
+    def _al_terminar_corto_async(slot_id, tok_async, res_acotado):
+        if estado_global["listo"] or slot_id < 0 or slot_id >= len(slots):
+            return
+        st = slots[slot_id]
+        if not st.get("activo") or st.get("async_tok") != tok_async or st.get("proc") is None:
+            return
+        if isinstance(res_acotado, dict) and res_acotado.get("soportado") and res_acotado.get("ok"):
+            if "corto" not in st["fases_verificadas"]:
+                st["fases_verificadas"].append("corto")
+            st["confirmados"] = _fusionar_items(st["confirmados"], res_acotado.get("confirmados") or [])
+            st["posibles"] = _fusionar_items(st["posibles"], res_acotado.get("posibles") or [])
+            metrica = {
+                "modo": "portal_inicio_acotado",
+                "desde": res_acotado.get("_desde_proc", ""),
+                "portal_total": res_acotado["publicaciones_despacho_total"],
+                "revisados": res_acotado["publicaciones_revisadas"],
+                "docs_revisados": res_acotado["docs_revisados"],
+                "pdfs_estado_leidos": res_acotado["pdfs_estado_leidos"],
+                "paginas": res_acotado["paginas"],
+                "confirmados": len(res_acotado.get("confirmados") or []),
+                "corte_fecha_seguro": bool(res_acotado.get("corte_fecha_seguro")),
+                "truncada": bool(res_acotado.get("truncado")),
+            }
+            st["metricas_fases"]["corto"] = metrica
+            if res_acotado.get("truncado"):
+                st["fases_truncadas"].append({
+                    "fase": "corto",
+                    "leidos": res_acotado["publicaciones_revisadas"],
+                    "candidatos": res_acotado["docs_revisados"],
+                    "total": res_acotado["publicaciones_despacho_total"],
+                    "paginas": res_acotado["paginas"],
+                    "motivo": res_acotado.get("motivo_truncado") or "cobertura parcial en /inicio",
+                })
+            print(
+                f"[rama] corto (acotado despacho/fecha): {metrica['revisados']}/{metrica['portal_total']} "
+                f"publicaciones en {metrica['paginas']} pág(s), {metrica['docs_revisados']} docs, "
+                f"{metrica['pdfs_estado_leidos']} PDFs estado, {metrica['confirmados']} confirmados"
+                f"{' [PARCIAL]' if metrica['truncada'] else ' [COMPLETO]'}",
+                file=sys.stderr,
+            )
+            avanzar_fase(st)
+            return
+        if (
+            isinstance(res_acotado, dict)
+            and res_acotado.get("soportado")
+            and not res_acotado.get("ok")
+            and any(f == "largo" for f, _ in st["fases_error"])
+        ):
+            st["fases_error"].append(("corto", res_acotado.get("error") or "Fallo consultando /inicio."))
+            avanzar_fase(st)
+            return
+        _lanzar_busqueda_fase_search(st)
+
+    puente_async.terminado.connect(_al_terminar_corto_async)
+
+    def iniciar_fase(st):
+        if estado_global["listo"] or not st.get("activo") or st.get("proc") is None:
+            verificar_fin_global()
+            return
+        proc_actual = st["proc"]
+        fase = fase_actual(st)
         desde_proc = _desde_proceso(proc_actual, fecha_inicio_global)
         st["items_fase"] = []
         st["items_query_actual"] = []
@@ -1569,57 +1977,35 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         st["errores_rescate_fase"] = []
 
         if fase == "corto":
-            res_acotado = consultar_corto_portal_acotado(proc_actual, desde_proc, url_inicio, cache_portal)
-            if res_acotado.get("soportado") and res_acotado.get("ok"):
-                if "corto" not in st["fases_verificadas"]:
-                    st["fases_verificadas"].append("corto")
-                st["confirmados"] = _fusionar_items(st["confirmados"], res_acotado.get("confirmados") or [])
-                st["posibles"] = _fusionar_items(st["posibles"], res_acotado.get("posibles") or [])
-                metrica = {
-                    "modo": "portal_inicio_acotado",
-                    "desde": desde_proc,
-                    "portal_total": res_acotado["publicaciones_despacho_total"],
-                    "revisados": res_acotado["publicaciones_revisadas"],
-                    "docs_revisados": res_acotado["docs_revisados"],
-                    "pdfs_estado_leidos": res_acotado["pdfs_estado_leidos"],
-                    "paginas": res_acotado["paginas"],
-                    "confirmados": len(res_acotado.get("confirmados") or []),
-                    "corte_fecha_seguro": bool(res_acotado.get("corte_fecha_seguro")),
-                    "truncada": bool(res_acotado.get("truncado")),
-                }
-                st["metricas_fases"]["corto"] = metrica
-                if res_acotado.get("truncado"):
-                    st["fases_truncadas"].append({
-                        "fase": "corto",
-                        "leidos": res_acotado["publicaciones_revisadas"],
-                        "candidatos": res_acotado["docs_revisados"],
-                        "total": res_acotado["publicaciones_despacho_total"],
-                        "paginas": res_acotado["paginas"],
-                        "motivo": res_acotado.get("motivo_truncado") or "cobertura parcial en /inicio",
-                    })
-                print(
-                    f"[rama] corto (acotado despacho/fecha): {metrica['revisados']}/{metrica['portal_total']} "
-                    f"publicaciones en {metrica['paginas']} pág(s), {metrica['docs_revisados']} docs, "
-                    f"{metrica['pdfs_estado_leidos']} PDFs estado, {metrica['confirmados']} confirmados"
-                    f"{' [PARCIAL]' if metrica['truncada'] else ' [COMPLETO]'}",
-                    file=sys.stderr,
-                )
-                avanzar_fase()
-                return
+            st["async_tok"] += 1
+            tok_async = st["async_tok"]
+            sid = st["slot_id"]
 
-        if fase == "largo":
-            q = re.sub(r"\D", "", rad)
-        elif fase == "corto":
-            q = '"' + rad_corto(rad) + '"'
-        else:
-            q = frase_apellidos(proc_actual)
-        iniciar_consulta_search(q, es_rescate=False)
+            def _tarea_corto():
+                try:
+                    r = consultar_corto_portal_acotado(proc_actual, desde_proc, url_inicio, cache_portal)
+                    if isinstance(r, dict):
+                        r["_desde_proc"] = desde_proc
+                except Exception as exc:
+                    r = {"soportado": True, "ok": False, "error": str(exc)}
+                puente_async.terminado.emit(sid, tok_async, r)
 
-    def iniciar_radicado():
-        if st["idx"] >= len(procesos):
-            terminar()
+            executor.submit(_tarea_corto)
             return
-        proc_actual = procesos[st["idx"]]
+
+        _lanzar_busqueda_fase_search(st)
+
+    def iniciar_radicado(st):
+        liberar_semaforo_slot(st)
+        if estado_global["listo"] or estado_global["cola_idx"] >= len(procesos):
+            st["activo"] = False
+            st["proc"] = None
+            verificar_fin_global()
+            return
+        proc_actual = procesos[estado_global["cola_idx"]]
+        estado_global["cola_idx"] += 1
+        st["activo"] = True
+        st["proc"] = proc_actual
         st["fases_plan"] = planificar_fases(proc_actual)
         st["fase_pos"] = 0
         st["confirmados"] = []
@@ -1628,34 +2014,43 @@ def consultar_todos(procesos, fecha_inicio_global=""):
         st["fases_error"] = []
         st["fases_truncadas"] = []
         st["metricas_fases"] = {}
+        st["consulta_inicio_ts"] = ""
+        st["consulta_registrada"] = False
         if not st["fases_plan"]:
-            cerrar_proceso()
+            cerrar_proceso(st)
             return
-        iniciar_fase()
+        iniciar_fase(st)
 
-    def manejar_fallo_intento(motivo):
-        if st.get("listo") or st["idx"] >= len(procesos):
+    def manejar_fallo_intento(st, motivo):
+        liberar_semaforo_slot(st)
+        if estado_global["listo"] or not st.get("activo") or st.get("proc") is None:
             return
-        if st["intento"] < 3:
+        total_intentos_max = MAX_REINTENTOS_PORTAL + 1
+        if st["intento"] < total_intentos_max:
             st["token"] += 1
             tok = st["token"]
             QTimer.singleShot(
                 _espera_reintento_ms(st["intento"]),
-                lambda: lanzar_intento() if st.get("token") == tok and not st.get("listo") else None,
+                lambda: lanzar_intento(st)
+                if st.get("token") == tok and not estado_global["listo"] and st.get("activo")
+                else None,
             )
         else:
-            fase = fase_actual()
-            proc_actual = procesos[st["idx"]]
+            fase = fase_actual(st)
+            proc_actual = st["proc"]
+            es_to = "tiempo" in str(motivo).lower() or "timeout" in str(motivo).lower()
+            res_err_lbl = "timeout" if es_to else f"error: {str(motivo)[:120]}"
             if fase == "nombre" and _puede_degradar_error_nombre(
                 proc_actual, st["fases_plan"], st["fases_verificadas"], st["fases_error"]
             ):
+                registrar_fin_consulta_slot(st, f"degradada ({res_err_lbl})", nivel="WARN")
                 if st["es_rescate"] and st["queries_pendientes"]:
                     st["items_query_actual"] = []
                     st.setdefault("errores_rescate_fase", []).append(
-                        f"{st['query_actual']}: {motivo} tras 3 intentos."
+                        f"{st['query_actual']}: {motivo} tras {total_intentos_max} intentos."
                     )
                     sig_q = st["queries_pendientes"].pop(0)
-                    iniciar_consulta_search(sig_q, es_rescate=True)
+                    iniciar_consulta_search(st, sig_q, es_rescate=True)
                     return
                 parciales = _fusionar_items(st.get("items_fase", []), st.get("items_query_actual", []))
                 con_rad, posibles = filtrar_por_nombre(parciales, proc_actual)
@@ -1666,42 +2061,45 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                 st["posibles"] = _fusionar_items(st["posibles"], posibles)
                 metrica_nombre = dict(st["metricas_fases"].get("nombre") or {})
                 metrica_nombre["degradada"] = True
-                metrica_nombre["motivo"] = f"{motivo} tras 3 intentos; fases de radicado verificadas."
+                metrica_nombre["motivo"] = f"{motivo} tras {total_intentos_max} intentos; fases de radicado verificadas."
                 st["metricas_fases"]["nombre"] = metrica_nombre
                 st["items_query_actual"] = []
-                avanzar_fase()
+                avanzar_fase(st)
                 return
+            registrar_fin_consulta_slot(st, res_err_lbl, nivel="ERROR")
             st["items_query_actual"] = []
             if st["es_rescate"]:
-                st.setdefault("errores_rescate_fase", []).append(f"{st['query_actual']}: {motivo} tras 3 intentos.")
+                st.setdefault("errores_rescate_fase", []).append(
+                    f"{st['query_actual']}: {motivo} tras {total_intentos_max} intentos."
+                )
                 if st["queries_pendientes"]:
                     sig_q = st["queries_pendientes"].pop(0)
-                    iniciar_consulta_search(sig_q, es_rescate=True)
+                    iniciar_consulta_search(st, sig_q, es_rescate=True)
                     return
-                finalizar_fase_actual()
+                finalizar_fase_actual(st)
                 return
-            st["fases_error"].append((fase_actual(), f"{motivo} tras 3 intentos."))
-            avanzar_fase()
+            st["fases_error"].append((fase_actual(st), f"{motivo} tras {total_intentos_max} intentos."))
+            avanzar_fase(st)
 
-    def programar_chequeo(tok, espera_ms):
-        if st.get("listo") or st["idx"] >= len(procesos):
+    def programar_chequeo(st, tok, espera_ms):
+        if estado_global["listo"] or not st.get("activo") or st.get("proc") is None:
             return
-        proc_actual = procesos[st["idx"]]
+        proc_actual = st["proc"]
         rad = str(proc_actual["radicado"]).strip()
-        fase = fase_actual()
+        fase = fase_actual(st)
         toks = tokens_partes(proc_actual) if fase in ("corto", "nombre") else []
         modo = "completo" if fase == "largo" else fase
         script = f"({JS_INSPECCIONAR})({json.dumps(rad)}, {json.dumps(toks)}, {json.dumps(modo)}, {int(st['pagina'])})"
         QTimer.singleShot(
             espera_ms,
-            lambda: page.runJavaScript(script, lambda raw: al_inspeccionar(tok, raw))
-            if st.get("token") == tok and not st.get("listo") and shiboken6.isValid(page)
+            lambda: st["page"].runJavaScript(script, lambda raw: al_inspeccionar(st, tok, raw))
+            if st.get("token") == tok and not estado_global["listo"] and st.get("activo") and shiboken6.isValid(st["page"])
             else None,
         )
 
-    def finalizar_fase_actual():
-        proc_actual = procesos[st["idx"]]
-        fase = fase_actual()
+    def finalizar_fase_actual(st):
+        proc_actual = st["proc"]
+        fase = fase_actual(st)
         items_totales = st["items_fase"]
         if fase not in st["fases_verificadas"]:
             st["fases_verificadas"].append(fase)
@@ -1744,11 +2142,13 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                 [_etiquetar_item_fase(it, "nombre", proc_actual) for it in con_rad],
             )
             st["posibles"] = _fusionar_items(st["posibles"], solo_nom)
-        avanzar_fase()
+        avanzar_fase(st)
 
-    def cerrar_consulta_actual(next_url, total, cero):
-        proc_actual = procesos[st["idx"]]
-        fase = fase_actual()
+    def cerrar_consulta_actual(st, next_url, total, cero):
+        liberar_semaforo_slot(st)
+        proc_actual = st["proc"]
+        fase = fase_actual(st)
+        tenia_items_q = bool(st.get("items_query_actual"))
         if st.get("items_query_actual"):
             st["items_fase"] = _fusionar_items(st["items_fase"], st["items_query_actual"])
             st["items_query_actual"] = []
@@ -1757,6 +2157,13 @@ def consultar_todos(procesos, fecha_inicio_global=""):
             quedan_paginas = False
         faltan_resultados = isinstance(total, int) and total > st["raw_leidos_query"] and not cero
         query_truncada = (quedan_paginas or faltan_resultados) and not st["corte_fecha_query"]
+
+        res_consulta = (
+            "truncada"
+            if query_truncada
+            else ("ok_con_resultados" if (tenia_items_q or st["items_fase"]) else "ok_sin_resultados")
+        )
+        registrar_fin_consulta_slot(st, res_consulta, nivel="WARN" if query_truncada else "INFO")
 
         if not st["es_rescate"]:
             st["metricas_fases"][fase] = {
@@ -1794,12 +2201,12 @@ def consultar_todos(procesos, fecha_inicio_global=""):
 
         if st["queries_pendientes"]:
             sig_q = st["queries_pendientes"].pop(0)
-            iniciar_consulta_search(sig_q, es_rescate=True)
+            iniciar_consulta_search(st, sig_q, es_rescate=True)
             return
-        finalizar_fase_actual()
+        finalizar_fase_actual(st)
 
-    def al_inspeccionar(tok, raw):
-        if st.get("listo") or st.get("token") != tok or st["idx"] >= len(procesos):
+    def al_inspeccionar(st, tok, raw):
+        if estado_global["listo"] or st.get("token") != tok or not st.get("activo") or st.get("proc") is None:
             return
         try:
             info = json.loads(raw or "{}")
@@ -1807,12 +2214,12 @@ def consultar_todos(procesos, fecha_inicio_global=""):
             info = {}
 
         if info.get("es_error"):
-            manejar_fallo_intento("El portal devolvió un error HTTP o de servidor")
+            manejar_fallo_intento(st, "El portal devolvió un error HTTP o de servidor")
             return
 
-        proc_actual = procesos[st["idx"]]
+        proc_actual = st["proc"]
         desde_proc = _desde_proceso(proc_actual, fecha_inicio_global)
-        fase = fase_actual()
+        fase = fase_actual(st)
         items = info.get("items") or []
         raw_items_count = int(info.get("raw_items_count") or 0)
         fechas_raw_pag = info.get("fechas_pagina") or []
@@ -1835,6 +2242,7 @@ def consultar_todos(procesos, fecha_inicio_global=""):
 
         pagina_lista = bool(items or raw_items_count > 0 or (tiene_ui and (cero or total == 0)) or (tiene_ui and puede_paginar))
         if pagina_lista:
+            liberar_semaforo_slot(st)
             clave_pag = st["url_pagina_actual"] or f"p:{st['pagina']}"
             if clave_pag not in st["urls_contadas_query"]:
                 st["urls_contadas_query"].add(clave_pag)
@@ -1859,63 +2267,83 @@ def consultar_todos(procesos, fecha_inicio_global=""):
                     st["corte_fecha_query"] = True
 
             if st["corte_fecha_query"]:
-                cerrar_consulta_actual(next_url, total, cero)
+                cerrar_consulta_actual(st, next_url, total, cero)
                 return
 
             if puede_paginar and not cero:
                 st["urls_fase"].add(next_url)
                 st["pagina"] += 1
                 print(f"[rama] fase={fase} paginando -> pág {st['pagina']}", file=sys.stderr)
-                cargar_url(next_url)
+                cargar_url(st, next_url)
                 return
-            cerrar_consulta_actual(next_url, total, cero)
+            cerrar_consulta_actual(st, next_url, total, cero)
             return
 
         st["chequeos"] += 1
         if st["chequeos"] < 6:
-            programar_chequeo(tok, 1200)
+            programar_chequeo(st, tok, 1200)
         else:
+            liberar_semaforo_slot(st)
             if fase == "largo" and info.get("raw_rad_hit"):
-                manejar_fallo_intento("El radicado apareció en la página pero el formato HTML de resultados cambió")
+                manejar_fallo_intento(st, "El radicado apareció en la página pero el formato HTML de resultados cambió")
                 return
             if tiene_ui and isinstance(total, int) and total > 0:
                 if puede_paginar:
                     st["urls_fase"].add(next_url)
                     st["pagina"] += 1
-                    cargar_url(next_url)
+                    cargar_url(st, next_url)
                     return
-                cerrar_consulta_actual(next_url, total, cero)
+                cerrar_consulta_actual(st, next_url, total, cero)
                 return
             if isinstance(total, int) and total > 0:
-                manejar_fallo_intento(f"El portal informó {total} resultados, pero no se pudieron leer elementos DOM")
+                manejar_fallo_intento(st, f"El portal informó {total} resultados, pero no se pudieron leer elementos DOM")
             else:
-                manejar_fallo_intento("El buscador del portal no terminó de renderizar")
+                manejar_fallo_intento(st, "El buscador del portal no terminó de renderizar")
 
-    def al_cargar(ok):
-        if st.get("listo") or st["idx"] >= len(procesos):
-            return
-        tok = st["token"]
-        if not ok:
-            manejar_fallo_intento("Fallo de red o conexión rechazada por el servidor")
-            return
-        programar_chequeo(tok, 1000)
+    def crear_handler_carga(st):
+        def _al_cargar(ok):
+            if estado_global["listo"] or not st.get("activo") or st.get("proc") is None:
+                return
+            tok = st["token"]
+            if not ok:
+                manejar_fallo_intento(st, "Fallo de red o conexión rechazada por el servidor")
+                return
+            programar_chequeo(st, tok, 350)
+        return _al_cargar
 
-    page.loadFinished.connect(al_cargar)
-    QTimer.singleShot(max(300000, 120000 * max(1, len(procesos))), terminar)
+    handlers_carga = []
+    for sid in range(cupo):
+        pg = QWebEnginePage(profile)
+        paginas_creadas.append(pg)
+        st_slot = _nuevo_estado_slot(sid, pg)
+        slots.append(st_slot)
+        h_carga = crear_handler_carga(st_slot)
+        handlers_carga.append((pg, h_carga))
+        pg.loadFinished.connect(h_carga)
+
+    QTimer.singleShot(max(600000, 240000 * max(1, len(procesos))), terminar)
     try:
-        iniciar_radicado()
-        if not st["listo"]:
+        for st_slot in slots:
+            iniciar_radicado(st_slot)
+        if not estado_global["listo"]:
             app.exec()
-        res = dict(st["res"])
+        res = dict(estado_global["res"])
     finally:
-        st["listo"] = True
+        estado_global["listo"] = True
+        for st_slot in slots:
+            liberar_semaforo_slot(st_slot)
         try:
-            page.loadFinished.disconnect(al_cargar)
+            executor.shutdown(wait=True, cancel_futures=True)
         except Exception:
             pass
-        st.clear()
-        _destruir_webengine(page, profile, app)
-        page = None
+        for pg, h_carga in handlers_carga:
+            try:
+                pg.loadFinished.disconnect(h_carga)
+            except Exception:
+                pass
+        slots.clear()
+        _destruir_webengine(paginas_creadas, profile, app)
+        paginas_creadas.clear()
         profile = None
     return res
 
@@ -1948,6 +2376,36 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                 {"estado": "error_portal", "detalle": "Sin respuesta.", "items": [], "fases_verificadas": [], "fases_truncadas": []},
             )
             estado = res["estado"]
+            estado_prev = str(p.get("estado_consulta") or "").strip()
+            rev_prev = str(p.get("ultima_revision") or "").strip()
+            verif_prev = str(p.get("ultima_verificacion") or "").strip()
+            if not verif_prev and estado_prev in ("ok_con_resultados", "ok_sin_resultados", "posible_coincidencia") and rev_prev:
+                verif_prev = rev_prev
+                p["ultima_verificacion"] = verif_prev
+
+            hallados = res["items"]
+
+            if estado == "error_portal":
+                fallos = int(p.get("fallos_consecutivos", 0) or 0) + 1
+                desde_no_verif = str(p.get("sin_verificar_desde") or verif_prev or hora).strip()
+                p["fallos_consecutivos"] = fallos
+                p["sin_verificar_desde"] = desde_no_verif
+                p["ultimo_intento_fallido"] = hora
+                p["detalle_estado"] = res["detalle"]
+                p["fases_verificadas"] = res.get("fases_verificadas") or []
+                p.pop("fases_truncadas", None)
+                p["degradado"] = True
+                p["causa_degradacion"] = res.get("detalle") or "Sin respuesta confirmada del portal."
+                if fallos >= UMBRAL_FALLOS_SIN_CONFIRMAR:
+                    p["sin_confirmar"] = True
+                    p["estado_consulta"] = "error_portal"
+                    p["ultima_revision"] = hora
+                    errores_portal.append(f"{p.get('nombre', rad)} (no se verifica desde {desde_no_verif})")
+                else:
+                    p["sin_confirmar"] = False
+                    p["estado_consulta"] = "reintento_pendiente"
+                continue
+
             p["ultima_revision"] = hora
             p["estado_consulta"] = estado
             p["detalle_estado"] = res["detalle"]
@@ -1957,13 +2415,12 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                 p["fases_truncadas"] = fases_trunc
             else:
                 p.pop("fases_truncadas", None)
-            hallados = res["items"]
-
-            if estado == "error_portal":
-                errores_portal.append(p.get("nombre", rad))
-                p["degradado"] = True
-                p["causa_degradacion"] = res.get("detalle") or "Sin respuesta confirmada del portal."
-                continue
+            p["fallos_consecutivos"] = 0
+            p["sin_confirmar"] = False
+            if estado != "revision_parcial":
+                p["ultima_verificacion"] = hora
+                p.pop("sin_verificar_desde", None)
+            p.pop("ultimo_intento_fallido", None)
             p.pop("degradado", None)
             p.pop("causa_degradacion", None)
 
@@ -2053,6 +2510,8 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                             nuevo_vis["numero_estado"] = item["numero_estado"]
                         if item.get("fecha_auto"):
                             nuevo_vis["fecha_auto"] = item["fecha_auto"]
+                        if "tiene_providencia_suelta" in item:
+                            nuevo_vis["tiene_providencia_suelta"] = bool(item["tiene_providencia_suelta"])
                         nuevos_visibles.append(nuevo_vis)
                 if nuevos_visibles:
                     p["ultimas_publicaciones_visibles"] = (nuevos_visibles + visibles)[:6]
@@ -2096,6 +2555,29 @@ def _parsear_filtro_radicados_cli(argv):
 
 
 def main(argv=None):
+    if not _LOCK_REVISION_MEMORIA.acquire(blocking=False):
+        return
+    candado_rev = None
+    try:
+        candado_rev = open(RUTA_LOCK_REVISION, "a+", encoding="utf-8")
+        try:
+            plataforma.bloquear(candado_rev, no_bloquear=True)
+        except (BlockingIOError, OSError):
+            candado_rev.close()
+            candado_rev = None
+            return
+        _ejecutar_main_bloqueado(argv)
+    finally:
+        if candado_rev is not None:
+            try:
+                plataforma.desbloquear(candado_rev)
+            except Exception:
+                pass
+            candado_rev.close()
+        _LOCK_REVISION_MEMORIA.release()
+
+
+def _ejecutar_main_bloqueado(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     solo_pendientes, radicados_explicitos = _parsear_filtro_radicados_cli(args)
     hoy = datetime.now().strftime("%Y-%m-%d")
@@ -2116,7 +2598,7 @@ def main(argv=None):
         procesos = [
             p for p in procesos
             if str(p.get("radicado", "")).strip() in pend_chk
-            or p.get("estado_consulta") in ("error_portal", "revision_parcial")
+            or p.get("estado_consulta") in ("error_portal", "reintento_pendiente", "revision_parcial")
         ]
     if not procesos:
         return

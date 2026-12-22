@@ -214,11 +214,32 @@ def evaluar_aviso_no_confirmadas(info_vig, ultimo_ciclo_avisado=""):
     """Construye aviso visible sin spam: solo avisa si pasa de 0 a >0 o cambia el conjunto no confirmado."""
     info = info_vig if isinstance(info_vig, dict) else {}
     resumen_xl = info.get("resumen_excel") if isinstance(info.get("resumen_excel"), dict) else {}
+    detalles_no_conf = []
+    raw_detalles = info.get("procesos_no_confirmados")
+    if isinstance(raw_detalles, (list, tuple)) and raw_detalles and all(isinstance(x, dict) for x in raw_detalles):
+        for item in raw_detalles:
+            rad_i = str(item.get("radicado") or "").strip()
+            nom_i = str(item.get("nombre") or rad_i or "Proceso").strip()
+            desde_i = str(
+                item.get("sin_verificar_desde")
+                or item.get("desde")
+                or item.get("ultima_verificacion")
+                or "sin verificación previa"
+            ).strip()
+            detalles_no_conf.append({
+                "radicado": rad_i,
+                "nombre": nom_i,
+                "sin_verificar_desde": desde_i,
+            })
+
     procesos_raw = None
     for campo in ("radicados_no_confirmados", "procesos_no_confirmados", "radicados_pendientes"):
         val = info.get(campo)
         if isinstance(val, (list, tuple, set)):
-            procesos_raw = val
+            if campo == "procesos_no_confirmados" and detalles_no_conf:
+                procesos_raw = [d["radicado"] or d["nombre"] for d in detalles_no_conf]
+            else:
+                procesos_raw = val
             break
     conjunto = sorted({str(x).strip() for x in (procesos_raw or []) if str(x).strip()})
     raw_err = info.get("errores_portal")
@@ -228,15 +249,28 @@ def evaluar_aviso_no_confirmadas(info_vig, ultimo_ciclo_avisado=""):
         no_confirmadas = int(raw_err or 0)
     except (TypeError, ValueError):
         no_confirmadas = 0
-    if no_confirmadas <= 0 and isinstance(info.get("radicados_no_confirmados"), (list, tuple, set)):
+    if no_confirmadas <= 0 and detalles_no_conf:
+        no_confirmadas = len(detalles_no_conf)
+    elif no_confirmadas <= 0 and isinstance(info.get("radicados_no_confirmados"), (list, tuple, set)):
         no_confirmadas = len(conjunto)
     if no_confirmadas > 0:
-        mensaje = f"{no_confirmadas} procesos no se pudieron confirmar en la última revisión"
+        if detalles_no_conf:
+            partes = [
+                f"{d['nombre']} (no se verifica desde {d['sin_verificar_desde']})"
+                for d in detalles_no_conf
+            ]
+            if len(partes) == 1 and no_confirmadas == 1:
+                mensaje = f"Proceso sin confirmar: {partes[0]}"
+            else:
+                mensaje = f"{no_confirmadas} procesos sin confirmar: " + "; ".join(partes)
+        else:
+            mensaje = f"{no_confirmadas} procesos no se pudieron confirmar en la última revisión"
         clave_estado = f"err:{no_confirmadas}|" + ",".join(conjunto) if conjunto else f"err:{no_confirmadas}"
         return {
             "mostrar": True,
             "no_confirmadas": no_confirmadas,
             "mensaje": mensaje,
+            "procesos": detalles_no_conf,
             "ciclo_id": clave_estado,
             "emitir_toast": clave_estado != str(ultimo_ciclo_avisado or ""),
         }
@@ -244,6 +278,7 @@ def evaluar_aviso_no_confirmadas(info_vig, ultimo_ciclo_avisado=""):
         "mostrar": False,
         "no_confirmadas": 0,
         "mensaje": "",
+        "procesos": [],
         "ciclo_id": "",
         "emitir_toast": False,
     }
