@@ -91,6 +91,31 @@ def _formatear_publicacion_visible_ui(item):
     }
 
 
+def _fecha_orden_proceso(proceso, resumen_rama=None):
+    """Devuelve la fecha ISO YYYY-MM-DD más reciente entre actuaciones y publicaciones del proceso."""
+    candidatas = []
+    if isinstance(resumen_rama, dict):
+        f_res = str(resumen_rama.get("fechaISO") or "").strip()[:10]
+        if _fecha_iso_valida(f_res):
+            candidatas.append(f_res)
+    if isinstance(proceso, dict):
+        for k in ("fecha_iso", "fechaISO", "fecha", "ultima_actuacion_fecha", "ultima_publicacion_fecha"):
+            f_k = str(proceso.get(k) or "").strip()[:10]
+            if _fecha_iso_valida(f_k):
+                candidatas.append(f_k)
+        for lista_k in ("historial_portal", "novedades", "ultimas_publicaciones_visibles"):
+            items = proceso.get(lista_k) or []
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    for k in ("fecha_iso", "fechaISO", "fecha"):
+                        f_i = str(item.get(k) or "").strip()[:10]
+                        if _fecha_iso_valida(f_i):
+                            candidatas.append(f_i)
+    return max(candidatas) if candidatas else ""
+
+
 def _resumen_rama_proceso(proceso):
     """Resume la consulta actual sin confundir publicaciones visibles con actuaciones."""
     estado = str(proceso.get("estado_consulta") or "")
@@ -135,8 +160,17 @@ def _resumen_rama_proceso(proceso):
             "fechaPublicacionConocida": bool(fecha_valida),
         }
 
-    visibles = proceso.get("ultimas_publicaciones_visibles") or []
-    visible = next((item for item in visibles if isinstance(item, dict)), None)
+    visibles = [item for item in (proceso.get("ultimas_publicaciones_visibles") or []) if isinstance(item, dict)]
+    visible = (
+        max(
+            visibles,
+            key=lambda it: (
+                _fecha_iso_valida(str(it.get("fecha") or it.get("fecha_iso") or "").strip()[:10]) or date.min
+            ),
+        )
+        if visibles
+        else None
+    )
     if visible:
         fecha = str(visible.get("fecha") or visible.get("fecha_iso") or "").strip()[:10]
         fecha_valida = _fecha_iso_valida(fecha)
@@ -149,7 +183,11 @@ def _resumen_rama_proceso(proceso):
             "tipoActuacion": "publicacion",
             "estadoActuacion": "publicacion_estado",
             "conNovedad": False,
-            "etiquetaEstado": f"Sin actuaciones en la Rama · Publicación según estado: {fecha_txt}",
+            "etiquetaEstado": (
+                f"Publicación en estado: {fecha_txt}"
+                if fecha_valida
+                else "Publicación sin fecha"
+            ),
             "numeroEstado": str(visible.get("numero_estado") or "").strip(),
             "fechaDetectada": fecha_det if _fecha_iso_valida(fecha_det) else "",
             "fechaPublicacionConocida": bool(fecha_valida),
@@ -183,13 +221,13 @@ def _formatear_publicacion_ui(resumen_rama):
         if fecha_valida:
             fecha_txt = _fecha_es(fecha_iso)
             if num_estado:
-                etiqueta = f"Sin actuaciones en la Rama · Publicación según estado {num_estado}: {fecha_txt}"
+                etiqueta = f"Publicación en estado {num_estado}: {fecha_txt}"
             else:
-                etiqueta = f"Sin actuaciones en la Rama · Publicación según estado: {fecha_txt}"
+                etiqueta = f"Publicación en estado: {fecha_txt}"
         elif fecha_det_val:
-            etiqueta = f"Sin actuaciones en la Rama · Publicación sin fecha · detectada {fecha_det_val}"
+            etiqueta = f"Publicación sin fecha · detectada {fecha_det_val}"
         elif num_estado:
-            etiqueta = f"Sin actuaciones en la Rama · Publicación sin fecha · estado {num_estado}"
+            etiqueta = f"Publicación sin fecha · estado {num_estado}"
         else:
             etiqueta = "Publicación sin fecha"
     elif fecha_valida:
@@ -960,9 +998,11 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             digitos = re.sub(r"\D", "", crudo) or crudo
             clave_rad = digitos if len(digitos) == 23 else crudo
             self._rad_original[clave_rad] = crudo
-            resumen_rama = _formatear_publicacion_ui(_resumen_rama_proceso(base_vr.get(crudo, p)))
+            raw_p = base_vr.get(crudo, p)
+            resumen_rama = _formatear_publicacion_ui(_resumen_rama_proceso(raw_p))
             actuacion = resumen_rama["actuacion"]
             fecha = resumen_rama["fechaISO"]
+            fecha_orden = _fecha_orden_proceso(raw_p, resumen_rama)
             _carp_info = None
             if _cp is not None:
                 try:
@@ -970,6 +1010,12 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 except Exception:
                     _carp_info = None
             _als_proc = _alertas_por_rad.get(digitos) or _alertas_por_rad.get(clave_rad) or []
+            _sem_proc = _sem_por_rad.get(digitos)
+            _alerta_txt = _als_proc[0]["etiqueta"] if _als_proc else ""
+            if _alerta_txt and isinstance(_sem_proc, dict):
+                _sem_etq = str(_sem_proc.get("etiqueta") or "").strip().lower()
+                if _sem_etq and _alerta_txt.strip().lower().startswith(_sem_etq):
+                    _alerta_txt = ""
             salida.append({
                 "radicado": clave_rad,
                 "activo": bool(p.get("activo", True)),
@@ -985,17 +1031,17 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 "conNovedad": bool(resumen_rama["conNovedad"]) and resumen_rama["tipoActuacion"] == "actuacion",
                 "prioridad": _c.get_meta(digitos)["prioridad"],
                 "proximo": _prox.get(digitos, ""),
-                "semaforo": _sem_por_rad.get(digitos),
+                "semaforo": _sem_proc,
                 "alertas_terminos": _als_proc,
-                "alertaTexto": _als_proc[0]["etiqueta"] if _als_proc else "",
+                "alertaTexto": _alerta_txt,
                 "carpetaProbatoria": _carp_info,
                 "sinVerificarDespacho": bool(resumen_rama.get("sinVerificarDespacho")),
                 "publicacionesHistoricas": [
                     _formatear_publicacion_visible_ui(item)
-                    for item in (base_vr.get(crudo, p).get("ultimas_publicaciones_visibles") or [])
+                    for item in (raw_p.get("ultimas_publicaciones_visibles") or [])
                     if isinstance(item, dict)
                 ],
-                "_orden": nov.get(digitos) or ((fecha[:10] + " 00:00:00") if fecha else ""),
+                "_orden": (1, fecha_orden) if fecha_orden else (0, ""),
                 "formato": str(p.get("formato") or "auto").lower(),
             })
         salida.sort(key=lambda x: x["_orden"], reverse=True)

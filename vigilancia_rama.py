@@ -44,6 +44,138 @@ MESES = [
 ]
 
 
+def _fecha_iso_item(item):
+    """Extrae la fecha ISO YYYY-MM-DD más reciente válida de un registro o diccionario."""
+    if not isinstance(item, dict):
+        return ""
+    candidatas = []
+    for k in ("fecha_iso", "fechaISO", "fecha", "ultima_actuacion_fecha", "ultima_publicacion_fecha", "fecha_detectada"):
+        val = str(item.get(k) or "").strip()
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", val)
+        if m:
+            try:
+                datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                candidatas.append(m.group(0))
+            except ValueError:
+                pass
+    for lista_k in ("historial_portal", "novedades", "ultimas_publicaciones_visibles"):
+        sub = item.get(lista_k)
+        if isinstance(sub, list):
+            for s in sub:
+                f = _fecha_iso_item(s)
+                if f:
+                    candidatas.append(f)
+    return max(candidatas) if candidatas else ""
+
+
+def ordenar_por_fecha_reciente(items):
+    """Ordena descendente por fecha ISO real; los elementos sin fecha van SIEMPRE al final."""
+    lista = list(items or [])
+    con_fecha = []
+    sin_fecha = []
+    for it in lista:
+        f = _fecha_iso_item(it)
+        if f:
+            con_fecha.append((f, it))
+        else:
+            sin_fecha.append(it)
+    con_fecha.sort(key=lambda par: par[0], reverse=True)
+    return [it for _, it in con_fecha] + sin_fecha
+
+
+def limpiar_jerga_detalle_rama(texto):
+    """Convierte mensajes técnicos heredados de la revisión en español claro."""
+    s = str(texto or "").strip()
+    if not s:
+        return "El despacho tuvo muchas publicaciones recientes y no se alcanzó a revisar todo el periodo."
+    s = re.sub(
+        r"Revisión parcial/incompleta:\s*fase\s+\w+\s+truncada\s*\((\d+)/(\d+)\s+revisados\s+en\s+(\d+)\s+pág\(s\)\)\s*(?:sin corte seguro por fecha\.?)?",
+        r"Se alcanzaron a revisar \1 de \2 publicaciones en \3 pág(s), sin completar todo el periodo.",
+        s,
+        flags=re.I,
+    )
+    s = re.sub(r"fase\s+\w+\s+truncada", "revisión incompleta", s, flags=re.I)
+    s = re.sub(r"\s*sin corte seguro por fecha\.?", "", s, flags=re.I)
+    s = re.sub(r"en el subconjunto leído", "en lo revisado", s, flags=re.I)
+    s = re.sub(r"Requiere verificación manual o ajuste de filtro\.?", "Conviene verificar manualmente si esperas una actuación reciente.", s, flags=re.I)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
+def formatear_resumen_revision(
+    hora,
+    completos=0,
+    parciales=None,
+    errores=None,
+    novedades=None,
+    ocr_pendientes=0,
+    sin_cambios=None,
+):
+    """Genera un resumen estructurado y legible en español claro para notificaciones."""
+    hora_txt = str(hora or "").strip()
+    m_hora = re.search(r"(\d{2}:\d{2})", hora_txt)
+    hora_corta = m_hora.group(1) if m_hora else hora_txt
+
+    parciales_l = ordenar_por_fecha_reciente(parciales or [])
+    errores_l = list(errores or [])
+    novedades_l = ordenar_por_fecha_reciente(novedades or [])
+    ocr_n = int(ocr_pendientes or 0)
+
+    partes_cab = [f"{int(completos)} completos"]
+    if parciales_l:
+        n_p = len(parciales_l)
+        partes_cab.append(f"{n_p} parcial" if n_p == 1 else f"{n_p} parciales")
+    if errores_l:
+        n_e = len(errores_l)
+        partes_cab.append(f"{n_e} sin confirmar")
+    cabecera = (
+        f"Revisión Rama Judicial · {hora_corta} — {', '.join(partes_cab)}"
+        if hora_corta
+        else f"Revisión Rama Judicial — {', '.join(partes_cab)}"
+    )
+
+    secciones = [cabecera]
+    if novedades_l:
+        lineas_nov = ["Novedades"]
+        for n in novedades_l:
+            f_iso = _fecha_iso_item(n)
+            f_lbl = _fecha_corta_es(f_iso) if f_iso and "_fecha_corta_es" in globals() else (f_iso or "Sin fecha")
+            desc = str(n.get("titulo") or n.get("actuacion") or n.get("descripcion") or "Publicación procesal").strip()
+            lineas_nov.append(f"• {f_lbl} — {desc}")
+        secciones.append("\n".join(lineas_nov))
+
+    lineas_pend = []
+    for p in parciales_l:
+        if isinstance(p, dict):
+            nombre_p = str(p.get("proceso") or p.get("nombre") or p.get("radicado") or "Proceso").strip()
+            mot_p = limpiar_jerga_detalle_rama(p.get("motivo") or p.get("detalle_estado") or "")
+        else:
+            nombre_p = "Proceso"
+            mot_p = limpiar_jerga_detalle_rama(p)
+        lineas_pend.append(f"• {nombre_p}: {mot_p}")
+    for e in errores_l:
+        if isinstance(e, dict):
+            nombre_e = str(e.get("proceso") or e.get("nombre") or e.get("radicado") or "Proceso").strip()
+            mot_e = str(e.get("motivo") or "No se pudo confirmar la consulta en el portal").strip()
+        else:
+            nombre_e = str(e).strip()
+            mot_e = "No se pudo confirmar la consulta en el portal"
+        lineas_pend.append(f"• {nombre_e}: {mot_e}")
+    if ocr_n > 0:
+        lbl_ocr = "1 documento PDF pendiente de OCR." if ocr_n == 1 else f"{ocr_n} documentos PDF pendientes de OCR."
+        lineas_pend.append(f"• {lbl_ocr}")
+    if lineas_pend:
+        secciones.append("Pendientes de revisar\n" + "\n".join(lineas_pend))
+
+    if sin_cambios is None:
+        sin_cambios_n = max(0, int(completos) - len(novedades_l))
+    else:
+        sin_cambios_n = max(0, int(sin_cambios))
+    if sin_cambios_n > 0 or not (novedades_l or lineas_pend):
+        secciones.append(f"Al día / sin cambios: {sin_cambios_n} proceso(s)")
+
+    return "\n\n".join(secciones)
+
+
 def _norm(txt):
     s = unicodedata.normalize("NFD", (txt or "").lower())
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
@@ -624,23 +756,24 @@ def _ciclo_vigilancia_bloqueado(
     except Exception:
         pass
 
-    parciales_post = [
+    parciales_post = ordenar_por_fecha_reciente([
         p for p in procesos_post_rev
         if p.get("activo", True) is not False
         and p.get("estado_consulta") == "revision_parcial"
         and str(p.get("radicado") or "").strip() in set(estado["radicados_pendientes"])
-    ]
+    ])
+    hallazgos_ord = ordenar_por_fecha_reciente(hallazgos)
     bloques_alerta = []
-    if hallazgos:
-        resumen_lineas = [formatear_linea_hallazgo(h) for h in hallazgos]
-        bloques_alerta.append("Novedad detectada en Rama Judicial:\n" + "\n".join(resumen_lineas))
+    if hallazgos_ord:
+        resumen_lineas = [formatear_linea_hallazgo(h) for h in hallazgos_ord]
+        bloques_alerta.append("Novedades\n" + "\n".join(resumen_lineas))
     if parciales_post:
         parciales_lineas = [
-            f"• {p.get('nombre', p.get('radicado', 'Proceso'))}: {p.get('detalle_estado') or 'consulta truncada sin corte por fecha'}"
+            f"• {p.get('nombre', p.get('radicado', 'Proceso'))}: {limpiar_jerga_detalle_rama(p.get('detalle_estado') or '')}"
             for p in parciales_post
         ]
         bloques_alerta.append(
-            "⚠️ Revisión parcial/incompleta en Rama Judicial (requiere verificación manual o ajuste de filtro):\n"
+            "Pendientes de revisar\n"
             + "\n".join(parciales_lineas)
         )
     if procesos_no_conf:
@@ -649,30 +782,30 @@ def _ciclo_vigilancia_bloqueado(
             for x in procesos_no_conf
         ]
         bloques_alerta.append(
-            "⚠️ Procesos sin confirmar en Rama Judicial:\n" + "\n".join(no_conf_lineas)
+            "Procesos sin confirmar\n" + "\n".join(no_conf_lineas)
         )
     if bloques_alerta:
         with open(RUTA_ALERTA, "w", encoding="utf-8") as f:
             f.write("\n\n".join(bloques_alerta))
-    if notificar and hallazgos:
+    if notificar and hallazgos_ord:
         cuerpo = resumen_lineas[:3]
         titulo = "⚖️ Novedad en Rama Judicial"
         if alertas_terminos:
             titulo = "⚖️ Novedad y alerta de términos"
             cuerpo.extend(["", "Términos procesales:", *alertas_terminos[:3]])
         if parciales_post:
-            cuerpo.append(f"⚠️ Revisión parcial/incompleta en {len(parciales_post)} proceso(s): verificar manualmente.")
+            cuerpo.append(f"Pendientes de revisar: {len(parciales_post)} proceso(s) requieren verificación manual.")
         if txt_no_conf:
             cuerpo.append(f"⚠️ {txt_no_conf}")
         _notificar_escritorio(titulo, "\n".join(cuerpo))
     elif notificar and parciales_post:
         cuerpo_parc = (
-            f"{len(parciales_post)} proceso(s) con consulta truncada/incompleta (requiere verificación manual): "
+            f"{len(parciales_post)} proceso(s) pendientes de revisar manualmente: "
             + ", ".join(p.get("nombre", p.get("radicado", "")) for p in parciales_post[:3])
         )
         if txt_no_conf:
             cuerpo_parc += f"\n⚠️ {txt_no_conf}"
-        _notificar_escritorio("⚠️ Revisión parcial Rama Judicial", cuerpo_parc)
+        _notificar_escritorio("Pendientes de revisar · Rama Judicial", cuerpo_parc)
     elif notificar and procesos_no_conf:
         _notificar_escritorio("⚠️ Procesos sin confirmar en Rama Judicial", txt_no_conf)
     elif notificar and alertas_terminos:
@@ -930,12 +1063,12 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
                 f"pendiente de reintento antes de marcar sin confirmar."
             )
         elif estado_consulta == "revision_parcial":
-            estado_lbl = "REVISIÓN PARCIAL / INCOMPLETA (verificar manual)"
+            estado_lbl = "REVISIÓN PARCIAL (pendiente de revisar)"
             st_estado = 8  # Ámbar alerta
             cnt_parciales += 1
             explicacion = (
-                f"Consulta truncada o incompleta ({detalle_estado or 'resultados excedieron el límite sin corte seguro por fecha'}). "
-                f"NO descarta novedades: requiere verificación manual en el portal o ajuste de filtro/despacho."
+                f"{limpiar_jerga_detalle_rama(detalle_estado)} "
+                f"No descarta novedades: conviene revisar manualmente en el portal."
             )
             if pubs_ord:
                 explicacion += f" Último registro conocido: {pubs_ord[0].get('fecha_iso') or 'previo'}."

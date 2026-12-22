@@ -197,8 +197,8 @@ def paginas_totales(total, tam_pagina):
     if not isinstance(total, int) or total < 0 or not tam_pagina or tam_pagina <= 0:
         return None
     return max(1, -(-total // int(tam_pagina)))
-MAX_PAGINAS_INICIO = 12
-MAX_DETALLES_INICIO = 45
+MAX_PAGINAS_INICIO = 20
+MAX_DETALLES_INICIO = 60
 DELTA_BUSQUEDA = 200
 PORTLET_INICIO_DEFAULT = "co_com_avanti_efectosProcesales_PublicacionesEfectosProcesalesPortletV2_INSTANCE_BIyXQFHVaYaq"
 
@@ -2828,18 +2828,30 @@ def consultar_todos(
 
         if fases_trunc:
             estado = "revision_parcial"
-            resumen_trunc = "; ".join(
-                (
-                    f"fase {t['fase']} truncada ({t['leidos']}/{t['total']} revisados en {t['paginas']} pág(s))"
-                    if t.get("total") is not None
-                    else f"fase {t['fase']} incompleta ({t.get('motivo') or 'sin corte seguro por fecha'})"
-                )
-                for t in fases_trunc
-            )
-            extra_conf = f" Se hallaron {len(confirmados)} publicación(es) en el subconjunto leído." if confirmados else ""
+            partes_trunc = []
+            for t in fases_trunc:
+                motivo_t = str(t.get("motivo") or "").strip()
+                leidos_t = t.get("leidos")
+                total_t = t.get("total")
+                pags_t = t.get("paginas") or 0
+                if total_t is not None and leidos_t is not None and int(leidos_t) >= int(total_t) and motivo_t:
+                    partes_trunc.append(
+                        f"se revisaron {leidos_t} de {total_t} publicaciones, con pendiente: {motivo_t}"
+                    )
+                elif total_t is not None:
+                    extra_mot = f" ({motivo_t})" if motivo_t else ""
+                    partes_trunc.append(
+                        f"el despacho tuvo muchas publicaciones recientes y se alcanzaron a revisar "
+                        f"{leidos_t} de {total_t} en {pags_t} pág(s){extra_mot}"
+                    )
+                else:
+                    partes_trunc.append(
+                        f"no se alcanzó a completar la revisión ({motivo_t or 'respuesta incompleta del portal'})"
+                    )
+            extra_conf = f" Se encontraron {len(confirmados)} publicación(es) en lo revisado." if confirmados else ""
             detalle = (
-                f"Revisión parcial/incompleta: {resumen_trunc} sin corte seguro por fecha."
-                f"{extra_conf} Requiere verificación manual o ajuste de filtro."
+                f"Revisión parcial: {'; '.join(partes_trunc)}."
+                f"{extra_conf} Conviene verificar manualmente si esperas una actuación reciente."
             )
         elif confirmados:
             estado = "ok_con_resultados"
@@ -3704,19 +3716,40 @@ def _ejecutar_main_bloqueado(argv=None):
     else:
         degradacion_servicios.limpiar_checkpoint("vigilancia_rama:revision")
 
-    if len(errores_portal) == len(procesos):
-        resumen = f"Alerta Rama Judicial ({hora}): No se pudo confirmar la consulta del portal para ninguno de los {len(procesos)} procesos."
-    elif errores_portal or parciales:
-        partes_aviso = []
-        if errores_portal:
-            partes_aviso.append(f"sin confirmación en {len(errores_portal)} proceso(s): {', '.join(errores_portal)}")
-        if parciales:
-            partes_aviso.append(
-                f"⚠️ REVISIÓN PARCIAL / INCOMPLETA (verificar manualmente o ajustar filtro) en {len(parciales)} proceso(s): {'; '.join(parciales)}"
-            )
-        resumen = f"Revisión parcial Rama Judicial ({hora}): {verificados} verificados completos ({nuevos_totales} novedades); {' | '.join(partes_aviso)}."
-    else:
-        resumen = f"Revisión Rama Judicial ({hora}): {verificados} procesos verificados correctamente sin fallos del portal, {nuevos_totales} publicaciones nuevas desde la fecha de inicio."
+    try:
+        import vigilancia_rama as _vr
+        novedades_res = []
+        for rad_c, res_c in (resultados or {}).items():
+            for it_c in (res_c.get("nuevos") or res_c.get("items") or []):
+                if isinstance(it_c, dict) and (it_c.get("nuevo") or res_c.get("nuevos")):
+                    novedades_res.append({
+                        "fecha_iso": it_c.get("fecha_iso") or it_c.get("fecha") or "",
+                        "titulo": it_c.get("titulo") or it_c.get("actuacion") or "Publicación procesal",
+                        "proceso": str(rad_c),
+                    })
+        parciales_res = [
+            {
+                "proceso": p_txt,
+                "motivo": "El despacho tuvo muchas publicaciones recientes y no se alcanzó a revisar todo el periodo",
+            }
+            for p_txt in parciales
+        ]
+        errores_res = [{"proceso": e_txt, "motivo": "No se pudo confirmar la consulta en el portal"} for e_txt in errores_portal]
+        resumen = _vr.formatear_resumen_revision(
+            hora=hora,
+            completos=verificados,
+            parciales=parciales_res,
+            errores=errores_res,
+            novedades=novedades_res,
+            sin_cambios=max(0, verificados - len(novedades_res)) if not errores_portal and not parciales else max(0, verificados - nuevos_totales),
+        )
+    except Exception:
+        if len(errores_portal) == len(procesos):
+            resumen = f"Revisión Rama Judicial · {hora} — 0 completos, {len(errores_portal)} sin confirmar"
+        elif errores_portal or parciales:
+            resumen = f"Revisión Rama Judicial · {hora} — {verificados} completos, {len(parciales)} parcial(es), {len(errores_portal)} sin confirmar"
+        else:
+            resumen = f"Revisión Rama Judicial · {hora} — {verificados} completos, {nuevos_totales} novedad(es)"
 
     if posibles:
         resumen += f" ATENCIÓN: posible coincidencia por nombre (verificar radicado) en: {', '.join(dict.fromkeys(posibles))}."

@@ -23,9 +23,7 @@ def test_estado_sin_resultados_muestra_publicacion_visible_sin_novedad():
     })
 
     assert resumen["estadoActuacion"] == "publicacion_estado"
-    assert resumen["etiquetaEstado"] == (
-        "Sin actuaciones en la Rama · Publicación según estado: 20 Nov 2026"
-    )
+    assert resumen["etiquetaEstado"] == "Publicación en estado: 20 Nov 2026"
     assert resumen["actuacion"] == "estado_215.pdf"
     assert not resumen["conNovedad"]
 
@@ -532,9 +530,7 @@ def test_formatear_publicacion_conserva_etiqueta_sin_actuaciones_en_rama():
     assert res_con_fecha["estadoActuacion"] == "publicacion_estado"
     assert res_con_fecha["tipoActuacion"] == "publicacion"
     assert res_con_fecha["conNovedad"] is False
-    assert res_con_fecha["etiquetaEstado"] == (
-        "Sin actuaciones en la Rama · Publicación según estado: 20 Nov 2026"
-    )
+    assert res_con_fecha["etiquetaEstado"] == "Publicación en estado: 20 Nov 2026"
 
     res_con_num = ui_html._formatear_publicacion_ui(ui_html._resumen_rama_proceso({
         "estado_consulta": "ok_sin_resultados",
@@ -544,7 +540,7 @@ def test_formatear_publicacion_conserva_etiqueta_sin_actuaciones_en_rama():
             "archivo": "estado_215.pdf",
         }],
     }))
-    assert "Sin actuaciones en la Rama" in res_con_num["etiquetaEstado"]
+    assert "Publicación en estado 215-2026" in res_con_num["etiquetaEstado"]
     assert "20 Nov 2026" in res_con_num["etiquetaEstado"]
 
     res_det = ui_html._formatear_publicacion_ui(ui_html._resumen_rama_proceso({
@@ -555,7 +551,7 @@ def test_formatear_publicacion_conserva_etiqueta_sin_actuaciones_en_rama():
             "archivo": "estado_215.pdf",
         }],
     }))
-    assert "Sin actuaciones en la Rama" in res_det["etiquetaEstado"]
+    assert "Publicación sin fecha" in res_det["etiquetaEstado"]
     assert "2026-12-16" in res_det["etiquetaEstado"]
 
 
@@ -572,7 +568,8 @@ def test_ok_sin_resultados_ignora_historial_portal_viejo():
     assert resumen["estadoActuacion"] == "publicacion_estado"
     assert resumen["tipoActuacion"] == "publicacion"
     assert resumen["conNovedad"] is False
-    assert "Sin actuaciones en la Rama" in resumen["etiquetaEstado"]
+    assert "Publicación en estado" in resumen["etiquetaEstado"]
+    assert "Sin actuaciones en la Rama" not in resumen["etiquetaEstado"]
 
     resumen_vacio = ui_html._resumen_rama_proceso({
         "estado_consulta": "ok_sin_resultados",

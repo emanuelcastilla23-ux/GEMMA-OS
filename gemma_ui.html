@@ -1190,6 +1190,33 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       return d !== null && d >= 0 && d <= 3;
     }
     function fechaProcesoAntigua(p) { var d=diferenciaDiasProceso(p); return d !== null && d > 3; }
+    function fechaOrdenISO(p) {
+      if (!p || typeof p !== 'object') return '';
+      var reIso = /^(\d{4}-\d{2}-\d{2})/;
+      var mejor = '';
+      var probar = function(v) {
+        var m = reIso.exec(String(v || '').trim());
+        if (!m) return;
+        if (m[1] > mejor) mejor = m[1];
+      };
+      probar(p.fechaISO);
+      probar(p.ultimaActuacionISO);
+      probar(p.ultimaPublicacionISO);
+      if (Array.isArray(p.publicacionesHistoricas)) {
+        p.publicacionesHistoricas.forEach(function(it) {
+          if (it && typeof it === 'object') probar(it.fechaISO || it.fecha_iso || it.fecha);
+        });
+      }
+      return mejor;
+    }
+    function compararPorFechaReciente(a, b) {
+      var fa = fechaOrdenISO(a);
+      var fb = fechaOrdenISO(b);
+      if (fa && !fb) return -1;
+      if (!fa && fb) return 1;
+      if (fa !== fb) return fb.localeCompare(fa);
+      return 0;
+    }
     function renderProcesos() {
       const q = processSearchInput.value.trim().toLowerCase().replace(/-/g, '');
       processCountBadge.textContent = procesos.length;
@@ -1219,6 +1246,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         if (sa !== sb) return sa - sb;
         return (a.proximo || '9999').localeCompare(b.proximo || '9999');
       });
+      else filtrados.sort(compararPorFechaReciente);
 
       if (filtrados.length === 0) {
         processList.innerHTML = `
@@ -1263,12 +1291,17 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
               <p class="text-[12.5px] truncate" style="color: var(--text-secondary);">
                 <strong style="color: var(--text-primary);">${p.despacho}</strong> · ${p.partes}
               </p>
+              ${esPublicacion ? '' : `
               <p class="text-[12px] truncate" style="color: var(--text-muted);">
-                ${esPublicacion
-                  ? '<span style="color: var(--text-secondary);">Publicación</span>'
-                  : (p.estadoActuacion === 'sin_actuaciones' ? 'Estado' : 'Última actuación') + ': <span style="color: var(--text-secondary);">' + p.actuacion + '</span>'}
-              </p>
-              ${p.alertaTexto ? `<p class="text-[11.5px] font-medium truncate" style="color: ${(p.semaforo && p.semaforo.color_texto) || 'var(--danger)'};">⚠ ${p.alertaTexto}</p>` : ''}
+                ${(p.estadoActuacion === 'sin_actuaciones' ? 'Estado' : 'Última actuación') + ': <span style="color: var(--text-secondary);">' + p.actuacion + '</span>'}
+              </p>`}
+              ${(() => {
+                const alTxt = String(p.alertaTexto || '').trim();
+                if (!alTxt) return '';
+                const semEtq = (p.semaforo && typeof p.semaforo === 'object' && p.semaforo.etiqueta) ? String(p.semaforo.etiqueta).trim().toLowerCase() : '';
+                if (semEtq && alTxt.toLowerCase().startsWith(semEtq)) return '';
+                return `<p class="text-[11.5px] font-medium truncate" style="color: ${(p.semaforo && p.semaforo.color_texto) || 'var(--danger)'};">⚠ ${alTxt}</p>`;
+              })()}
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
@@ -2606,7 +2639,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     return (m[1] + '-' + m[2] + '-' + m[3] === iso ? 'hoy' : m[3] + '/' + m[2]) + ' ' + m[4];
   }
   function kpiRender() {
-    var nov = procesos.filter(novedadReciente);
+    var nov = procesos.filter(novedadReciente).sort(compararPorFechaReciente);
     kpiSet('kpiProcesos', String(procesos.length));
     kpiSet('kpiNovedades', nov.length ? nov.length + ' con novedad (24 h)' : 'Sin novedades (24 h)');
     if (kpiR.c7 !== null) {
