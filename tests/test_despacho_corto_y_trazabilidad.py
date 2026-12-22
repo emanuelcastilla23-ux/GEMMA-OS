@@ -120,12 +120,12 @@ def test_entrada_antigua_sin_campos_se_muestra_en_gris_sin_verificar_despacho(mo
         "historial_portal": [],
         "ultimas_publicaciones_visibles": [
             {
-                "fecha": "2026-11-20",
+                "fecha": "2026-12-14",
                 "archivo": "estado_antiguo.pdf",
                 "vigente": True,
             },
             {
-                "fecha": "2026-12-14",
+                "fecha": "2026-11-20",
                 "archivo": "estado_verificado.pdf",
                 "vigente": True,
                 "fase": "corto",

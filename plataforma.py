@@ -254,6 +254,8 @@ def notificar(titulo, cuerpo="", urgente=False, app="Asistente"):
             subprocess.Popen(
                 ["notify-send", "-u", nivel, "-a", app, titulo, cuerpo], **_SILENCIO
             )
+        else:
+            return False
         return True
     except Exception as e:
         print("[plataforma] notificación falló: %s" % e, flush=True)

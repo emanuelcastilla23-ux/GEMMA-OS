@@ -2374,10 +2374,25 @@ def revisar_estados_por_despacho(
         return {"soportado": False, "consultas_despacho": 0, "pdfs_leidos": 0, "cache_hits": 0, "por_radicado": {}}
 
     por_radicado = {}
+    errores_por_radicado = {}
+    truncado = False
+    motivos_trunc = []
     consultas_despacho = 0
     pdfs_leidos = 0
     cache_hits = 0
     soportado_alguno = False
+
+    def _marcar_grupo_parcial(grupo_ref, motivo):
+        nonlocal truncado
+        truncado = True
+        if motivo and motivo not in motivos_trunc:
+            motivos_trunc.append(motivo)
+        for p_g in (grupo_ref or {}).get("procesos") or []:
+            rad_g = str(p_g.get("radicado") or "").strip()
+            if rad_g:
+                lista_e = errores_por_radicado.setdefault(rad_g, [])
+                if motivo and motivo not in lista_e:
+                    lista_e.append(motivo)
 
     for grupo in grupos:
         filtros = grupo["filtros"]
@@ -2418,6 +2433,7 @@ def revisar_estados_por_despacho(
                         opener, url_pag, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
                     ).decode("utf-8", "ignore")
                 except Exception as exc:
+                    _marcar_grupo_parcial(grupo, f"no se pudo descargar página {cur} del despacho: {exc}")
                     with _LOCK_CACHE_PORTAL:
                         cache_portal["inicio_error_global"] = str(exc)
                     break
@@ -2428,6 +2444,10 @@ def revisar_estados_por_despacho(
                             cache_portal["inicio_no_soportado"] = True
                         return {
                             "soportado": False,
+                            "truncado": truncado,
+                            "parcial": truncado,
+                            "motivos_trunc": motivos_trunc,
+                            "errores_por_radicado": errores_por_radicado,
                             "consultas_despacho": consultas_despacho,
                             "pdfs_leidos": pdfs_leidos,
                             "cache_hits": cache_hits,
@@ -2471,6 +2491,7 @@ def revisar_estados_por_despacho(
                         opener, tj["detail_url"], timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
                     ).decode("utf-8", "ignore")
                 except Exception as exc:
+                    _marcar_grupo_parcial(grupo, f"no se pudo abrir detalle de estado en despacho: {exc}")
                     try:
                         import bitacora_ejecucion
                         bitacora_ejecucion.registrar(
@@ -2506,6 +2527,7 @@ def revisar_estados_por_despacho(
                             opener, href_abs, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
                         )
                     except Exception as exc:
+                        _marcar_grupo_parcial(grupo, f"no se pudo descargar PDF de estado ({nombre_doc}): {exc}")
                         try:
                             import bitacora_ejecucion
                             bitacora_ejecucion.registrar(
@@ -2547,6 +2569,10 @@ def revisar_estados_por_despacho(
 
     return {
         "soportado": soportado_alguno,
+        "truncado": truncado,
+        "parcial": truncado,
+        "motivos_trunc": motivos_trunc,
+        "errores_por_radicado": errores_por_radicado,
         "desde": desde_iso,
         "hasta": hasta_iso,
         "consultas_despacho": consultas_despacho,
@@ -2556,11 +2582,13 @@ def revisar_estados_por_despacho(
     }
 
 
-def fusionar_resultados_despacho(resultados, por_radicado):
+def fusionar_resultados_despacho(resultados, por_radicado, errores_por_radicado=None):
     """Suma los hallazgos de revisión por despacho a los resultados por proceso sin duplicar PDFs."""
-    if not isinstance(resultados, dict) or not por_radicado:
+    if not isinstance(resultados, dict):
         return resultados
-    for rad, items_desp in por_radicado.items():
+    if not por_radicado and not errores_por_radicado:
+        return resultados
+    for rad, items_desp in (por_radicado or {}).items():
         if not items_desp:
             continue
         actual = resultados.setdefault(rad, {
@@ -2618,6 +2646,27 @@ def fusionar_resultados_despacho(resultados, por_radicado):
             if "despacho" not in fases_ok:
                 fases_ok.append("despacho")
             actual["fases_verificadas"] = fases_ok
+    for rad, motivos in (errores_por_radicado or {}).items():
+        if not motivos:
+            continue
+        actual = resultados.setdefault(rad, {
+            "estado": "revision_parcial",
+            "detalle": "",
+            "items": [],
+            "posibles": [],
+            "fases_verificadas": [],
+            "fases_truncadas": [],
+            "metricas_fases": {},
+        })
+        if actual.get("estado") != "error_portal":
+            actual["estado"] = "revision_parcial"
+        fases_t = list(actual.get("fases_truncadas") or [])
+        motivo_txt = "; ".join(str(m) for m in motivos[:3] if m)
+        fases_t.append({"fase": "despacho", "motivo": motivo_txt})
+        actual["fases_truncadas"] = fases_t
+        det_prev = str(actual.get("detalle") or "").strip()
+        aviso_desp = f"Revisión parcial en pase por despacho: {motivo_txt}."
+        actual["detalle"] = f"{det_prev} {aviso_desp}".strip() if det_prev else aviso_desp
     return resultados
 
 
@@ -3403,7 +3452,11 @@ def consultar_todos(
             url_inicio=url_inicio,
             cache_portal=cache_portal,
         )
-        fusionar_resultados_despacho(res, rev_desp.get("por_radicado") or {})
+        fusionar_resultados_despacho(
+            res,
+            rev_desp.get("por_radicado") or {},
+            errores_por_radicado=rev_desp.get("errores_por_radicado") or {},
+        )
     return res
 
 
@@ -3722,7 +3775,8 @@ def _ejecutar_main_bloqueado(argv=None):
 
     rad_fallidos = [
         rad for rad in radicados_consultados
-        if (resultados.get(rad) or {}).get("estado") in ("error_portal", "revision_parcial")
+        if (resultados.get(rad) or {}).get("estado") in ("error_portal", "revision_parcial", "reintento_pendiente")
+        or bool((resultados.get(rad) or {}).get("pdfs_ocr_pendientes"))
     ]
     rad_ok = [rad for rad in radicados_consultados if rad not in set(rad_fallidos)]
     if rad_fallidos:
@@ -3759,13 +3813,19 @@ def _ejecutar_main_bloqueado(argv=None):
             for p_txt in parciales
         ]
         errores_res = [{"proceso": e_txt, "motivo": "No se pudo confirmar la consulta en el portal"} for e_txt in errores_portal]
+        for rad_c in radicados_consultados:
+            res_c = resultados.get(rad_c) or {}
+            if res_c.get("estado") == "error_portal" and not any(str(rad_c) in str(x) for x in errores_portal):
+                errores_res.append({"proceso": str(rad_c), "motivo": "Reintento pendiente tras fallo temporal o timeout"})
+            elif res_c.get("pdfs_ocr_pendientes") and res_c.get("estado") != "revision_parcial":
+                parciales_res.append({"proceso": str(rad_c), "motivo": "PDF(s) omitido(s) por OCR pendiente"})
         resumen = _vr.formatear_resumen_revision(
             hora=hora,
             completos=verificados,
             parciales=parciales_res,
             errores=errores_res,
             novedades=novedades_res,
-            sin_cambios=max(0, verificados - len(novedades_res)) if not errores_portal and not parciales else max(0, verificados - nuevos_totales),
+            sin_cambios=max(0, verificados - len(novedades_res)) if not errores_res and not parciales_res else max(0, verificados - nuevos_totales),
         )
     except Exception:
         if len(errores_portal) == len(procesos):

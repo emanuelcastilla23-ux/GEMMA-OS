@@ -329,9 +329,31 @@ def _ejecutar_script(nombre_script, args=None, timeout=240):
 def _notificar_escritorio(titulo, cuerpo):
     try:
         import plataforma
-        plataforma.notificar(titulo, cuerpo, app="Asistente Jurídico USB")
-    except Exception:
-        pass
+        ok = bool(plataforma.notificar(titulo, cuerpo, app="Asistente Jurídico USB"))
+        if not ok:
+            try:
+                bitacora_ejecucion.registrar(
+                    "WARN",
+                    "vigilancia_rama",
+                    "Notificación de escritorio no disponible o falló.",
+                    evento="notificacion_fallida",
+                    contexto={"motivo": "no_disponible"},
+                )
+            except Exception:
+                pass
+        return ok
+    except Exception as exc:
+        try:
+            bitacora_ejecucion.registrar(
+                "WARN",
+                "vigilancia_rama",
+                "Notificación de escritorio no disponible o falló.",
+                evento="notificacion_fallida",
+                contexto={"tipo": type(exc).__name__},
+            )
+        except Exception:
+            pass
+        return False
 
 
 def _recopilar_alertas_terminos(persistir=True):
@@ -693,11 +715,19 @@ def _ciclo_vigilancia_bloqueado(
         str(p.get("radicado") or "").strip()
         for p in procesos_post_rev
         if p.get("activo", True) is not False
-        and p.get("estado_consulta") in ("error_portal", "reintento_pendiente", "revision_parcial")
+        and (
+            p.get("estado_consulta") in ("error_portal", "reintento_pendiente", "revision_parcial")
+            or bool(p.get("pdfs_ocr_pendientes"))
+        )
     ]
     procesos_no_conf = construir_procesos_no_confirmados(procesos_post_rev)
     radicados_no_conf = [x["radicado"] for x in procesos_no_conf]
     pdfs_ocr_pend = construir_pdfs_ocr_pendientes(procesos_post_rev)
+    reintentos_pend_n = sum(
+        1 for p in procesos_post_rev
+        if p.get("activo", True) is not False
+        and p.get("estado_consulta") == "reintento_pendiente"
+    )
     causa_real_ciclo = ""
     if not ok_rev:
         diag_rev = degradacion_servicios.diagnosticar_fallo_externo(
@@ -718,17 +748,19 @@ def _ciclo_vigilancia_bloqueado(
     elif not ok_desc and diag_desc:
         causa_real_ciclo = diag_desc["causa_real"]
 
-    degradado_ciclo = bool((not ok_rev) or (not ok_desc) or rad_pendientes_portal)
+    degradado_ciclo = bool((not ok_rev) or (not ok_desc) or rad_pendientes_portal or pdfs_ocr_pend)
+    revisar_ok_ciclo = bool(ok_rev and not rad_pendientes_portal and not pdfs_ocr_pend)
     estado = {
         "ultima_revision": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "procesos_activos": sum(1 for p in procesos_post_rev if p.get("activo", True)),
-        "revisar_ok": ok_rev,
+        "revisar_ok": revisar_ok_ciclo,
         "descargar_ok": ok_desc,
         "terminos_ok": ok_term,
         "degradado": degradado_ciclo,
-        "reanudable": bool(rad_pendientes_portal or descargas_fallidas or not ok_rev),
+        "reanudable": bool(rad_pendientes_portal or descargas_fallidas or not ok_rev or pdfs_ocr_pend),
         "procesos_con_fallo_count": len(rad_pendientes_portal),
         "procesos_no_confirmados_count": len(procesos_no_conf),
+        "reintentos_pendientes_count": reintentos_pend_n,
         "radicados_pendientes": rad_pendientes_portal,
         "radicados_no_confirmados": radicados_no_conf,
         "procesos_no_confirmados": procesos_no_conf,
@@ -738,7 +770,7 @@ def _ciclo_vigilancia_bloqueado(
         "causa_real": causa_real_ciclo,
         "hallazgos_nuevos": hallazgos,
         "alertas_terminos": alertas_terminos[:8],
-        "detalle_error": causa_real_ciclo if causa_real_ciclo else ("" if ok_rev else (salida_rev or "Fallo al ejecutar revisar_rama.py")[-400:]),
+        "detalle_error": causa_real_ciclo if causa_real_ciclo else ("" if revisar_ok_ciclo else (salida_rev or "Fallo o revisión incompleta en revisar_rama.py")[-400:]),
     }
 
     estado = _persistir_estado_vigilancia(estado)
@@ -823,18 +855,24 @@ def _ciclo_vigilancia_bloqueado(
         )
 
     try:
-        niv_vig = "INFO" if (ok_rev and not degradado_ciclo and meta_resumen.get("errores_portal", 0) == 0) else ("WARN" if ok_rev else "ERROR")
+        err_meta = int(meta_resumen.get("errores_portal", 0))
+        parc_meta = int(meta_resumen.get("revisiones_parciales", 0))
+        no_conf_eff = err_meta + reintentos_pend_n
+        niv_vig = "INFO" if (revisar_ok_ciclo and not degradado_ciclo and no_conf_eff == 0 and parc_meta == 0) else ("WARN" if ok_rev else "ERROR")
         bitacora_ejecucion.registrar(
             niv_vig,
             "vigilancia_rama",
-            f"Ciclo vigilancia completado: activos={estado['procesos_activos']}, novedades={len(hallazgos)}, no_confirmadas={meta_resumen.get('errores_portal', 0)}",
+            f"Ciclo vigilancia completado: activos={estado['procesos_activos']}, novedades={len(hallazgos)}, no_confirmadas={no_conf_eff}, parciales={parc_meta}",
             evento="ciclo_vigilancia",
             contexto={
-                "revisar_ok": ok_rev,
+                "revisar_ok": revisar_ok_ciclo,
                 "descargar_ok": ok_desc,
                 "terminos_ok": ok_term,
-                "errores_portal": meta_resumen.get("errores_portal", 0),
-                "revisiones_parciales": meta_resumen.get("revisiones_parciales", 0),
+                "degradado": degradado_ciclo,
+                "errores_portal": err_meta,
+                "reintentos_pendientes": reintentos_pend_n,
+                "revisiones_parciales": parc_meta,
+                "pdfs_ocr_pendientes": len(pdfs_ocr_pend),
             },
         )
     except Exception:
@@ -1069,12 +1107,22 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
                 f"pendiente de reintento antes de marcar sin confirmar."
             )
         elif estado_consulta == "revision_parcial":
-            estado_lbl = "REVISIÓN PARCIAL (pendiente de revisar)"
+            estado_lbl = "REVISIÓN PARCIAL / INCOMPLETA (pendiente de revisar)"
             st_estado = 8  # Ámbar alerta
             cnt_parciales += 1
             explicacion = (
                 f"{limpiar_jerga_detalle_rama(detalle_estado)} "
                 f"No descarta novedades: conviene revisar manualmente en el portal."
+            )
+            if pubs_ord:
+                explicacion += f" Último registro conocido: {pubs_ord[0].get('fecha_iso') or 'previo'}."
+        elif estado_consulta in ("ok_con_resultados", "ok_sin_resultados") and proc.get("pdfs_ocr_pendientes"):
+            estado_lbl = "REVISIÓN PARCIAL / INCOMPLETA (PDF pendiente de OCR)"
+            st_estado = 8  # Ámbar alerta
+            cnt_parciales += 1
+            explicacion = (
+                "La consulta tiene PDF(s) omitido(s) por OCR pendiente. "
+                "No confirma ausencia de actuaciones dentro de esos documentos."
             )
             if pubs_ord:
                 explicacion += f" Último registro conocido: {pubs_ord[0].get('fecha_iso') or 'previo'}."

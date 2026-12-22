@@ -143,7 +143,13 @@ def test_reprocesar_ocr_pendientes_actualiza_estado(tmp_path):
 
     res = ui_html.reprocesar_pdfs_ocr_pendientes(str(ruta_est), extractor=extractor)
 
-    assert res == {"ok": True, "procesados": 1, "restantes": 2, "omitidos": 1}
+    assert res == {
+        "ok": True,
+        "procesados": 1,
+        "restantes": 2,
+        "omitidos": 1,
+        "motivos_fallo": ["ocr_pendiente", "archivo_no_encontrado"],
+    }
     estado = json.loads(ruta_est.read_text(encoding="utf-8"))
     assert estado["pdfs_ocr_pendientes"] == [str(pdf_pend), str(tmp_path / "no_existe.pdf")]
 
