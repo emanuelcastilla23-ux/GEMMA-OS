@@ -1,0 +1,181 @@
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import ui_html
+
+
+def test_evaluar_aviso_ocr_pendientes_vacio():
+    res = ui_html.evaluar_aviso_ocr_pendientes({})
+    assert res["mostrar"] is False
+    assert res["cantidad"] == 0
+    assert res["mensaje"] == ""
+
+    res_cero = ui_html.evaluar_aviso_ocr_pendientes({"pdfs_ocr_pendientes": []})
+    assert res_cero["mostrar"] is False
+    assert res_cero["cantidad"] == 0
+
+
+def test_evaluar_aviso_ocr_pendientes_singular_y_plural():
+    res1 = ui_html.evaluar_aviso_ocr_pendientes({"pdfs_ocr_pendientes": ["a.pdf"]})
+    assert res1["mostrar"] is True
+    assert res1["cantidad"] == 1
+    assert "1 PDF" in res1["mensaje"]
+
+    res2 = ui_html.evaluar_aviso_ocr_pendientes(
+        {"pdfs_ocr_pendientes": ["a.pdf", {"ruta": "b.pdf"}]}
+    )
+    assert res2["mostrar"] is True
+    assert res2["cantidad"] == 2
+    assert "2 PDFs" in res2["mensaje"]
+
+
+def test_reprocesar_pdfs_ocr_pendientes_limpia_completados(tmp_path: Path):
+    pdf_ok = tmp_path / "ok.pdf"
+    pdf_pend = tmp_path / "pend.pdf"
+    pdf_ok.write_bytes(b"%PDF-1.4 ok")
+    pdf_pend.write_bytes(b"%PDF-1.4 pend")
+    ruta_missing = str(tmp_path / "inexistente.pdf")
+
+    estado_path = tmp_path / "estado_vigilancia.json"
+    estado_path.write_text(
+        json.dumps(
+            {
+                "errores_portal": 0,
+                "pdfs_ocr_pendientes": [
+                    str(pdf_ok),
+                    {"ruta": str(pdf_pend)},
+                    ruta_missing,
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    llamadas = []
+
+    def fake_extractor(ruta):
+        llamadas.append(ruta)
+        if ruta == str(pdf_ok):
+            return {"texto": "contenido extraido", "ocr_pendiente": False}
+        return {"texto": "", "ocr_pendiente": True}
+
+    res = ui_html.reprocesar_pdfs_ocr_pendientes(str(estado_path), extractor=fake_extractor)
+
+    assert res["ok"] is True
+    assert res["procesados"] == 1
+    assert res["restantes"] == 2
+    assert res["omitidos"] == 1
+    assert llamadas == [str(pdf_ok), str(pdf_pend)]
+
+    actualizado = json.loads(estado_path.read_text(encoding="utf-8"))
+    assert actualizado["pdfs_ocr_pendientes"] == [{"ruta": str(pdf_pend)}, ruta_missing]
+
+
+def test_reprocesar_pdfs_ocr_pendientes_conserva_en_excepcion(tmp_path: Path):
+    pdf_err = tmp_path / "err.pdf"
+    pdf_err.write_bytes(b"%PDF-1.4 err")
+
+    estado_path = tmp_path / "estado_vigilancia.json"
+    estado_path.write_text(
+        json.dumps({"pdfs_ocr_pendientes": [str(pdf_err)]}),
+        encoding="utf-8",
+    )
+
+    def failing_extractor(_ruta):
+        raise RuntimeError("fallo simulado")
+
+    res = ui_html.reprocesar_pdfs_ocr_pendientes(str(estado_path), extractor=failing_extractor)
+    assert res["ok"] is True
+    assert res["procesados"] == 0
+    assert res["restantes"] == 1
+
+    actualizado = json.loads(estado_path.read_text(encoding="utf-8"))
+    assert actualizado["pdfs_ocr_pendientes"] == [str(pdf_err)]
+
+
+def test_reprocesar_pdfs_ocr_merge_concurrente_y_sin_datos_sensibles(tmp_path: Path):
+    import revisar_rama
+    import vigilancia_rama
+
+    san = revisar_rama._sanitizar_pdfs_ocr_pendientes([
+        {
+            "radicado": "13001400300120260000100",
+            "titulo": "Auto de tramite confidencial",
+            "enlace": "https://portal.ejemplo/doc/123",
+            "paginas": 12,
+            "motivo": "tamano",
+            "ruta": "/tmp/cache/doc1.pdf",
+        }
+    ])
+    assert san == [
+        {
+            "radicado": "13001400300120260000100",
+            "paginas": 12,
+            "motivo": "tamano",
+            "ruta": "/tmp/cache/doc1.pdf",
+        }
+    ]
+    assert "titulo" not in san[0]
+    assert "enlace" not in san[0]
+
+    cons = vigilancia_rama.construir_pdfs_ocr_pendientes([
+        {
+            "radicado": "13001400300120260000100",
+            "activo": True,
+            "pdfs_ocr_pendientes": [
+                {
+                    "titulo": "Auto de tramite confidencial",
+                    "enlace": "https://portal.ejemplo/doc/123",
+                    "paginas": 12,
+                    "motivo": "tamano",
+                    "ruta": "/tmp/cache/doc1.pdf",
+                }
+            ],
+        }
+    ])
+    assert cons == [
+        {
+            "radicado": "13001400300120260000100",
+            "paginas": 12,
+            "motivo": "tamano",
+            "ruta": "/tmp/cache/doc1.pdf",
+        }
+    ]
+    assert "titulo" not in cons[0]
+    assert "enlace" not in cons[0]
+
+    pdf_ok = tmp_path / "ok.pdf"
+    pdf_nuevo = tmp_path / "nuevo.pdf"
+    pdf_ok.write_bytes(b"%PDF-1.4 ok")
+    pdf_nuevo.write_bytes(b"%PDF-1.4 nuevo")
+    sin_ruta = {"radicado": "13001400300120260000100", "paginas": 3, "motivo": "tamano"}
+
+    estado_path = tmp_path / "estado_vigilancia.json"
+    estado_path.write_text(
+        json.dumps({"errores_portal": 0, "pdfs_ocr_pendientes": [str(pdf_ok), sin_ruta]}),
+        encoding="utf-8",
+    )
+
+    def extractor_con_cambio_concurrente(_ruta):
+        estado_path.write_text(
+            json.dumps(
+                {
+                    "errores_portal": 0,
+                    "campo_nuevo": "ok",
+                    "pdfs_ocr_pendientes": [str(pdf_ok), sin_ruta, str(pdf_nuevo)],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return {"texto": "ok", "ocr_pendiente": False}
+
+    res = ui_html.reprocesar_pdfs_ocr_pendientes(str(estado_path), extractor=extractor_con_cambio_concurrente)
+    assert res == {"ok": True, "procesados": 1, "restantes": 2, "omitidos": 1}
+
+    final = json.loads(estado_path.read_text(encoding="utf-8"))
+    assert final["campo_nuevo"] == "ok"
+    assert final["pdfs_ocr_pendientes"] == [sin_ruta, str(pdf_nuevo)]

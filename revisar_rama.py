@@ -2754,6 +2754,7 @@ def consultar_todos(
             "fases_verificadas": fases_ok,
             "fases_error": [{"fase": f, "motivo": m} for f, m in fases_err],
             "fases_truncadas": fases_trunc,
+            "pdfs_ocr_pendientes": _sanitizar_pdfs_ocr_pendientes(st.get("pdfs_ocr_pendientes")),
             "metricas_fases": dict(st["metricas_fases"]),
         }
         st["proc"] = None
@@ -2841,6 +2842,9 @@ def consultar_todos(
                 st["fases_verificadas"].append("corto")
             st["confirmados"] = _fusionar_items(st["confirmados"], res_acotado.get("confirmados") or [])
             st["posibles"] = _fusionar_items(st["posibles"], res_acotado.get("posibles") or [])
+            st.setdefault("pdfs_ocr_pendientes", []).extend(
+                _sanitizar_pdfs_ocr_pendientes(res_acotado.get("pdfs_ocr_pendientes"))
+            )
             metrica = {
                 "modo": "portal_inicio_acotado",
                 "desde": res_acotado.get("_desde_proc", ""),
@@ -2936,6 +2940,7 @@ def consultar_todos(
         st["fases_verificadas"] = []
         st["fases_error"] = []
         st["fases_truncadas"] = []
+        st["pdfs_ocr_pendientes"] = []
         st["metricas_fases"] = {}
         st["consulta_inicio_ts"] = ""
         st["consulta_registrada"] = False
@@ -3278,6 +3283,24 @@ def consultar_todos(
     return res
 
 
+def _sanitizar_pdfs_ocr_pendientes(items):
+    """Conserva solo metadatos operativos mínimos de PDFs con OCR pendiente (sin titulo, enlace ni nombres de partes)."""
+    salida = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        reg = {
+            "paginas": int(it.get("paginas") or 0),
+            "motivo": str(it.get("motivo") or "tamano").strip(),
+        }
+        if it.get("radicado"):
+            reg["radicado"] = str(it.get("radicado")).strip()
+        if it.get("ruta"):
+            reg["ruta"] = str(it.get("ruta")).strip()
+        salida.append(reg)
+    return salida
+
+
 def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_consultados=None):
     """Relee radicados.json bajo bloqueo, aplica resultados de Rama sin pisar altas concurrentes y guarda atómicamente."""
     import gestion_radicados
@@ -3345,6 +3368,11 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                 p["fases_truncadas"] = fases_trunc
             else:
                 p.pop("fases_truncadas", None)
+            ocr_pend = _sanitizar_pdfs_ocr_pendientes(res.get("pdfs_ocr_pendientes"))
+            if ocr_pend:
+                p["pdfs_ocr_pendientes"] = ocr_pend
+            else:
+                p.pop("pdfs_ocr_pendientes", None)
             p["fallos_consecutivos"] = 0
             p["sin_confirmar"] = False
             if estado != "revision_parcial":

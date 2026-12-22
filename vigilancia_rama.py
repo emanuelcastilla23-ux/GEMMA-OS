@@ -245,6 +245,12 @@ def _persistir_estado_vigilancia(estado):
             pendiente for pendiente in estado.get("descargas_pendientes", [])
             if re.sub(r"\D", "", str(pendiente).split("|", 1)[0]) in activos
         ]
+        ocr_pend_activos = [
+            item for item in estado.get("pdfs_ocr_pendientes", [])
+            if isinstance(item, dict) and re.sub(r"\D", "", str(item.get("radicado", ""))) in activos
+        ]
+        resultado["pdfs_ocr_pendientes"] = ocr_pend_activos
+        resultado["pdfs_ocr_pendientes_count"] = len(ocr_pend_activos)
         _, alertas, _ = _recopilar_alertas_terminos(persistir=False)
         resultado["alertas_terminos"] = alertas[:8]
 
@@ -267,6 +273,31 @@ def _persistir_estado_vigilancia(estado):
                 os.unlink(tmp_est)
 
     return resultado
+
+
+def construir_pdfs_ocr_pendientes(procesos):
+    """Extrae solo metadatos operativos mínimos de PDFs con OCR pendiente (sin titulo, enlace ni nombres de partes)."""
+    salida = []
+    vistos = set()
+    for p in procesos or []:
+        if not isinstance(p, dict) or p.get("activo", True) is False:
+            continue
+        rad = str(p.get("radicado") or "").strip()
+        for it in p.get("pdfs_ocr_pendientes") or []:
+            if not isinstance(it, dict):
+                continue
+            reg = {
+                "radicado": rad,
+                "paginas": int(it.get("paginas") or 0),
+                "motivo": str(it.get("motivo") or "tamano").strip(),
+            }
+            if it.get("ruta"):
+                reg["ruta"] = str(it.get("ruta")).strip()
+            clave = (rad, reg.get("ruta", ""), reg["paginas"], reg["motivo"])
+            if clave not in vistos:
+                vistos.add(clave)
+                salida.append(reg)
+    return salida
 
 
 def construir_procesos_no_confirmados(procesos):
@@ -528,6 +559,7 @@ def _ciclo_vigilancia_bloqueado(
     ]
     procesos_no_conf = construir_procesos_no_confirmados(procesos_post_rev)
     radicados_no_conf = [x["radicado"] for x in procesos_no_conf]
+    pdfs_ocr_pend = construir_pdfs_ocr_pendientes(procesos_post_rev)
     causa_real_ciclo = ""
     if not ok_rev:
         diag_rev = degradacion_servicios.diagnosticar_fallo_externo(
@@ -561,6 +593,8 @@ def _ciclo_vigilancia_bloqueado(
         "radicados_no_confirmados": radicados_no_conf,
         "procesos_no_confirmados": procesos_no_conf,
         "descargas_pendientes": descargas_fallidas,
+        "pdfs_ocr_pendientes": pdfs_ocr_pend,
+        "pdfs_ocr_pendientes_count": len(pdfs_ocr_pend),
         "causa_real": causa_real_ciclo,
         "hallazgos_nuevos": hallazgos,
         "alertas_terminos": alertas_terminos[:8],

@@ -569,6 +569,12 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         <!-- Aviso discreto de consultas no confirmadas -->
         <div id="vigilanciaAvisoBanner" class="hidden rounded-xl px-3.5 py-2.5 text-[12px] font-medium" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);"></div>
 
+        <!-- Aviso de PDFs con OCR pendiente y reproceso manual -->
+        <div id="ocrPendientesBanner" class="hidden flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-[12px] font-medium" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
+          <span id="ocrPendientesTexto"></span>
+          <button id="ocrReprocesarBtn" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0" style="background: var(--accent-soft); color: var(--accent);">Reprocesar OCR</button>
+        </div>
+
         <!-- Lista de expedientes -->
         <div id="processList" class="space-y-2.5">
           <!-- Renderizado por JS -->
@@ -2652,6 +2658,33 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       box.classList.add('hidden');
     }
   };
+  window.gemmaPy.ocrPendientesAviso = function (d) {
+    var box = document.getElementById('ocrPendientesBanner');
+    var txt = document.getElementById('ocrPendientesTexto');
+    var btn = document.getElementById('ocrReprocesarBtn');
+    if (!box || !txt) return;
+    if (d && d.mostrar && (d.cantidad > 0 || d.enProceso)) {
+      txt.textContent = d.mensaje || '';
+      if (btn) {
+        btn.disabled = !!d.enProceso;
+        btn.textContent = d.enProceso ? 'Reprocesando...' : 'Reprocesar OCR';
+      }
+      box.classList.remove('hidden');
+    } else {
+      txt.textContent = '';
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Reprocesar OCR';
+      }
+      box.classList.add('hidden');
+    }
+  };
+  var ocrBtn = document.getElementById('ocrReprocesarBtn');
+  if (ocrBtn) {
+    ocrBtn.addEventListener('click', function () {
+      send({ a: 'ocr_reprocesar' });
+    });
+  }
   var _pp = window.gemmaPy.procesos;
   window.gemmaPy.procesos = function (l) { _pp(l); kpiRender(); send({ a: 'resumen' }); };
   var _aa = window.gemmaPy.addAssistant, _kt = null;

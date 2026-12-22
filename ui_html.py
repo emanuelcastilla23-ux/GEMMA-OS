@@ -210,6 +210,120 @@ def _formatear_publicacion_ui(resumen_rama):
     return resumen
 
 
+def evaluar_aviso_ocr_pendientes(info_vig):
+    """Construye aviso para PDFs con OCR pendiente registrados en estado_vigilancia.json."""
+    info = info_vig if isinstance(info_vig, dict) else {}
+    raw = info.get("pdfs_ocr_pendientes")
+    if not isinstance(raw, list):
+        raw = []
+    pendientes = [x for x in raw if x is not None and str(x).strip()]
+    cantidad = len(pendientes)
+    if cantidad <= 0:
+        return {"mostrar": False, "cantidad": 0, "mensaje": "", "pendientes": []}
+    mensaje = (
+        "1 PDF pendiente de OCR manual."
+        if cantidad == 1
+        else f"{cantidad} PDFs pendientes de OCR manual."
+    )
+    return {
+        "mostrar": True,
+        "cantidad": cantidad,
+        "mensaje": mensaje,
+        "pendientes": pendientes,
+    }
+
+
+def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
+    """Reprocesa los PDFs listados en pdfs_ocr_pendientes y limpia los completados en estado_vigilancia.json."""
+    import json
+    import tempfile
+
+    if not ruta_estado or not os.path.exists(ruta_estado):
+        return {"ok": False, "procesados": 0, "restantes": 0, "omitidos": 0, "error": "estado_no_disponible"}
+    try:
+        with open(ruta_estado, encoding="utf-8") as f:
+            info = json.load(f)
+    except Exception:
+        return {"ok": False, "procesados": 0, "restantes": 0, "omitidos": 0, "error": "estado_invalido"}
+
+    if not isinstance(info, dict):
+        return {"ok": False, "procesados": 0, "restantes": 0, "omitidos": 0, "error": "estado_invalido"}
+
+    raw = info.get("pdfs_ocr_pendientes")
+    pendientes = list(raw) if isinstance(raw, list) else []
+    if not pendientes:
+        return {"ok": True, "procesados": 0, "restantes": 0, "omitidos": 0}
+
+    if extractor is None:
+        import ocr_pdf_rama
+
+        def extractor(ruta_pdf):
+            return ocr_pdf_rama.extraer_texto_pdf(
+                ruta_pdf,
+                habilitar_ocr=True,
+                saltar_si_excede_paginas=False,
+            )
+
+    def _clave_ocr_item(it):
+        if isinstance(it, dict):
+            ruta_i = str(it.get("ruta") or it.get("path") or it.get("archivo") or "").strip()
+            return ("dict", ruta_i, str(it.get("radicado") or "").strip(), str(it.get("motivo") or "").strip())
+        return ("str", str(it or "").strip())
+
+    procesados = 0
+    omitidos = 0
+    restantes_count = 0
+    procesados_claves = set()
+    for item in pendientes:
+        if isinstance(item, dict):
+            ruta_pdf = str(item.get("ruta") or item.get("path") or item.get("archivo") or "").strip()
+        else:
+            ruta_pdf = str(item or "").strip()
+        if not ruta_pdf or not os.path.isfile(ruta_pdf):
+            omitidos += 1
+            restantes_count += 1
+            continue
+        try:
+            res = extractor(ruta_pdf)
+            if isinstance(res, dict) and res.get("ocr_pendiente"):
+                restantes_count += 1
+            else:
+                procesados += 1
+                procesados_claves.add(_clave_ocr_item(item))
+        except Exception:
+            restantes_count += 1
+
+    try:
+        with open(ruta_estado, encoding="utf-8") as f:
+            info_actual = json.load(f)
+    except Exception:
+        return {"ok": False, "procesados": procesados, "restantes": restantes_count, "omitidos": omitidos, "error": "estado_invalido"}
+    if not isinstance(info_actual, dict):
+        return {"ok": False, "procesados": procesados, "restantes": restantes_count, "omitidos": omitidos, "error": "estado_invalido"}
+
+    actual_raw = info_actual.get("pdfs_ocr_pendientes")
+    actual_lista = list(actual_raw) if isinstance(actual_raw, list) else []
+    if procesados_claves:
+        restantes_merged = [it for it in actual_lista if _clave_ocr_item(it) not in procesados_claves]
+    else:
+        restantes_merged = actual_lista
+    info_actual["pdfs_ocr_pendientes"] = restantes_merged
+    directorio = os.path.dirname(os.path.abspath(ruta_estado)) or "."
+    fd, tmp_path = tempfile.mkstemp(prefix=".estado_vig_ocr_", suffix=".tmp", dir=directorio)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(info_actual, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, ruta_estado)
+    except Exception:
+        try:
+            os.remove(tmp_path)
+        except Exception:
+            pass
+        return {"ok": False, "procesados": procesados, "restantes": len(restantes_merged), "omitidos": omitidos, "error": "escritura_fallida"}
+
+    return {"ok": True, "procesados": procesados, "restantes": len(restantes_merged), "omitidos": omitidos}
+
+
 def evaluar_aviso_no_confirmadas(info_vig, ultimo_ciclo_avisado=""):
     """Construye aviso visible sin spam: solo avisa si pasa de 0 a >0 o cambia el conjunto no confirmado."""
     info = info_vig if isinstance(info_vig, dict) else {}
@@ -644,6 +758,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     self.temas.set_modo(modo)
             elif accion == "procesos":
                 self._js("procesos", self._lista_procesos())
+            elif accion == "ocr_reprocesar":
+                self._iniciar_reproceso_ocr()
             elif accion == "terminos_listar":
                 self._listar_terminos_ui()
             elif accion == "terminos_analizar":
@@ -901,6 +1017,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             except Exception:
                 return
         aviso = evaluar_aviso_no_confirmadas(info_vig, getattr(self, "_ultimo_ciclo_no_confirmadas", ""))
+        aviso_ocr = evaluar_aviso_ocr_pendientes(info_vig)
         self._ultimo_ciclo_no_confirmadas = aviso["ciclo_id"]
         if hasattr(self, "_js"):
             self._js(
@@ -911,9 +1028,58 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     "noConfirmadas": aviso["no_confirmadas"],
                 },
             )
+            self._js(
+                "ocrPendientesAviso",
+                {
+                    "mostrar": aviso_ocr["mostrar"],
+                    "cantidad": aviso_ocr["cantidad"],
+                    "mensaje": aviso_ocr["mensaje"],
+                    "enProceso": bool(getattr(self, "_ocr_en_proceso", False)),
+                },
+            )
             if aviso["emitir_toast"]:
                 self._js("toast", aviso["mensaje"], "accent")
         return aviso
+
+    def _iniciar_reproceso_ocr(self):
+        import threading
+        from PySide6.QtCore import QTimer
+
+        if getattr(self, "_ocr_en_proceso", False):
+            return
+        self._ocr_en_proceso = True
+        if hasattr(self, "_js"):
+            self._js(
+                "ocrPendientesAviso",
+                {
+                    "mostrar": True,
+                    "cantidad": 0,
+                    "mensaje": "Reprocesando PDFs con OCR pendiente...",
+                    "enProceso": True,
+                },
+            )
+
+        ruta_est = os.path.join(BASE, "estado_vigilancia.json")
+
+        def _worker():
+            res = reprocesar_pdfs_ocr_pendientes(ruta_est)
+            QTimer.singleShot(0, self, lambda r=res: self._ocr_reproceso_fin(r))
+
+        threading.Thread(target=_worker, daemon=True, name="ocr_reproceso_manual").start()
+
+    def _ocr_reproceso_fin(self, res):
+        self._ocr_en_proceso = False
+        if hasattr(self, "_sincronizar_aviso_vigilancia"):
+            self._sincronizar_aviso_vigilancia()
+        if hasattr(self, "_js"):
+            if isinstance(res, dict) and res.get("ok"):
+                self._js(
+                    "toast",
+                    f"OCR completado: {res.get('procesados', 0)} procesado(s), {res.get('restantes', 0)} pendiente(s).",
+                    "accent",
+                )
+            else:
+                self._js("toast", "No se pudo completar el reproceso OCR.", "danger")
 
     def _cargar_novedades(self):
         import json
@@ -980,7 +1146,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             self._js("procesos", self._lista_procesos())
             if info_vig and info_vig.get("en_curso"):
                 aviso = str(info_vig.get("aviso") or "Otra copia ya está vigilando").strip()
-                self._js("toast", aviso, "accent")
+                if es_manual:
+                    self._js("toast", aviso, "accent")
                 return
             errores = int((info_vig or {}).get("errores_portal", 0) or 0)
             ok_portal = bool(ok_proc and info_vig is not None and info_vig.get("ok", False))
