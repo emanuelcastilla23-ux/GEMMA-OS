@@ -292,7 +292,7 @@ def test_consultar_corto_portal_acotado_lee_fecha_en_pie_de_pdf(monkeypatch):
 
     monkeypatch.setattr(revisar_rama, "_http_get_bytes", fake_get)
     import ocr_pdf_rama
-    monkeypatch.setattr(ocr_pdf_rama, "extraer_texto_pdf", lambda raw: {"texto": texto_pdf, "ocr_aplicado": False})
+    monkeypatch.setattr(ocr_pdf_rama, "extraer_texto_pdf", lambda raw, **_kw: {"texto": texto_pdf, "ocr_aplicado": False})
 
     res = revisar_rama.consultar_corto_portal_acotado(
         {
