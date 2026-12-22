@@ -1547,14 +1547,16 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                             ocr_pendiente_doc = True
                             motivo_ocr = info_pdf.get("ocr_omitido_motivo") or "tamano"
                             pags_doc = int(info_pdf.get("paginas") or 0)
-                            pdfs_ocr_pendientes.append(
-                                {
-                                    "titulo": nombre_doc,
-                                    "enlace": href_abs,
-                                    "paginas": pags_doc,
-                                    "motivo": motivo_ocr,
-                                }
-                            )
+                            ruta_pend = _guardar_pdf_ocr_pendiente(raw_pdf)
+                            reg_pend = {
+                                "titulo": nombre_doc,
+                                "enlace": href_abs,
+                                "paginas": pags_doc,
+                                "motivo": motivo_ocr,
+                            }
+                            if ruta_pend:
+                                reg_pend["ruta"] = ruta_pend
+                            pdfs_ocr_pendientes.append(reg_pend)
                             _registrar_ocr_pendiente_bitacora(
                                 nombre_doc,
                                 motivo_ocr,
@@ -3403,6 +3405,28 @@ def consultar_todos(
         )
         fusionar_resultados_despacho(res, rev_desp.get("por_radicado") or {})
     return res
+
+
+def _guardar_pdf_ocr_pendiente(raw_pdf):
+    """Guarda un PDF pendiente de OCR en runtime/ocr_pendientes/<sha256>.pdf (solo hash, sin nombres de partes)."""
+    if not raw_pdf:
+        return ""
+    try:
+        datos = bytes(raw_pdf)
+        if not datos:
+            return ""
+        digest = hashlib.sha256(datos).hexdigest()
+        carpeta = os.path.join(BASE, "runtime", "ocr_pendientes")
+        os.makedirs(carpeta, exist_ok=True)
+        destino = os.path.join(carpeta, f"{digest}.pdf")
+        if not os.path.isfile(destino):
+            tmp = f"{destino}.tmp.{os.getpid()}"
+            with open(tmp, "wb") as f_out:
+                f_out.write(datos)
+            os.replace(tmp, destino)
+        return destino
+    except Exception:
+        return ""
 
 
 def _sanitizar_pdfs_ocr_pendientes(items):

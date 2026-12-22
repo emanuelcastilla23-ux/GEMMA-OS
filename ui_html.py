@@ -326,8 +326,7 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
             ruta_pdf = str(item or "").strip()
         if not ruta_pdf:
             omitidos += 1
-            restantes_count += 1
-            _agregar_motivo("sin_ruta_local")
+            procesados_claves.add(_clave_ocr_item(item))
             continue
         if not os.path.isfile(ruta_pdf):
             omitidos += 1
@@ -342,6 +341,10 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
             else:
                 procesados += 1
                 procesados_claves.add(_clave_ocr_item(item))
+                try:
+                    os.remove(ruta_pdf)
+                except OSError:
+                    pass
         except Exception as exc:
             restantes_count += 1
             _agregar_motivo(type(exc).__name__ or "error_ocr")
