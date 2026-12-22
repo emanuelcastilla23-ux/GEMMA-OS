@@ -1473,6 +1473,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
     pdfs_ocr_aplicados = 0
     pdfs_ocr_pendientes = []
     pdfs_escaneados_sin_texto = 0
+    errores_lectura_pdf = 0
     with _LOCK_CACHE_PORTAL:
         cache_pdfs = cache_portal.setdefault("pdfs", {})
 
@@ -1563,11 +1564,24 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                                 enlace=href_abs,
                                 radicado=rad,
                             )
-                    except Exception:
+                    except Exception as exc:
                         txt_pdf = ""
-                    if not ocr_pendiente_doc:
-                        with _LOCK_CACHE_PORTAL:
-                            cache_pdfs[href_abs] = txt_pdf
+                        errores_lectura_pdf += 1
+                        try:
+                            import bitacora_ejecucion
+                            bitacora_ejecucion.registrar(
+                                "ERROR",
+                                "revisar_rama",
+                                f"{type(exc).__name__}: {exc}",
+                                evento="error_lectura_pdf_estado",
+                                contexto={"radicado": rad, "enlace": href_abs},
+                            )
+                        except Exception:
+                            pass
+                    else:
+                        if not ocr_pendiente_doc and len((txt_pdf or "").strip()) >= 25:
+                            with _LOCK_CACHE_PORTAL:
+                                cache_pdfs[href_abs] = txt_pdf
                 pdfs_estado_leidos += 1
                 if len((txt_pdf or "").strip()) < 25:
                     pdfs_escaneados_sin_texto += 1
@@ -1663,6 +1677,9 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
     if pdfs_ocr_pendientes:
         truncado = True
         motivos_trunc.append(f"{len(pdfs_ocr_pendientes)} PDF(s) con OCR pendiente para paso aparte")
+    if errores_lectura_pdf > 0:
+        truncado = True
+        motivos_trunc.append(f"{errores_lectura_pdf} error(es) de descarga/lectura en PDF(s) de estado")
     if pdfs_escaneados_sin_texto > 0 and not confirmados:
         truncado = True
         motivos_trunc.append(f"{pdfs_escaneados_sin_texto} PDF(s) de estado escaneados sin texto seleccionable")
@@ -1695,6 +1712,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
         "pdfs_ocr_aplicados": pdfs_ocr_aplicados,
         "pdfs_ocr_pendientes": pdfs_ocr_pendientes,
         "pdfs_escaneados_sin_texto": pdfs_escaneados_sin_texto,
+        "errores_lectura_pdf": errores_lectura_pdf,
         "paginas": paginas_leidas,
         "corte_fecha_seguro": corte_fecha_seguro,
         "truncado": truncado,
@@ -1974,7 +1992,17 @@ def _cargar_cache_estados_hash(ruta=None):
             data = json.load(f)
         entradas = data.get("entradas") if isinstance(data, dict) else None
         return dict(entradas) if isinstance(entradas, dict) else {}
-    except Exception:
+    except Exception as exc:
+        try:
+            import bitacora_ejecucion
+            bitacora_ejecucion.registrar(
+                "WARN",
+                "revisar_rama",
+                f"{type(exc).__name__}: {exc}",
+                evento="cache_estados_corrupto",
+            )
+        except Exception:
+            pass
         return {}
 
 
@@ -1992,7 +2020,14 @@ def _guardar_cache_estados_hash(entradas, ruta=None):
     os.replace(tmp, destino)
 
 
-def leer_estado_pdf_cacheado(origen_pdf, nombre_doc="", ruta_cache=None, lector_pdf=None):
+def leer_estado_pdf_cacheado(
+    origen_pdf,
+    nombre_doc="",
+    ruta_cache=None,
+    lector_pdf=None,
+    url="",
+    fecha_publicacion="",
+):
     """Cachea estados por hash SHA-256 para no releer el PDF en ciclos posteriores."""
     if not origen_pdf:
         return {
@@ -2007,11 +2042,23 @@ def leer_estado_pdf_cacheado(origen_pdf, nombre_doc="", ruta_cache=None, lector_
     es_bytes = isinstance(origen_pdf, (bytes, bytearray))
     payload_hash = bytes(origen_pdf) if es_bytes else str(origen_pdf).encode("utf-8")
     digest = hashlib.sha256(payload_hash).hexdigest()
+    fecha_req = _validar_fecha_iso(fecha_publicacion) if fecha_publicacion else ""
+    url_req = str(url or "").strip()
 
     with _LOCK_CACHE_PORTAL:
         entradas = _cargar_cache_estados_hash(ruta=ruta_cache)
         existente = entradas.get(digest)
-    if isinstance(existente, dict) and "filas" in existente:
+    cache_valido = (
+        isinstance(existente, dict)
+        and "filas" in existente
+        and not existente.get("ocr_pendiente")
+        and not existente.get("error_lectura")
+        and not existente.get("truncado")
+        and (not existente.get("sha256") or existente.get("sha256") == digest)
+        and (not fecha_req or not existente.get("fecha_publicacion") or existente.get("fecha_publicacion") == fecha_req)
+        and (not url_req or not existente.get("url_estado") or existente.get("url_estado") == url_req)
+    )
+    if cache_valido:
         copia = dict(existente)
         if not copia.get("numero_estado") and nombre_doc:
             copia["numero_estado"] = _extraer_numero_estado("", nombre_doc=nombre_doc)
@@ -2019,42 +2066,80 @@ def leer_estado_pdf_cacheado(origen_pdf, nombre_doc="", ruta_cache=None, lector_
 
     ocr_pendiente_doc = False
     ocr_omitido_motivo = ""
+    error_lectura_doc = False
+    error_detalle = ""
+    truncado_doc = False
+    texto_pdf = ""
     if es_bytes:
-        if lector_pdf is not None:
-            res_lectura = lector_pdf(bytes(origen_pdf))
-            if isinstance(res_lectura, dict):
-                texto_pdf = res_lectura.get("texto", "")
-                ocr_pendiente_doc = bool(res_lectura.get("ocr_pendiente"))
-                ocr_omitido_motivo = str(res_lectura.get("ocr_omitido_motivo") or "")
+        try:
+            if lector_pdf is not None:
+                res_lectura = lector_pdf(bytes(origen_pdf))
+                if isinstance(res_lectura, dict):
+                    texto_pdf = res_lectura.get("texto", "")
+                    ocr_pendiente_doc = bool(res_lectura.get("ocr_pendiente"))
+                    ocr_omitido_motivo = str(res_lectura.get("ocr_omitido_motivo") or "")
+                    truncado_doc = bool(res_lectura.get("truncado"))
+                    if res_lectura.get("error") or res_lectura.get("error_lectura"):
+                        error_lectura_doc = True
+                        error_detalle = str(res_lectura.get("error") or res_lectura.get("error_lectura"))
+                else:
+                    texto_pdf = str(res_lectura or "")
             else:
-                texto_pdf = str(res_lectura or "")
-        else:
-            import ocr_pdf_rama
-            info_pdf = ocr_pdf_rama.extraer_texto_pdf(
-                bytes(origen_pdf),
-                max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
-                max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
-                saltar_si_excede_paginas=True,
-            )
-            texto_pdf = info_pdf.get("texto") or ""
-            if info_pdf.get("ocr_pendiente"):
-                ocr_pendiente_doc = True
-                ocr_omitido_motivo = str(info_pdf.get("ocr_omitido_motivo") or "tamano")
-                _registrar_ocr_pendiente_bitacora(
-                    nombre_doc,
-                    ocr_omitido_motivo,
-                    int(info_pdf.get("paginas") or 0),
-                    ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
-                    ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                import ocr_pdf_rama
+                info_pdf = ocr_pdf_rama.extraer_texto_pdf(
+                    bytes(origen_pdf),
+                    max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                    max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                    saltar_si_excede_paginas=True,
                 )
+                texto_pdf = info_pdf.get("texto") or ""
+                truncado_doc = bool(info_pdf.get("truncado"))
+                if info_pdf.get("error"):
+                    error_lectura_doc = True
+                    error_detalle = str(info_pdf.get("error"))
+                if info_pdf.get("ocr_pendiente"):
+                    ocr_pendiente_doc = True
+                    ocr_omitido_motivo = str(info_pdf.get("ocr_omitido_motivo") or "tamano")
+                    _registrar_ocr_pendiente_bitacora(
+                        nombre_doc,
+                        ocr_omitido_motivo,
+                        int(info_pdf.get("paginas") or 0),
+                        ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                        ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                    )
+        except Exception as exc:
+            error_lectura_doc = True
+            error_detalle = f"{type(exc).__name__}: {exc}"
+            texto_pdf = ""
+            try:
+                import bitacora_ejecucion
+                bitacora_ejecucion.registrar(
+                    "ERROR",
+                    "revisar_rama",
+                    error_detalle,
+                    evento="error_lectura_estado_cache",
+                    contexto={"sha256": digest},
+                )
+            except Exception:
+                pass
     else:
         texto_pdf = str(origen_pdf)
 
     parsed = parsear_texto_estado_despacho(texto_pdf, nombre_doc=nombre_doc)
     parsed["sha256"] = digest
+    if url_req:
+        parsed["url_estado"] = url_req
+    if fecha_req and not parsed.get("fecha_publicacion"):
+        parsed["fecha_publicacion"] = fecha_req
+        parsed["fecha_publicacion_conocida"] = True
     if ocr_pendiente_doc:
         parsed["ocr_pendiente"] = True
         parsed["ocr_omitido_motivo"] = ocr_omitido_motivo or "tamano"
+    elif error_lectura_doc:
+        parsed["error_lectura"] = True
+        parsed["error_detalle"] = error_detalle
+    elif truncado_doc:
+        parsed["truncado"] = True
     elif len((texto_pdf or "").strip()) >= 20:
         with _LOCK_CACHE_PORTAL:
             entradas = _cargar_cache_estados_hash(ruta=ruta_cache)
@@ -2383,7 +2468,18 @@ def revisar_estados_por_despacho(
                     html_det = _http_get_bytes(
                         opener, tj["detail_url"], timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
                     ).decode("utf-8", "ignore")
-                except Exception:
+                except Exception as exc:
+                    try:
+                        import bitacora_ejecucion
+                        bitacora_ejecucion.registrar(
+                            "WARN",
+                            "revisar_rama",
+                            f"{type(exc).__name__}: {exc}",
+                            evento="error_descarga_detalle_inicio",
+                            contexto={"enlace": tj["detail_url"]},
+                        )
+                    except Exception:
+                        pass
                     continue
                 with _LOCK_CACHE_PORTAL:
                     cache_portal.setdefault("detalles_html", {})[tj["detail_url"]] = html_det
@@ -2407,7 +2503,18 @@ def revisar_estados_por_despacho(
                         raw_pdf = _http_get_bytes(
                             opener, href_abs, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
                         )
-                    except Exception:
+                    except Exception as exc:
+                        try:
+                            import bitacora_ejecucion
+                            bitacora_ejecucion.registrar(
+                                "ERROR",
+                                "revisar_rama",
+                                f"{type(exc).__name__}: {exc}",
+                                evento="error_descarga_pdf_estado",
+                                contexto={"enlace": href_abs},
+                            )
+                        except Exception:
+                            pass
                         continue
                     with _LOCK_CACHE_PORTAL:
                         cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
