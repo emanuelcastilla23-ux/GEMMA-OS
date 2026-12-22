@@ -158,6 +158,7 @@ def _resumen_rama_proceso(proceso):
             "numeroEstado": str(item_sel.get("numero_estado") or "").strip(),
             "fechaDetectada": fecha_det if _fecha_iso_valida(fecha_det) else "",
             "fechaPublicacionConocida": bool(fecha_valida),
+            "sinVerificarDespacho": _es_publicacion_sin_verificar_despacho(item_sel),
         }
 
     visibles = [item for item in (proceso.get("ultimas_publicaciones_visibles") or []) if isinstance(item, dict)]
