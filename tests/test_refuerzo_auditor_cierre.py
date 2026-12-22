@@ -168,6 +168,7 @@ def test_ciclo_reintento_pendiente_y_ocr_no_reporta_limpio(tmp_path, monkeypatch
 
 def test_notificar_escritorio_registra_warn_si_falla_o_no_hay_notify_send(tmp_path, monkeypatch):
     ruta_bit = tmp_path / "bitacora.jsonl"
+    monkeypatch.setenv("GEMMA_BITACORA_EJECUCION", str(ruta_bit))
     monkeypatch.setattr(bitacora_ejecucion, "RUTA_DEFECTO", str(ruta_bit))
     monkeypatch.setattr(plataforma, "ES_MAC", False)
     monkeypatch.setattr(plataforma, "ES_WIN", False)
