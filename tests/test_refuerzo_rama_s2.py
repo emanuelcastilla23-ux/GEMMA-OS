@@ -245,7 +245,7 @@ def test_busquedas_simuladas_exito_lento_timeout_concurrencia_max_2_y_bitacora(t
                         f" Radicado {RAD_LENTO} CASO DOS el día 15 Dic 2026</li>",
                         1,
                     )
-                elif RAD_TIMEOUT in self.path:
+                elif RAD_TIMEOUT in self.path or "2026-00103" in self.path:
                     time.sleep(1.90)
                     cuerpo = _html_resultados("", 0)
                 elif RAD_EXITO in self.path:
@@ -316,25 +316,27 @@ print(json.dumps(res, ensure_ascii=False))
         e for e in bitacora_ejecucion.leer_entradas(ruta=str(ruta_bitacora))
         if e.get("modulo") == "revisar_rama" and e.get("evento") == "consulta_rama"
     ]
-    assert len(entradas) == 4
-    por_proc = {e["contexto"]["proceso"]: e["contexto"] for e in entradas}
-    assert set(por_proc.keys()) == {
+    assert len(entradas) == 8
+    por_proc_fase = {(e["contexto"]["proceso"], e["contexto"]["fase"]): e["contexto"] for e in entradas}
+    nombres_esperados = {
         "CASO SINTETICO UNO",
         "CASO SINTETICO DOS",
         "CASO SINTETICO TIMEOUT",
         "CASO SINTETICO CERO",
     }
-    for nombre_p, ctx in por_proc.items():
+    assert set(por_proc_fase.keys()) == {(n, f) for n in nombres_esperados for f in ("largo", "corto")}
+    for (nombre_p, fase_p), ctx in por_proc_fase.items():
         for campo in ("inicio", "fin", "segundos", "proceso", "fase", "resultado"):
-            assert campo in ctx, f"Falta {campo} en bitácora de {nombre_p}"
+            assert campo in ctx, f"Falta {campo} en bitácora de {nombre_p}/{fase_p}"
         assert ctx["inicio"]
         assert ctx["fin"]
         assert isinstance(ctx["segundos"], (int, float)) and ctx["segundos"] >= 0.0
-        assert ctx["fase"] == "largo"
-    assert por_proc["CASO SINTETICO UNO"]["resultado"] == "ok_con_resultados"
-    assert por_proc["CASO SINTETICO DOS"]["resultado"] == "ok_con_resultados"
-    assert por_proc["CASO SINTETICO TIMEOUT"]["resultado"] == "timeout"
-    assert por_proc["CASO SINTETICO CERO"]["resultado"] == "ok_sin_resultados"
+        assert ctx["fase"] == fase_p
+    assert por_proc_fase[("CASO SINTETICO UNO", "largo")]["resultado"] == "ok_con_resultados"
+    assert por_proc_fase[("CASO SINTETICO DOS", "largo")]["resultado"] == "ok_con_resultados"
+    assert por_proc_fase[("CASO SINTETICO TIMEOUT", "largo")]["resultado"] == "timeout"
+    assert por_proc_fase[("CASO SINTETICO TIMEOUT", "corto")]["resultado"] == "timeout"
+    assert por_proc_fase[("CASO SINTETICO CERO", "largo")]["resultado"] == "ok_sin_resultados"
 
 
 def test_tres_fallos_para_sin_confirmar_reintentos_2_y_5_min_y_alerta_con_desde(tmp_path, monkeypatch):
