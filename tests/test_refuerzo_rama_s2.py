@@ -665,3 +665,41 @@ print(json.dumps(res, ensure_ascii=False))
     assert "AUTO ADMITE DEMANDA" in res_live["mensaje"]
     assert "auto individual" not in res_live["mensaje"].lower()
 
+
+def test_es_doc_estado_general_no_descarta_autos_reales():
+    for nombre_estado in ("ESTADO_215.pdf", "01 ESTADO No. 215.pdf", "ESTADO 042-2026.pdf"):
+        assert revisar_rama._es_doc_estado_general(nombre_estado) is True
+        assert descargar_rama.es_documento_estado_general(nombre_estado) is True
+
+    for nombre_auto in (
+        "AUTO ESTADO CIVIL.pdf",
+        "AUTO FIJACIÓN DE FECHA.pdf",
+        "AUTO TRASLADO EXCEPCIONES.pdf",
+        "AUTO LISTA DE TESTIGOS.pdf",
+    ):
+        assert revisar_rama._es_doc_estado_general(nombre_auto) is False
+        assert descargar_rama.es_documento_estado_general(nombre_auto) is False
+
+
+def test_proceso_sin_providencia_suelta_exige_fecha_y_sin_flag_global():
+    proc = {
+        "tiene_providencia_suelta": False,
+        "providencia_suelta": False,
+        "novedades": [
+            {"fecha_iso": "2026-12-01", "titulo": "ESTADO_200.pdf", "tiene_providencia_suelta": False},
+        ],
+    }
+    assert descargar_rama.proceso_sin_providencia_suelta(proc, "") == (False, "")
+    assert descargar_rama.proceso_sin_providencia_suelta(proc, "2026-12-10") == (False, "")
+    assert descargar_rama.proceso_sin_providencia_suelta(proc, "2026-12-01") == (True, "ESTADO_200.pdf")
+    assert descargar_rama.proceso_sin_providencia_suelta(
+        {"tiene_providencia_suelta": False, "providencia_suelta": False}, "2026-12-01"
+    ) == (False, "")
+
+
+def test_consultar_todos_shutdown_sin_wait():
+    fuente = (ROOT / "revisar_rama.py").read_text(encoding="utf-8")
+    assert "executor.shutdown(wait=False, cancel_futures=True)" in fuente
+    assert "executor.shutdown(wait=True, cancel_futures=True)" not in fuente
+
+

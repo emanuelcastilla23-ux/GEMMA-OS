@@ -247,19 +247,19 @@ def es_documento_estado_general(nombre_doc):
         return False
     return bool(
         re.search(
-            r"(?<![A-Z0-9])(?:ESTADO|ESTADOS|TRASLADO|FIJACI[A-Z]*|EDICTO|LISTA|LISTADO|PLANILLA)(?![A-Z])",
+            r"^\s*\d*\s*ESTADOS?[\s._-]*(?:NO\.?\s*|NRO\.?\s*|N\s+)?\d+|(?<![A-Z0-9])ESTADOS?_\d+",
             u,
         )
     )
 
 
 def proceso_sin_providencia_suelta(proc, fecha_obj=""):
-    """Indica si el proceso o la publicación objetivo ya constan sin providencia suelta en el portal."""
+    """Indica si la publicación objetivo ya consta sin providencia suelta en el portal para esa fecha."""
     if not isinstance(proc, dict):
         return False, ""
-    if proc.get("tiene_providencia_suelta") is False or proc.get("providencia_suelta") is False:
-        return True, ""
     fecha_norm = _validar_fecha_iso(fecha_obj)
+    if not fecha_norm:
+        return False, ""
     fuentes = (
         (proc.get("novedades") or [])
         + (proc.get("historial_portal") or [])
@@ -270,7 +270,7 @@ def proceso_sin_providencia_suelta(proc, fecha_obj=""):
         if not isinstance(item, dict):
             continue
         f_it = _validar_fecha_iso(item.get("fecha_iso") or item.get("fecha"))
-        if fecha_norm and f_it and f_it != fecha_norm:
+        if f_it != fecha_norm:
             continue
         if "tiene_providencia_suelta" in item:
             candidatos.append(item)

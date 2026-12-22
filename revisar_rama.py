@@ -155,7 +155,7 @@ def _es_doc_estado_general(nombre_doc):
         return False
     return bool(
         re.search(
-            r"(?<![a-z0-9])(?:estado|estados|traslado|fijaci[a-z]*|edicto|lista|listado|planilla)(?![a-z])",
+            r"^\s*\d*\s*estados?[\s._-]*(?:no\.?\s*|nro\.?\s*|n\s+)?\d+|(?<![a-z0-9])estados?_\d+",
             norm_doc,
         )
     )
@@ -1419,7 +1419,14 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
         import adjuntos_actuaciones
         adjuntos_tarjeta = adjuntos_actuaciones.extraer_adjuntos_html(html_det, tj["detail_url"])
         docs = [(a["enlace"], a["nombre"]) for a in adjuntos_tarjeta]
-        tiene_suelta_tarjeta = any(not _es_doc_estado_general(n_doc) for _, n_doc in docs)
+        if not docs:
+            tiene_suelta_tarjeta = None
+        elif len(docs) < 10 and all(_es_doc_estado_general(n_doc) for _, n_doc in docs):
+            tiene_suelta_tarjeta = False
+        elif any(not _es_doc_estado_general(n_doc) for _, n_doc in docs):
+            tiene_suelta_tarjeta = True
+        else:
+            tiene_suelta_tarjeta = None
 
         hallado_en_tarjeta = False
         fecha_tarjeta = _validar_fecha_iso(tj["fecha"])
@@ -1508,7 +1515,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                 if meta_pdf.get("fecha_auto"):
                     cand["fecha_auto"] = meta_pdf["fecha_auto"]
                 cand["fase"] = "corto"
-                cand["tiene_providencia_suelta"] = bool(tiene_suelta_tarjeta)
+                cand["tiene_providencia_suelta"] = tiene_suelta_tarjeta
                 cand["radicado_completo"] = (nivel_efectivo == "completo")
                 if es_despacho_exacto:
                     cand["despacho_confirmado"] = True
@@ -2333,7 +2340,7 @@ def consultar_todos(procesos, fecha_inicio_global="", max_simultaneas=MAX_CONSUL
         for st_slot in slots:
             liberar_semaforo_slot(st_slot)
         try:
-            executor.shutdown(wait=True, cancel_futures=True)
+            executor.shutdown(wait=False, cancel_futures=True)
         except Exception:
             pass
         for pg, h_carga in handlers_carga:
