@@ -3291,6 +3291,7 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                     item_copy["rotulo_fecha"] = f"fecha de publicación desconocida · detectada {fecha_det}"
                 elif retraso > 1:
                     item_copy["rotulo_fecha"] = f"Detectada con {retraso} días de retraso"
+                item_copy.update(_metadatos_verificacion_publicacion(item_copy, p, res, hora or hoy))
                 hallados_norm.append(item_copy)
 
             p["historial_portal"] = hallados_norm
