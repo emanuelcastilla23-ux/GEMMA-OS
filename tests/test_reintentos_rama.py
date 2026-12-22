@@ -264,6 +264,169 @@ print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
         self.assertIn("largo", datos["fases_verificadas"])
         self.assertTrue(datos["metricas_fases"]["nombre"]["degradada"])
 
+    def test_http_get_json_reintenta_503_y_timeout_con_sleep_mock(self):
+        import io
+        import urllib.error
+        from unittest import mock
+        import resiliencia
+
+        llamadas = {"n": 0}
+        sleeps = []
+
+        class _RespOK:
+            status = 200
+            headers = {}
+
+            def __init__(self):
+                self._buf = io.BytesIO(b'{"ok": true}')
+
+            def read(self, n=-1):
+                return self._buf.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def _fake_open(_req, timeout=None):
+            llamadas["n"] += 1
+            if llamadas["n"] == 1:
+                raise urllib.error.HTTPError("https://ejemplo.test/api", 503, "Service Unavailable", {"Retry-After": "2"}, io.BytesIO(b""))
+            if llamadas["n"] == 2:
+                raise TimeoutError("timed out")
+            return _RespOK()
+
+        fake_opener = mock.Mock()
+        fake_opener.open.side_effect = _fake_open
+        res = resiliencia.http_get_json(
+            "https://ejemplo.test/api",
+            opener=fake_opener,
+            timeout=5.0,
+            max_intentos=3,
+            base_delay=0.1,
+            max_delay=5.0,
+            jitter=0.0,
+            sleep_fn=sleeps.append,
+        )
+        self.assertEqual(res, {"ok": True})
+        self.assertEqual(llamadas["n"], 3)
+        self.assertEqual(len(sleeps), 2)
+        self.assertGreaterEqual(sleeps[0], 2.0)
+
+    def test_http_get_json_no_reintenta_404(self):
+        import io
+        import urllib.error
+        from unittest import mock
+        import resiliencia
+
+        llamadas = {"n": 0}
+        sleeps = []
+
+        def _fake_open(_req, timeout=None):
+            llamadas["n"] += 1
+            raise urllib.error.HTTPError("https://ejemplo.test/missing", 404, "Not Found", {}, io.BytesIO(b""))
+
+        fake_opener = mock.Mock()
+        fake_opener.open.side_effect = _fake_open
+        with self.assertRaises(resiliencia.ErrorResiliencia) as ctx:
+            resiliencia.http_get_json(
+                "https://ejemplo.test/missing",
+                opener=fake_opener,
+                timeout=5.0,
+                max_intentos=3,
+                base_delay=0.1,
+                jitter=0.0,
+                sleep_fn=sleeps.append,
+            )
+        self.assertEqual(ctx.exception.codigo_http, 404)
+        self.assertEqual(llamadas["n"], 1)
+        self.assertEqual(sleeps, [])
+
+    def test_portal_publicaciones_get_respeta_retry_after_con_sleep_mock(self):
+        import io
+        import urllib.error
+        from unittest import mock
+
+        llamadas = {"n": 0}
+        sleeps = []
+
+        class _RespOK:
+            status = 200
+            headers = {}
+
+            def __init__(self):
+                self._buf = io.BytesIO(b"<html>ok</html>")
+
+            def read(self, n=-1):
+                return self._buf.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def _fake_open(_req, timeout=None):
+            llamadas["n"] += 1
+            if llamadas["n"] == 1:
+                raise urllib.error.HTTPError("https://portal.test", 503, "Service Unavailable", {"Retry-After": "1"}, io.BytesIO(b""))
+            return _RespOK()
+
+        fake_opener = mock.Mock()
+        fake_opener.open.side_effect = _fake_open
+        data = revisar_rama._http_get_bytes(
+            fake_opener,
+            "https://portal.test",
+            timeout=5.0,
+            reintentos=2,
+            esperas_reintento=(0.1, 2.0),
+            sleep_fn=sleeps.append,
+        )
+        self.assertEqual(data, b"<html>ok</html>")
+        self.assertEqual(llamadas["n"], 2)
+        self.assertEqual(sleeps, [1.0])
+
+    def test_vigilancia_registra_conteo_ciclo_degradado_sin_nombres(self):
+        from unittest import mock
+        import vigilancia_rama
+
+        with tempfile.TemporaryDirectory() as d:
+            ruta_rad = os.path.join(d, "radicados.json")
+            ruta_est = os.path.join(d, "estado_vigilancia.json")
+            ruta_lock = os.path.join(d, ".vig.lock")
+            ruta_inf = os.path.join(d, "informes")
+            os.makedirs(ruta_inf, exist_ok=True)
+            rad_err = "13001311000720240099900"
+            Path(ruta_rad).write_text(
+                json.dumps({
+                    "procesos": [{
+                        "radicado": rad_err,
+                        "nombre": "PARTE_PRUEBA_NO_IMPRIMIR",
+                        "activo": True,
+                        "estado_consulta": "error_portal",
+                        "causa_degradacion": "HTTP 503 Service Unavailable",
+                        "detalle_estado": "HTTP 503",
+                    }]
+                }),
+                encoding="utf-8",
+            )
+            with mock.patch.object(vigilancia_rama, "RUTA_JSON", ruta_rad), \
+                 mock.patch.object(vigilancia_rama, "RUTA_ESTADO", ruta_est), \
+                 mock.patch.object(vigilancia_rama, "RUTA_LOCK", ruta_lock), \
+                 mock.patch.object(vigilancia_rama, "CARPETA_INFORMES", ruta_inf), \
+                 mock.patch.object(vigilancia_rama, "_ejecutar_script", return_value=(True, "ok")), \
+                 mock.patch.object(vigilancia_rama, "_recopilar_alertas_terminos", return_value=(True, [], [])), \
+                 mock.patch.object(vigilancia_rama, "_abrir_excel_si_escritorio"), \
+                 mock.patch("bitacora_consultorio.registrar_evento"):
+                est = vigilancia_rama.reanudar_pendientes(notificar=False)
+            self.assertTrue(est["degradado"])
+            self.assertEqual(est["procesos_con_fallo_count"], 1)
+            self.assertEqual(est["procesos_no_confirmados_count"], 1)
+            guardado = json.loads(Path(ruta_est).read_text(encoding="utf-8"))
+            self.assertTrue(guardado["degradado"])
+            self.assertEqual(guardado["procesos_con_fallo_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

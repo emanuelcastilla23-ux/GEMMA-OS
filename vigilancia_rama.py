@@ -589,6 +589,8 @@ def _ciclo_vigilancia_bloqueado(
         "terminos_ok": ok_term,
         "degradado": degradado_ciclo,
         "reanudable": bool(rad_pendientes_portal or descargas_fallidas or not ok_rev),
+        "procesos_con_fallo_count": len(rad_pendientes_portal),
+        "procesos_no_confirmados_count": len(procesos_no_conf),
         "radicados_pendientes": rad_pendientes_portal,
         "radicados_no_confirmados": radicados_no_conf,
         "procesos_no_confirmados": procesos_no_conf,
@@ -682,7 +684,7 @@ def _ciclo_vigilancia_bloqueado(
         )
 
     try:
-        niv_vig = "INFO" if (ok_rev and meta_resumen.get("errores_portal", 0) == 0) else ("WARN" if ok_rev else "ERROR")
+        niv_vig = "INFO" if (ok_rev and not degradado_ciclo and meta_resumen.get("errores_portal", 0) == 0) else ("WARN" if ok_rev else "ERROR")
         bitacora_ejecucion.registrar(
             niv_vig,
             "vigilancia_rama",

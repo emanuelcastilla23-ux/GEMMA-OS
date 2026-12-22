@@ -1079,6 +1079,9 @@ def _http_get_bytes(
             if not es_trans or intento >= max_intentos:
                 break
             espera_s = esperas[min(intento - 1, len(esperas) - 1)]
+            ra = resiliencia._extraer_retry_after(getattr(exc, "causa", None) or exc)
+            if ra is not None and ra > 0:
+                espera_s = max(espera_s, min(ra, max(esperas) if esperas else ra))
         finally:
             _SEMAFORO_CONSULTAS_RAMA.release()
         if espera_s > 0:

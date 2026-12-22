@@ -510,7 +510,7 @@ def http_abrir(
         abrir = opener.open if opener is not None else urllib.request.urlopen
         resp = abrir(req, timeout=pol.timeout)
         status = getattr(resp, "status", None) or getattr(resp, "code", 200)
-        if status and int(status) >= 500:
+        if status and int(status) in HTTP_ESTADOS_REINTENTABLES:
             try:
                 resp.close()
             except Exception:
@@ -564,7 +564,7 @@ def http_get_bytes(
         req = urllib.request.Request(str(url), headers=cab)
         with abrir(req, timeout=pol.timeout) as resp:
             status = getattr(resp, "status", None) or getattr(resp, "code", 200)
-            if status and int(status) >= 500:
+            if status and int(status) in HTTP_ESTADOS_REINTENTABLES:
                 raise urllib.error.HTTPError(
                     str(url), int(status), f"HTTP {status}", getattr(resp, "headers", None), None
                 )
