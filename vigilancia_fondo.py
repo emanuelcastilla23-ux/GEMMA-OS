@@ -30,6 +30,12 @@ def main():
     h = est.get("hallazgos_nuevos") or []
     meta = est.get("resumen_excel") or {}
     errores = int(meta.get("errores_portal", 0) or 0)
+    en_curso = bool(est.get("en_curso", False))
+    aviso = str(est.get("aviso") or "").strip()
+    if en_curso and not aviso:
+        aviso = "Otra copia ya está vigilando"
+    if en_curso:
+        _emitir(aviso)
     if h:
         cuerpo = "\n".join(vr.formatear_linea_hallazgo(x) for x in h[:3])
         try:
@@ -39,7 +45,8 @@ def main():
     payload = {
         "ok": bool(est.get("revisar_ok", False)),
         "ultima_revision": str(est.get("ultima_revision") or ""),
-        "en_curso": bool(est.get("en_curso", False)),
+        "en_curso": en_curso,
+        "aviso": aviso,
         "degradado": bool(est.get("degradado", False)),
         "reanudable": bool(est.get("reanudable", False)),
         "causa_real": str(est.get("causa_real") or "")[:320],

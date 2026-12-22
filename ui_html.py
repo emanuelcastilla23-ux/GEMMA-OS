@@ -979,8 +979,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         if not hallazgos:
             self._js("procesos", self._lista_procesos())
             if info_vig and info_vig.get("en_curso"):
-                if es_manual:
-                    self._js("toast", "Ya hay una revisión de Rama Judicial en curso", "accent")
+                aviso = str(info_vig.get("aviso") or "Otra copia ya está vigilando").strip()
+                self._js("toast", aviso, "accent")
                 return
             errores = int((info_vig or {}).get("errores_portal", 0) or 0)
             ok_portal = bool(ok_proc and info_vig is not None and info_vig.get("ok", False))

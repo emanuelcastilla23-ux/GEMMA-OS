@@ -26,7 +26,12 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
 RUTA_ESTADO = os.path.join(BASE, "estado_vigilancia.json")
 RUTA_ALERTA = os.path.join(BASE, "alerta_rama_pendiente.txt")
-RUTA_LOCK = os.path.join(BASE, ".vigilancia.lock")
+def _ruta_lock_global():
+    base_cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base_cache, "gemma", "vigilancia.lock")
+
+
+RUTA_LOCK = _ruta_lock_global()
 RUTA_CHAT_LOCK = os.path.join(BASE, ".vigilancia_chat.lock")
 CARPETA_INFORMES = plataforma.carpeta_asistente("Informes_Rama")
 
@@ -308,6 +313,7 @@ def _estado_ciclo_en_curso():
                 est_prev = json.load(f_est)
             est_prev["en_curso"] = True
             est_prev["omitido_por_ciclo_activo"] = True
+            est_prev["aviso"] = "Otra copia ya está vigilando"
             return est_prev
         except Exception:
             pass
@@ -315,6 +321,7 @@ def _estado_ciclo_en_curso():
         "revisar_ok": False,
         "en_curso": True,
         "omitido_por_ciclo_activo": True,
+        "aviso": "Otra copia ya está vigilando",
         "hallazgos_nuevos": [],
         "resumen_excel": {"errores_portal": 0},
     }
@@ -331,6 +338,7 @@ def ciclo_vigilancia(
         return _estado_ciclo_en_curso()
     candado = None
     try:
+        os.makedirs(os.path.dirname(RUTA_LOCK) or ".", exist_ok=True)
         candado = open(RUTA_LOCK, "a+", encoding="utf-8")
         try:
             plataforma.bloquear(candado, no_bloquear=True)
