@@ -5,6 +5,7 @@ import plataforma
 import radicado_flexible
 import resiliencia
 import terminos_rama
+import hashlib
 import http.cookiejar
 import json
 import os
@@ -32,6 +33,9 @@ import memoria_agente
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
 RUTA_LOCK_REVISION = os.path.join(BASE, ".revisar_rama.lock")
+RUTA_CACHE_ESTADOS_DESPACHO = os.path.join(BASE, "runtime", "cache_estados_despacho.json")
+DIAS_HABILES_ESTADOS_DESPACHO = 3
+MAX_HASHES_CACHE_ESTADOS = 500
 URL_BUSQUEDA = os.environ.get("RAMA_URL_TEST") or "https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/search?q="
 
 TIMEOUT_MAX_PORTAL_S = 90
@@ -549,6 +553,7 @@ def tokens_parte_principal(proc):
 
 
 _ORDINAL_DESPACHO = {
+    "unico": 1, "unica": 1,
     "primer": 1, "primero": 1, "primera": 1,
     "segundo": 2, "segunda": 2,
     "tercer": 3, "tercero": 3, "tercera": 3,
@@ -559,11 +564,11 @@ _ORDINAL_DESPACHO = {
     "octavo": 8, "octava": 8,
     "noveno": 9, "novena": 9,
     "decimo": 10, "decima": 10,
-    "undecimo": 11, "undecima": 11, "decimoprimer": 11, "decimoprimero": 11, "decimoprimera": 11,
-    "duodecimo": 12, "duodecima": 12, "decimosegundo": 12, "decimosegunda": 12,
-    "decimotercer": 13, "decimotercero": 13, "decimotercera": 13,
-    "decimocuarto": 14, "decimocuarta": 14,
-    "decimoquinto": 15, "decimoquinta": 15,
+    "once": 11, "undecimo": 11, "undecima": 11, "decimoprimer": 11, "decimoprimero": 11, "decimoprimera": 11,
+    "doce": 12, "duodecimo": 12, "duodecima": 12, "decimosegundo": 12, "decimosegunda": 12,
+    "trece": 13, "decimotercer": 13, "decimotercero": 13, "decimotercera": 13,
+    "catorce": 14, "decimocuarto": 14, "decimocuarta": 14,
+    "quince": 15, "decimoquinto": 15, "decimoquinta": 15,
     "decimosexto": 16, "decimosexta": 16,
     "decimoseptimo": 17, "decimoseptima": 17,
     "decimooctavo": 18, "decimooctava": 18,
@@ -870,15 +875,19 @@ def planificar_fases(proc):
     fmt = str(proc.get("formato", "auto")).lower().strip()
     corto = rad_corto(rad)
     toks = tokens_partes(proc)
-    es_largo = len(rad_dig) in (21, 23) or (info is not None and info.get("tipo") in ("constitucional", "alta_corte"))
+    es_atipico_corte = info is not None and info.get("tipo") in ("constitucional", "alta_corte")
+    tiene_corto = bool(corto and not es_atipico_corte)
+    es_largo = len(rad_dig) in (21, 23) or es_atipico_corte
     if fmt == "largo":
-        return ["largo"] if es_largo else (["corto"] if corto else [])
+        if es_largo:
+            return ["largo", "corto"] if tiene_corto else ["largo"]
+        return ["corto"] if corto else []
     if fmt == "corto":
         return ["corto"] if corto else (["nombre"] if len(toks) >= 2 else [])
     fases = []
     if es_largo:
         fases.append("largo")
-    if corto and (not info or info.get("tipo") not in ("constitucional", "alta_corte")):
+    if tiene_corto:
         fases.append("corto")
     if len(toks) >= 2:
         fases.append("nombre")
@@ -1180,6 +1189,8 @@ def resolver_filtros_inicio(proc, url_inicio, cache_portal, opener):
         return {"soportado": False}
 
     with _LOCK_CACHE_PORTAL:
+        if cache_portal.get("inicio_no_soportado"):
+            return {"soportado": False}
         html_cat = cache_portal.get("inicio_html")
     if html_cat is None:
         try:
@@ -1195,6 +1206,8 @@ def resolver_filtros_inicio(proc, url_inicio, cache_portal, opener):
                 html_cat = cache_portal["inicio_html"]
 
     if "PublicacionesEfectosProcesalesPortletV2" not in html_cat:
+        with _LOCK_CACHE_PORTAL:
+            cache_portal["inicio_no_soportado"] = True
         return {"soportado": False}
 
     with _LOCK_CACHE_PORTAL:
@@ -1257,6 +1270,9 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
     """Consulta el buscador judicial nativo (/inicio) filtrado por despacho/ubicación y fecha desde, con corte seguro."""
     if not url_inicio:
         return {"soportado": False}
+    with _LOCK_CACHE_PORTAL:
+        if cache_portal.get("inicio_no_soportado"):
+            return {"soportado": False}
 
     rad = str(proc.get("radicado") or "").strip()
     nombre_proc = str(proc.get("nombre") or "").strip()
@@ -1332,6 +1348,8 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                 ).decode("utf-8", "ignore")
             except Exception as exc:
                 err_txt = f"Error consultando /inicio (pág {cur}): {exc}"
+                with _LOCK_CACHE_PORTAL:
+                    cache_portal["inicio_error_global"] = err_txt
                 es_to = resiliencia._es_timeout_exc(exc)
                 registrar_consulta_bitacora(
                     proc_lbl,
@@ -1347,6 +1365,8 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
 
             if cur == 1:
                 if "PublicacionesEfectosProcesalesPortletV2" not in html_pag:
+                    with _LOCK_CACHE_PORTAL:
+                        cache_portal["inicio_no_soportado"] = True
                     return {"soportado": False}
                 portlet_id = _detectar_portlet_inicio(html_pag)
                 ns = f"_{portlet_id}_"
@@ -1460,6 +1480,8 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                         raw_pdf = _http_get_bytes(
                             opener, href_abs, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
                         )
+                        with _LOCK_CACHE_PORTAL:
+                            cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
                         info_pdf = ocr_pdf_rama.extraer_texto_pdf(raw_pdf)
                         txt_pdf = info_pdf.get("texto") or ""
                         if info_pdf.get("ocr_aplicado"):
@@ -1598,11 +1620,801 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
     }
 
 
+_STOP_TOKENS_DESPACHO = {
+    "juzgado", "tribunal", "sala", "seccion", "subseccion", "corte", "consejo",
+    "despacho", "secretaria", "distrito", "judicial", "circuito", "municipal",
+    "pequenas", "causas", "competencia", "multiple", "oralidad", "sistema",
+    "escritural", "transitorio", "permanente", "adjunto", "del", "los", "las",
+    "para", "con", "por", "ante", "estado", "republica", "colombia", "rama",
+    "poder", "publico",
+} | set(_ORDINAL_DESPACHO.keys()) | ESPECIALIDADES_CONOCIDAS
+
+
+def ventana_ultimos_dias_habiles(hoy_iso="", dias_habiles=DIAS_HABILES_ESTADOS_DESPACHO):
+    """Devuelve (desde_iso, hasta_iso) para cubrir los últimos N días hábiles judiciales."""
+    base_iso = _validar_fecha_iso(hoy_iso) or datetime.now().strftime("%Y-%m-%d")
+    n = max(1, int(dias_habiles or DIAS_HABILES_ESTADOS_DESPACHO))
+    desde_dt = calendario_judicial.sumar_dias_habiles(base_iso, -n)
+    return desde_dt.isoformat(), base_iso
+
+
+def _es_linea_corte_encabezado(ln):
+    norm_ln = _norm(ln)
+    if not norm_ln:
+        return True
+    if re.search(r"\b(?:estado|se\s+fija|desfijado|constancia\s+secretarial)\b", norm_ln):
+        return True
+    if re.search(r"\b(?:radicado|rad|demandante|demandado|proceso|fecha\s+auto|actuacion)\b", norm_ln):
+        return True
+    if re.search(r"(?<!\d)(?:\d{3,6}\s*[-/]\s*(?:19|20)\d{2}|(?:19|20)\d{2}\s*[-/]\s*\d{3,6})(?!\d)", norm_ln):
+        return True
+    return False
+
+
+def extraer_encabezado_despacho_estado(texto_pdf):
+    """Extrae el despacho del encabezado del PDF usando el lector existente y subtítulos inmediatos."""
+    import descargar_rama
+
+    base = descargar_rama.extraer_encabezado_despacho(texto_pdf)
+    if not base:
+        return ""
+    lineas = [re.sub(r"\s+", " ", ln).strip() for ln in (texto_pdf or "").splitlines() if ln.strip()]
+    idx_match = -1
+    for i, ln in enumerate(lineas[:15]):
+        if re.search(r"\b(?:juzgado|tribunal|corte|consejo|despacho)\b", _norm(ln)):
+            idx_match = i
+            break
+    if idx_match < 0:
+        return base
+    partes = [base]
+    norm_acum = _norm(base)
+    for extra_ln in lineas[idx_match + 1: idx_match + 3]:
+        if _es_linea_corte_encabezado(extra_ln):
+            break
+        norm_extra = _norm(extra_ln)
+        if re.search(r"\b(?:juzgado|tribunal|corte|consejo)\b", norm_extra):
+            break
+        if norm_extra and norm_extra not in norm_acum:
+            partes.append(extra_ln.strip(" -–—:"))
+            norm_acum += " " + norm_extra
+    return " ".join(p for p in partes if p).strip()
+
+
+def _tokens_distintivos_despacho(desp_norm):
+    out = set()
+    for tok in re.findall(r"[a-z]{3,}", desp_norm or ""):
+        if tok not in _STOP_TOKENS_DESPACHO:
+            out.add(tok)
+    return out
+
+
+def _coincide_despacho_encabezado_estado(encabezado_txt, proc):
+    """Verifica coincidencia exacta entre el despacho del encabezado del estado y el proceso."""
+    enc_norm = _norm(encabezado_txt)
+    if not enc_norm:
+        return False
+    enc_dig = re.sub(r"\D", "", enc_norm)
+    perfil = perfil_despacho(proc)
+    if _tiene_conflicto_despacho(enc_norm, enc_dig, perfil):
+        return False
+    cod12 = perfil.get("cod12") or ""
+    if cod12 and cod12 in enc_dig:
+        return True
+
+    desp_proc_norm = _norm((proc or {}).get("despacho") or (proc or {}).get("juzgado") or "")
+    num_proc = perfil.get("num_juzgado")
+    num_enc = extraer_numero_despacho(enc_norm)
+    if num_proc is not None:
+        if num_enc != num_proc:
+            return False
+    elif num_enc is not None:
+        return False
+
+    esps = perfil.get("especialidades") or set()
+    if esps and not any(re.search(rf"\b{re.escape(e)}\b", enc_norm) for e in esps):
+        return False
+
+    jerarquias = set(perfil.get("jerarquias") or set())
+    if not jerarquias and len(cod12) == 12:
+        if cod12[5:7] in ("40", "41"):
+            jerarquias.add("municipal")
+        elif cod12[5:7] == "31":
+            jerarquias.add("circuito")
+
+    if "municipal" in jerarquias:
+        if "circuito" in enc_norm or not ("municipal" in enc_norm or "pequenas causas" in enc_norm):
+            return False
+    if "circuito" in jerarquias:
+        if "municipal" in enc_norm or "pequenas causas" in enc_norm:
+            return False
+        if (esps & {"civil", "penal", "promiscuo"}) and ("circuito" in desp_proc_norm or not desp_proc_norm):
+            if "circuito" not in enc_norm:
+                return False
+
+    corps_colegiadas = {
+        c for c in (perfil.get("corporaciones") or set())
+        if not c.startswith("juzgado") and not c.startswith("fiscalia")
+    }
+    ciudades = perfil.get("ciudades") or set()
+    deptos = perfil.get("deptos") or set()
+    if corps_colegiadas:
+        if not any(re.search(rf"\b{re.escape(c)}\b", enc_norm) for c in corps_colegiadas):
+            return False
+        if ciudades and any(re.search(rf"\b{re.escape(c)}\b", desp_proc_norm) for c in ciudades):
+            if not any(re.search(rf"\b{re.escape(c)}\b", enc_norm) for c in ciudades):
+                return False
+        return True
+    if not re.search(r"\b(?:juzgado|despacho)\b", enc_norm):
+        return False
+    if ciudades:
+        return any(re.search(rf"\b{re.escape(c)}\b", enc_norm) for c in ciudades)
+    if deptos:
+        return any(re.search(rf"\b{re.escape(d)}\b", enc_norm) for d in deptos)
+    distintivos = _tokens_distintivos_despacho(desp_proc_norm)
+    return bool(distintivos) and all(re.search(rf"\b{re.escape(t)}\b", enc_norm) for t in distintivos)
+
+
+def _extraer_radicados_linea_estado(linea):
+    """Extrae radicados cortos normalizados (AAAA-NNNNN) de una fila de tabla de estado."""
+    limpia = re.sub(
+        r"\b(?:ESTADO|AUTO|ACTA|ACUERDO|DECRETO|RESOLUCION)\s*(?:N[°ºo.]*\s*)?\d{1,6}\s*[-/]\s*(?:19|20)\d{2}\b",
+        " ",
+        linea or "",
+        flags=re.I,
+    )
+    hallados = []
+    vistos = set()
+
+    for m23 in re.finditer(r"(?<!\d)(?:\d[\s\-._]?){22}\d(?!\d)", limpia):
+        d23 = re.sub(r"\D", "", m23.group(0))
+        if len(d23) == 23 and d23[12:16].isdigit() and 1990 <= int(d23[12:16]) <= 2035:
+            corto = f"{d23[12:16]}-{d23[16:21]}"
+            if corto not in vistos:
+                vistos.add(corto)
+                hallados.append({"corto": corto, "rad_raw": m23.group(0).strip(), "rad23": d23})
+
+    for m21 in re.finditer(r"(?<!\d)(?:\d[\s\-._]?){20}\d(?!\d)", limpia):
+        d21 = re.sub(r"\D", "", m21.group(0))
+        if len(d21) == 21 and d21[5:7] in ("60", "61") and d21[12:16].isdigit() and 1990 <= int(d21[12:16]) <= 2035:
+            corto = f"{d21[12:16]}-{d21[16:21]}"
+            if corto not in vistos:
+                vistos.add(corto)
+                hallados.append({"corto": corto, "rad_raw": m21.group(0).strip(), "rad23": ""})
+
+    if hallados:
+        return hallados
+
+    # Formato típico de estado judicial: NNNN-AAAA o NNNNN-AAAA
+    for m_inv in re.finditer(
+        r"(?<!\d)(?<![/-])(\d{3,6})\s*(?:[-/_]|\s+DE\s+)\s*(199\d|20[0-3]\d)(?:\s*[-/]\s*\d{2})?(?!\d)",
+        limpia,
+        re.I,
+    ):
+        cons_str, anio = m_inv.group(1), m_inv.group(2)
+        cons_n = int(cons_str)
+        ancho = 6 if (len(cons_str) == 6 and cons_n >= 100000) else 5
+        corto = f"{anio}-{cons_n:0{ancho}d}"
+        if corto not in vistos:
+            vistos.add(corto)
+            hallados.append({"corto": corto, "rad_raw": m_inv.group(0).strip(), "rad23": ""})
+
+    # Formato AAAA-NNNNN / AAAA-NNNN (excluyendo fechas ISO AAAA-MM-DD)
+    for m_dir in re.finditer(
+        r"(?<!\d)(199\d|20[0-3]\d)\s*[-/_]\s*(\d{3,6})(?:\s*[-/]\s*(\d{2}))?(?![-/\d])",
+        limpia,
+    ):
+        anio, cons_str = m_dir.group(1), m_dir.group(2)
+        cons_n = int(cons_str)
+        ancho = 6 if (len(cons_str) == 6 and cons_n >= 100000) else 5
+        corto = f"{anio}-{cons_n:0{ancho}d}"
+        if corto not in vistos:
+            vistos.add(corto)
+            hallados.append({"corto": corto, "rad_raw": m_dir.group(0).strip(), "rad23": ""})
+
+    # Consecutivo corto sin ceros a la izquierda en primera columna (ej. "15-2026 | VERBAL...")
+    if not hallados:
+        m_col = re.match(r"^\s*(?:\d{1,3}\s*[|\t]\s*)?0*(\d{1,2})\s*[-/]\s*(199\d|20[0-3]\d)(?![-/\d])\b", limpia)
+        if m_col and int(m_col.group(1)) > 0:
+            corto = f"{m_col.group(2)}-{int(m_col.group(1)):05d}"
+            hallados.append({"corto": corto, "rad_raw": f"{m_col.group(1)}-{m_col.group(2)}", "rad23": ""})
+
+    return hallados
+
+
+def extraer_filas_estado_pdf(texto_pdf):
+    """Extrae las filas de un estado PDF indexadas por radicado corto normalizado."""
+    if not texto_pdf:
+        return []
+    cuerpo = re.split(r"\b(?:SE\s+FIJA|DESFIJADO)\b[\s\S]{0,160}?\bHOY\b", texto_pdf, maxsplit=1, flags=re.I)[0]
+    lineas = [re.sub(r"\s+", " ", ln).strip() for ln in cuerpo.splitlines() if ln.strip()]
+
+    bloques = []
+    actual = None
+    en_encabezado = True
+    for ln in lineas:
+        norm_ln = _norm(ln)
+        if re.match(r"^(?:se\s+fija|desfijado|constancia\s+secretarial)\b", norm_ln):
+            break
+        rads_ln = _extraer_radicados_linea_estado(ln)
+        if en_encabezado and not rads_ln:
+            continue
+        if rads_ln:
+            en_encabezado = False
+            if actual is not None:
+                bloques.append(actual)
+            actual = {"rads": rads_ln, "lineas": [ln]}
+        elif actual is not None and len(actual["lineas"]) < 6:
+            actual["lineas"].append(ln)
+    if actual is not None:
+        bloques.append(actual)
+
+    filas = []
+    vistas = set()
+    for blq in bloques:
+        texto_fila = " ".join(blq["lineas"])
+        for info_r in blq["rads"]:
+            corto = info_r["corto"]
+            fecha_auto = _extraer_fecha_auto_fila(texto_fila, corto)
+            clave = (corto, info_r["rad23"], fecha_auto)
+            if clave in vistas:
+                continue
+            vistas.add(clave)
+            filas.append({
+                "corto": corto,
+                "rad_raw": info_r["rad_raw"],
+                "rad23": info_r["rad23"],
+                "fecha_auto": fecha_auto,
+            })
+    return filas
+
+
+def parsear_texto_estado_despacho(texto_pdf, nombre_doc=""):
+    """Extrae despacho del encabezado, fecha del pie ('SE FIJA... HOY'), número de estado y filas."""
+    txt = texto_pdf or ""
+    encabezado = extraer_encabezado_despacho_estado(txt)
+    meta = extraer_metadatos_estado_pdf(txt, rad="", nombre_doc=nombre_doc)
+    filas = extraer_filas_estado_pdf(txt)
+    return {
+        "encabezado_despacho": encabezado,
+        "fecha_publicacion": meta["fecha_iso"],
+        "fecha_publicacion_conocida": bool(meta["fecha_iso"]),
+        "numero_estado": meta["numero_estado"],
+        "filas": filas,
+    }
+
+
+def _cargar_cache_estados_hash(ruta=None):
+    destino = ruta or RUTA_CACHE_ESTADOS_DESPACHO
+    if not destino or not os.path.isfile(destino):
+        return {}
+    try:
+        with open(destino, encoding="utf-8") as f:
+            data = json.load(f)
+        entradas = data.get("entradas") if isinstance(data, dict) else None
+        return dict(entradas) if isinstance(entradas, dict) else {}
+    except Exception:
+        return {}
+
+
+def _guardar_cache_estados_hash(entradas, ruta=None):
+    destino = ruta or RUTA_CACHE_ESTADOS_DESPACHO
+    if not destino:
+        return
+    recortadas = dict(list((entradas or {}).items())[-MAX_HASHES_CACHE_ESTADOS:])
+    carpeta = os.path.dirname(destino)
+    if carpeta:
+        os.makedirs(carpeta, exist_ok=True)
+    tmp = f"{destino}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"entradas": recortadas}, f, ensure_ascii=False)
+    os.replace(tmp, destino)
+
+
+def leer_estado_pdf_cacheado(origen_pdf, nombre_doc="", ruta_cache=None, lector_pdf=None):
+    """Cachea estados por hash SHA-256 para no releer el PDF en ciclos posteriores."""
+    if not origen_pdf:
+        return {
+            "sha256": "",
+            "encabezado_despacho": "",
+            "fecha_publicacion": "",
+            "fecha_publicacion_conocida": False,
+            "numero_estado": _extraer_numero_estado("", nombre_doc=nombre_doc),
+            "filas": [],
+        }, False
+
+    es_bytes = isinstance(origen_pdf, (bytes, bytearray))
+    payload_hash = bytes(origen_pdf) if es_bytes else str(origen_pdf).encode("utf-8")
+    digest = hashlib.sha256(payload_hash).hexdigest()
+
+    with _LOCK_CACHE_PORTAL:
+        entradas = _cargar_cache_estados_hash(ruta=ruta_cache)
+        existente = entradas.get(digest)
+    if isinstance(existente, dict) and "filas" in existente:
+        copia = dict(existente)
+        if not copia.get("numero_estado") and nombre_doc:
+            copia["numero_estado"] = _extraer_numero_estado("", nombre_doc=nombre_doc)
+        return copia, True
+
+    if es_bytes:
+        if lector_pdf is not None:
+            res_lectura = lector_pdf(bytes(origen_pdf))
+            texto_pdf = res_lectura.get("texto", "") if isinstance(res_lectura, dict) else str(res_lectura or "")
+        else:
+            import ocr_pdf_rama
+            info_pdf = ocr_pdf_rama.extraer_texto_pdf(bytes(origen_pdf))
+            texto_pdf = info_pdf.get("texto") or ""
+    else:
+        texto_pdf = str(origen_pdf)
+
+    parsed = parsear_texto_estado_despacho(texto_pdf, nombre_doc=nombre_doc)
+    parsed["sha256"] = digest
+    if len((texto_pdf or "").strip()) >= 20:
+        with _LOCK_CACHE_PORTAL:
+            entradas = _cargar_cache_estados_hash(ruta=ruta_cache)
+            entradas[digest] = parsed
+            try:
+                _guardar_cache_estados_hash(entradas, ruta=ruta_cache)
+            except OSError:
+                pass
+    return parsed, False
+
+
+def asignar_estado_a_procesos(
+    estado_parsed,
+    procesos,
+    hoy_iso="",
+    desde_iso="",
+    nombre_doc="",
+    enlace="",
+    fecha_tarjeta="",
+    tiene_providencia_suelta=None,
+):
+    """Asigna cada fila del estado al proceso activo cuyo radicado corto y despacho coincidan exactamente."""
+    if not isinstance(estado_parsed, dict):
+        return {}
+    encabezado = estado_parsed.get("encabezado_despacho") or ""
+    filas = estado_parsed.get("filas") or []
+    if not encabezado or not filas:
+        return {}
+
+    fecha_pie = _validar_fecha_iso(estado_parsed.get("fecha_publicacion") or "")
+    fecha_pub = fecha_pie or _validar_fecha_iso(fecha_tarjeta)
+    if desde_iso and fecha_pub and fecha_pub < desde_iso:
+        return {}
+
+    fecha_det = _validar_fecha_iso(hoy_iso) or datetime.now().strftime("%Y-%m-%d")
+    numero_estado = estado_parsed.get("numero_estado") or _extraer_numero_estado("", nombre_doc=nombre_doc)
+
+    por_corto = {}
+    for p in procesos or []:
+        if not isinstance(p, dict) or p.get("activo", True) is False:
+            continue
+        rad = str(p.get("radicado") or "").strip()
+        if not rad:
+            continue
+        corto_p = rad_corto(rad)
+        if corto_p:
+            por_corto.setdefault(corto_p, []).append(p)
+
+    if not por_corto:
+        return {}
+
+    asignados = {}
+    for fila in filas:
+        candidatos = por_corto.get(fila.get("corto") or "") or []
+        for proc in candidatos:
+            rad_proc = str(proc.get("radicado") or "").strip()
+            rad_dig = re.sub(r"\D", "", rad_proc)
+            if fila.get("rad23") and len(rad_dig) == 23 and fila["rad23"][:21] != rad_dig[:21]:
+                continue
+            if not _coincide_despacho_encabezado_estado(encabezado, proc):
+                continue
+
+            titulo_item = nombre_doc or (
+                f"ESTADO {numero_estado}" if numero_estado else f"ESTADO {fila.get('rad_raw') or fila['corto']}"
+            )
+            partes_txt = [titulo_item, encabezado]
+            if fila.get("rad_raw"):
+                partes_txt.append(f"Rad. {fila['rad_raw']}")
+            if fecha_pub:
+                partes_txt.append(f"el día {fecha_pub}")
+            cand = {
+                "titulo": titulo_item,
+                "enlace": enlace or "",
+                "posible": False,
+                "largo": bool(fila.get("rad23")),
+                "tiene_rad": True,
+                "hits": 0,
+                "fecha_iso": fecha_pub,
+                "fecha_publicacion": fecha_pub,
+                "fecha_detectada": fecha_det,
+                "fecha_deteccion": fecha_det,
+                "fecha_pie_estado": bool(fecha_pie),
+                "fecha_publicacion_conocida": bool(fecha_pub),
+                "adjuntos": [{"nombre": titulo_item, "enlace": enlace}] if enlace else [],
+                "texto": " · ".join(p_t for p_t in partes_txt if p_t),
+                "fase": "despacho",
+                "origen": "estado_despacho",
+                "despacho_confirmado": True,
+                "radicado_completo": bool(fila.get("rad23")),
+            }
+            if numero_estado:
+                cand["numero_estado"] = numero_estado
+            if fila.get("fecha_auto"):
+                cand["fecha_auto"] = fila["fecha_auto"]
+            if tiene_providencia_suelta is not None:
+                cand["tiene_providencia_suelta"] = bool(tiene_providencia_suelta)
+            asignados[rad_proc] = _fusionar_items(asignados.get(rad_proc, []), [cand])
+    return asignados
+
+
+def _firma_perfil_despacho(proc):
+    p = perfil_despacho(proc)
+    desp_norm = _norm((proc or {}).get("despacho") or (proc or {}).get("juzgado") or "")
+    return (
+        p.get("cod12") or "",
+        tuple(sorted(p.get("ciudades") or ())),
+        tuple(sorted(p.get("deptos") or ())),
+        tuple(sorted(
+            c for c in (p.get("corporaciones") or set())
+            if not c.startswith("juzgado") and not c.startswith("fiscalia")
+        )),
+        tuple(sorted(p.get("especialidades") or ())),
+        tuple(sorted(p.get("jerarquias") or ())),
+        p.get("num_juzgado"),
+        tuple(sorted(_tokens_distintivos_despacho(desp_norm))) if not (p.get("ciudades") or p.get("deptos")) else (),
+    )
+
+
+def _agrupar_procesos_por_despacho(procesos_activos, url_inicio, cache_portal, opener):
+    """Agrupa procesos activos por despacho distinto para hacer una sola consulta por despacho."""
+    grupos_cod12 = {}
+    perfiles_cod12 = {}
+    sin_cod12 = []
+
+    for proc in procesos_activos:
+        rad_dig = re.sub(r"\D", "", str(proc.get("radicado") or ""))
+        if len(rad_dig) == 23:
+            cod12 = rad_dig[:12]
+            grupos_cod12.setdefault(cod12, []).append(proc)
+            perfiles_cod12.setdefault(cod12, perfil_despacho(proc))
+        else:
+            sin_cod12.append(proc)
+
+    pendientes_por_firma = {}
+    for proc in sin_cod12:
+        p_corto = perfil_despacho(proc)
+        cod_match = ""
+        for cod12, p_c12 in perfiles_cod12.items():
+            if (
+                p_corto.get("num_juzgado") is not None
+                and p_corto.get("num_juzgado") == p_c12.get("num_juzgado")
+                and (p_corto.get("especialidades") or set()) == (p_c12.get("especialidades") or set())
+                and (p_corto.get("ciudades") or set())
+                and (p_corto.get("ciudades") or set()) == (p_c12.get("ciudades") or set())
+                and not ((p_corto.get("jerarquias") or set()) ^ (p_c12.get("jerarquias") or set()))
+            ):
+                cod_match = cod12
+                break
+        if cod_match:
+            grupos_cod12[cod_match].append(proc)
+        else:
+            firma = _firma_perfil_despacho(proc)
+            pendientes_por_firma.setdefault(firma, []).append(proc)
+
+    grupos_consulta = {}
+    for cod12, lista_p in grupos_cod12.items():
+        clave_q = (("cods", (cod12,)), "", "", "")
+        grupos_consulta[clave_q] = {
+            "filtros": {
+                "soportado": True,
+                "cods_despacho": [cod12],
+                "id_depto": cod12[:2],
+                "id_muni": cod12[:5],
+                "id_entidad": cod12[5:7],
+                "id_esp": cod12[7:9],
+                "es_despacho_exacto": True,
+            },
+            "procesos": list(lista_p),
+        }
+
+    for _, lista_p in pendientes_por_firma.items():
+        filtros = resolver_filtros_inicio(lista_p[0], url_inicio, cache_portal, opener)
+        if not filtros.get("soportado") or filtros.get("error"):
+            continue
+        cods = tuple(c for c in (filtros.get("cods_despacho") or []) if c)
+        clave_q = (
+            ("cods", cods) if cods else ("ubic", ()),
+            filtros.get("id_depto") or "",
+            filtros.get("id_muni") or "",
+            filtros.get("id_esp") or "",
+        )
+        if clave_q in grupos_consulta:
+            grupos_consulta[clave_q]["procesos"].extend(lista_p)
+        else:
+            grupos_consulta[clave_q] = {"filtros": filtros, "procesos": list(lista_p)}
+
+    return list(grupos_consulta.values())
+
+
+def revisar_estados_por_despacho(
+    procesos,
+    hoy="",
+    url_inicio="",
+    cache_portal=None,
+    dias_habiles=DIAS_HABILES_ESTADOS_DESPACHO,
+    ruta_cache=None,
+    lector_pdf=None,
+):
+    """Consulta estados de los últimos 3 días hábiles una vez por despacho distinto y asigna filas exactas."""
+    procesos_activos = [
+        p for p in (procesos or [])
+        if isinstance(p, dict)
+        and str(p.get("radicado") or "").strip()
+        and p.get("activo", True) is not False
+    ]
+    if not procesos_activos:
+        return {"soportado": False, "consultas_despacho": 0, "pdfs_leidos": 0, "cache_hits": 0, "por_radicado": {}}
+
+    url_ini = url_inicio or _derivar_url_inicio(os.environ.get("RAMA_URL_TEST") or URL_BUSQUEDA)
+    if not url_ini:
+        return {"soportado": False, "consultas_despacho": 0, "pdfs_leidos": 0, "cache_hits": 0, "por_radicado": {}}
+
+    if cache_portal is None:
+        cache_portal = {"inicio_html": None, "catalogo_despachos": None, "pdfs": {}}
+
+    with _LOCK_CACHE_PORTAL:
+        if cache_portal.get("inicio_no_soportado") or cache_portal.get("inicio_error_global"):
+            return {"soportado": False, "consultas_despacho": 0, "pdfs_leidos": 0, "cache_hits": 0, "por_radicado": {}}
+
+    hoy_test = next(
+        (_validar_fecha_iso(p.get("_fecha_fin_test")) for p in procesos_activos if _validar_fecha_iso(p.get("_fecha_fin_test"))),
+        "",
+    )
+    hoy_eff = _validar_fecha_iso(hoy) or hoy_test or datetime.now().strftime("%Y-%m-%d")
+    desde_iso, hasta_iso = ventana_ultimos_dias_habiles(hoy_eff, dias_habiles=dias_habiles)
+
+    opener = _crear_opener_portal()
+    grupos = _agrupar_procesos_por_despacho(procesos_activos, url_ini, cache_portal, opener)
+    if not grupos:
+        return {"soportado": False, "consultas_despacho": 0, "pdfs_leidos": 0, "cache_hits": 0, "por_radicado": {}}
+
+    por_radicado = {}
+    consultas_despacho = 0
+    pdfs_leidos = 0
+    cache_hits = 0
+    soportado_alguno = False
+
+    for grupo in grupos:
+        filtros = grupo["filtros"]
+        tarjetas_grupo = []
+        vistas_det = set()
+        consultas_despacho += 1
+
+        for cod_desp in filtros.get("cods_despacho") or [""]:
+            portlet_id = PORTLET_INICIO_DEFAULT
+            fechas_stream = []
+            orden_desc_ok = True
+            for cur in range(1, MAX_PAGINAS_INICIO + 1):
+                ns = f"_{portlet_id}_"
+                params = {
+                    "p_p_id": portlet_id,
+                    "p_p_lifecycle": "0",
+                    "p_p_state": "normal",
+                    "p_p_mode": "view",
+                    f"{ns}action": "busqueda",
+                    f"{ns}fechaInicio": desde_iso,
+                    f"{ns}fechaFin": hasta_iso,
+                }
+                if cod_desp:
+                    params[f"{ns}idDespacho"] = cod_desp
+                else:
+                    if filtros.get("id_depto"):
+                        params[f"{ns}idDepto"] = filtros["id_depto"]
+                    if filtros.get("id_muni"):
+                        params[f"{ns}idMuni"] = filtros["id_muni"]
+                    if filtros.get("id_esp"):
+                        params[f"{ns}idEspecialidad"] = filtros["id_esp"]
+                if cur > 1:
+                    params[f"{ns}cur"] = str(cur)
+
+                url_pag = url_ini + ("&" if "?" in url_ini else "?") + urlencode(params)
+                try:
+                    html_pag = _http_get_bytes(
+                        opener, url_pag, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                    ).decode("utf-8", "ignore")
+                except Exception as exc:
+                    with _LOCK_CACHE_PORTAL:
+                        cache_portal["inicio_error_global"] = str(exc)
+                    break
+
+                if cur == 1:
+                    if "PublicacionesEfectosProcesalesPortletV2" not in html_pag:
+                        with _LOCK_CACHE_PORTAL:
+                            cache_portal["inicio_no_soportado"] = True
+                        return {
+                            "soportado": False,
+                            "consultas_despacho": consultas_despacho,
+                            "pdfs_leidos": pdfs_leidos,
+                            "cache_hits": cache_hits,
+                            "por_radicado": por_radicado,
+                        }
+                    soportado_alguno = True
+                    portlet_id = _detectar_portlet_inicio(html_pag)
+                    ns = f"_{portlet_id}_"
+
+                tarjetas_pag = _parsear_tarjetas_inicio(html_pag, url_pag)
+                fechas_pag = [t["fecha"] for t in tarjetas_pag if t.get("fecha")]
+                if tarjetas_pag and len(fechas_pag) != len(tarjetas_pag):
+                    orden_desc_ok = False
+                for f_iso in fechas_pag:
+                    if fechas_stream and f_iso > fechas_stream[-1]:
+                        orden_desc_ok = False
+                    fechas_stream.append(f_iso)
+
+                for tj in tarjetas_pag:
+                    if tj["fecha"] and tj["fecha"] < desde_iso:
+                        continue
+                    if tj["detail_url"] not in vistas_det:
+                        vistas_det.add(tj["detail_url"])
+                        tarjetas_grupo.append(tj)
+
+                if orden_desc_ok and fechas_pag and min(fechas_pag) < desde_iso:
+                    break
+                hay_siguiente = (
+                    f"{ns}cur={cur + 1}" in html_pag
+                    or bool(re.search(rf"[?&]{re.escape(ns)}cur={cur + 1}(?:[&\"']|$)", html_pag))
+                )
+                if not hay_siguiente or not tarjetas_pag:
+                    break
+
+        for tj in tarjetas_grupo[:MAX_DETALLES_INICIO]:
+            with _LOCK_CACHE_PORTAL:
+                html_det = (cache_portal.get("detalles_html") or {}).get(tj["detail_url"])
+            if html_det is None:
+                try:
+                    html_det = _http_get_bytes(
+                        opener, tj["detail_url"], timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                    ).decode("utf-8", "ignore")
+                except Exception:
+                    continue
+                with _LOCK_CACHE_PORTAL:
+                    cache_portal.setdefault("detalles_html", {})[tj["detail_url"]] = html_det
+
+            import adjuntos_actuaciones
+            adjuntos_tarjeta = adjuntos_actuaciones.extraer_adjuntos_html(html_det, tj["detail_url"])
+            docs = [(a["enlace"], a["nombre"]) for a in adjuntos_tarjeta]
+            tiene_suelta_tarjeta = any(not _es_doc_estado_general(n_doc) for _, n_doc in docs)
+
+            for href_abs, nombre_doc in docs:
+                es_estado_pdf = bool(
+                    re.search(r"estado|traslado|fijaci|edicto|lista|planilla", _norm(nombre_doc))
+                    and nombre_doc.lower().endswith(".pdf")
+                )
+                if not es_estado_pdf:
+                    continue
+                with _LOCK_CACHE_PORTAL:
+                    raw_pdf = (cache_portal.get("pdfs_bytes") or {}).get(href_abs)
+                if raw_pdf is None:
+                    try:
+                        raw_pdf = _http_get_bytes(
+                            opener, href_abs, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                        )
+                    except Exception:
+                        continue
+                    with _LOCK_CACHE_PORTAL:
+                        cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
+
+                estado_parsed, fue_cache = leer_estado_pdf_cacheado(
+                    raw_pdf,
+                    nombre_doc=nombre_doc,
+                    ruta_cache=ruta_cache,
+                    lector_pdf=lector_pdf,
+                )
+                if fue_cache:
+                    cache_hits += 1
+                else:
+                    pdfs_leidos += 1
+
+                asignados_pdf = asignar_estado_a_procesos(
+                    estado_parsed,
+                    procesos_activos,
+                    hoy_iso=hoy_eff,
+                    desde_iso=desde_iso,
+                    nombre_doc=nombre_doc,
+                    enlace=href_abs,
+                    fecha_tarjeta=tj.get("fecha") or "",
+                    tiene_providencia_suelta=tiene_suelta_tarjeta,
+                )
+                for rad_asig, items_asig in asignados_pdf.items():
+                    por_radicado[rad_asig] = _fusionar_items(por_radicado.get(rad_asig, []), items_asig)
+
+    return {
+        "soportado": soportado_alguno,
+        "desde": desde_iso,
+        "hasta": hasta_iso,
+        "consultas_despacho": consultas_despacho,
+        "pdfs_leidos": pdfs_leidos,
+        "cache_hits": cache_hits,
+        "por_radicado": por_radicado,
+    }
+
+
+def fusionar_resultados_despacho(resultados, por_radicado):
+    """Suma los hallazgos de revisión por despacho a los resultados por proceso sin duplicar PDFs."""
+    if not isinstance(resultados, dict) or not por_radicado:
+        return resultados
+    for rad, items_desp in por_radicado.items():
+        if not items_desp:
+            continue
+        actual = resultados.setdefault(rad, {
+            "estado": "ok_con_resultados",
+            "detalle": "Estado del despacho verificado.",
+            "items": [],
+            "posibles": [],
+            "fases_verificadas": ["despacho"],
+            "fases_truncadas": [],
+            "metricas_fases": {},
+        })
+        lista_actual = list(actual.get("items") or [])
+        for it_d in items_desp:
+            coincidente = next(
+                (
+                    it for it in lista_actual
+                    if (it.get("enlace") and it.get("enlace") == it_d.get("enlace"))
+                    or (
+                        (it.get("titulo") or "") == (it_d.get("titulo") or "")
+                        and (it.get("fecha_iso") or "") == (it_d.get("fecha_iso") or "")
+                    )
+                ),
+                None,
+            )
+            if coincidente is not None:
+                if it_d.get("fecha_pie_estado") and it_d.get("fecha_iso"):
+                    coincidente["fecha_iso"] = it_d["fecha_iso"]
+                    coincidente["fecha_publicacion"] = it_d["fecha_iso"]
+                    coincidente["fecha_publicacion_conocida"] = True
+                if it_d.get("fecha_deteccion"):
+                    coincidente.setdefault("fecha_detectada", it_d["fecha_deteccion"])
+                    coincidente.setdefault("fecha_deteccion", it_d["fecha_deteccion"])
+                coincidente["origen"] = "estado_despacho"
+                coincidente["despacho_confirmado"] = True
+                if it_d.get("numero_estado") and not coincidente.get("numero_estado"):
+                    coincidente["numero_estado"] = it_d["numero_estado"]
+                if it_d.get("fecha_auto") and not coincidente.get("fecha_auto"):
+                    coincidente["fecha_auto"] = it_d["fecha_auto"]
+            else:
+                lista_actual.append(dict(it_d))
+        lista_actual.sort(key=lambda x: x.get("fecha_iso") or "", reverse=True)
+        actual["items"] = lista_actual
+        if actual.get("estado") in ("ok_sin_resultados", "posible_coincidencia"):
+            actual["estado"] = "ok_con_resultados"
+            fases_ok = list(actual.get("fases_verificadas") or [])
+            if "despacho" not in fases_ok:
+                fases_ok.append("despacho")
+            actual["fases_verificadas"] = fases_ok
+            actual["detalle"] = (
+                f"Portal verificado en fases {', '.join(fases_ok)} ({len(lista_actual)} publicaciones halladas)."
+            )
+        elif actual.get("estado") == "error_portal":
+            actual["estado"] = "revision_parcial"
+            fases_ok = list(actual.get("fases_verificadas") or [])
+            if "despacho" not in fases_ok:
+                fases_ok.append("despacho")
+            actual["fases_verificadas"] = fases_ok
+    return resultados
+
+
 class _PuenteCortoAsync(QObject):
     terminado = Signal(int, int, object)
 
 
-def consultar_todos(procesos, fecha_inicio_global="", max_simultaneas=MAX_CONSULTAS_SIMULTANEAS):
+def consultar_todos(
+    procesos,
+    fecha_inicio_global="",
+    max_simultaneas=MAX_CONSULTAS_SIMULTANEAS,
+    incluir_revision_despacho=True,
+):
     if not procesos:
         return {}
     url_base = os.environ.get("RAMA_URL_TEST") or URL_BUSQUEDA
@@ -2352,6 +3164,13 @@ def consultar_todos(procesos, fecha_inicio_global="", max_simultaneas=MAX_CONSUL
         _destruir_webengine(paginas_creadas, profile, app)
         paginas_creadas.clear()
         profile = None
+    if incluir_revision_despacho:
+        rev_desp = revisar_estados_por_despacho(
+            procesos,
+            url_inicio=url_inicio,
+            cache_portal=cache_portal,
+        )
+        fusionar_resultados_despacho(res, rev_desp.get("por_radicado") or {})
     return res
 
 
@@ -2531,11 +3350,17 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
             recientes = []
             for item in hallados_norm:
                 fecha_ref = item.get("fecha_iso") or item.get("fecha_detectada") or ""
-                if fecha_ref and fecha_ref >= desde:
+                es_estado_desp_activo = (
+                    item.get("origen") == "estado_despacho"
+                    and p.get("activo", True) is not False
+                )
+                if es_estado_desp_activo or (fecha_ref and fecha_ref >= desde):
                     recientes.append(item)
             ya_registradas = {(n.get("titulo"), n.get("fecha_iso") or "") for n in p.get("novedades", [])}
             for item in recientes:
-                if (item["titulo"], item.get("fecha_iso") or "") not in ya_registradas:
+                clave_nov = (item["titulo"], item.get("fecha_iso") or "")
+                if clave_nov not in ya_registradas:
+                    ya_registradas.add(clave_nov)
                     p.setdefault("novedades", []).append(item)
                     nuevos_totales += 1
 
