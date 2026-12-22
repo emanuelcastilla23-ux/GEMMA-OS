@@ -186,13 +186,16 @@ def test_reprocesar_pdfs_ocr_merge_concurrente_y_sin_datos_sensibles(tmp_path: P
     assert final["campo_nuevo"] == "ok"
     assert final["pdfs_ocr_pendientes"] == [str(pdf_nuevo)]
     assert final["pdfs_ocr_pendientes_count"] == 1
-    assert not pdf_ok.exists()
+    assert pdf_ok.exists()
 
 
 def test_reprocesar_pdf_pendiente_real_de_1_a_0_y_borra_temporal(tmp_path: Path):
-    import revisar_rama
+    import hashlib
 
-    pdf_pend = tmp_path / "pendiente_real.pdf"
+    carpeta_ocr = Path(ui_html.__file__).resolve().parent / "runtime" / "ocr_pendientes"
+    carpeta_ocr.mkdir(parents=True, exist_ok=True)
+    nombre_seguro = hashlib.sha256(b"pendiente_real_test").hexdigest() + ".pdf"
+    pdf_pend = carpeta_ocr / nombre_seguro
     pdf_pend.write_bytes(b"%PDF-1.4 contenido simulado")
 
     estado_path = tmp_path / "estado_vigilancia.json"

@@ -271,6 +271,22 @@ def evaluar_aviso_ocr_pendientes(info_vig):
     }
 
 
+def _es_ruta_ocr_temporal_segura(ruta_pdf, base_dir=None):
+    if not ruta_pdf:
+        return False
+    base = base_dir or os.path.dirname(os.path.abspath(__file__))
+    carpeta_permitida = os.path.realpath(os.path.join(base, "runtime", "ocr_pendientes"))
+    ruta_real = os.path.realpath(ruta_pdf)
+    try:
+        dentro = os.path.commonpath([carpeta_permitida, ruta_real]) == carpeta_permitida
+    except ValueError:
+        return False
+    if not dentro or ruta_real == carpeta_permitida:
+        return False
+    nombre = os.path.basename(ruta_real)
+    return bool(re.fullmatch(r"[0-9a-f]{64}\.pdf", nombre))
+
+
 def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
     """Reprocesa los PDFs listados en pdfs_ocr_pendientes y limpia los completados en estado_vigilancia.json."""
     import json
@@ -333,6 +349,19 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
             restantes_count += 1
             _agregar_motivo("archivo_no_encontrado")
             continue
+        max_bytes_ocr = 25 * 1024 * 1024
+        try:
+            tamano_pdf = os.path.getsize(ruta_pdf)
+        except OSError:
+            omitidos += 1
+            restantes_count += 1
+            _agregar_motivo("archivo_no_encontrado")
+            continue
+        if tamano_pdf > max_bytes_ocr:
+            omitidos += 1
+            restantes_count += 1
+            _agregar_motivo("archivo_demasiado_grande")
+            continue
         try:
             res = extractor(ruta_pdf)
             if isinstance(res, dict) and res.get("ocr_pendiente"):
@@ -341,10 +370,11 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
             else:
                 procesados += 1
                 procesados_claves.add(_clave_ocr_item(item))
-                try:
-                    os.remove(ruta_pdf)
-                except OSError:
-                    pass
+                if _es_ruta_ocr_temporal_segura(ruta_pdf):
+                    try:
+                        os.remove(ruta_pdf)
+                    except OSError:
+                        pass
         except Exception as exc:
             restantes_count += 1
             _agregar_motivo(type(exc).__name__ or "error_ocr")
