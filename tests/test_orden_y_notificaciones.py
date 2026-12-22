@@ -127,3 +127,15 @@ def test_gemma_ui_ordena_reciente_y_evita_duplicados():
     assert "procesos.filter(novedadReciente).sort(compararPorFechaReciente)" in html
     assert "alTxt.toLowerCase().startsWith(semEtq)" in html
     assert "? '<span style=\"color: var(--text-secondary);\">Publicación</span>'" not in html
+
+
+def test_resumen_revision_parcial_solo_ocr_sin_frase_contradictoria():
+    resumen = vigilancia_rama.formatear_resumen_revision(
+        hora="2026-12-22 04:40",
+        completos=4,
+        parciales=[{"proceso": "Proceso Prueba B", "motivo": ""}],
+        ocr_pendientes=2,
+        sin_cambios=4,
+    )
+    assert "muchas publicaciones recientes" not in resumen.lower()
+    assert "PDF(s) pendiente(s) de OCR" in resumen

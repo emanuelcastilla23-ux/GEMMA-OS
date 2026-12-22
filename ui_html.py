@@ -312,24 +312,39 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
     omitidos = 0
     restantes_count = 0
     procesados_claves = set()
+    motivos_fallo = []
+
+    def _agregar_motivo(m):
+        m_txt = str(m or "").strip()
+        if m_txt and m_txt not in motivos_fallo:
+            motivos_fallo.append(m_txt)
+
     for item in pendientes:
         if isinstance(item, dict):
             ruta_pdf = str(item.get("ruta") or item.get("path") or item.get("archivo") or "").strip()
         else:
             ruta_pdf = str(item or "").strip()
-        if not ruta_pdf or not os.path.isfile(ruta_pdf):
+        if not ruta_pdf:
             omitidos += 1
             restantes_count += 1
+            _agregar_motivo("sin_ruta_local")
+            continue
+        if not os.path.isfile(ruta_pdf):
+            omitidos += 1
+            restantes_count += 1
+            _agregar_motivo("archivo_no_encontrado")
             continue
         try:
             res = extractor(ruta_pdf)
             if isinstance(res, dict) and res.get("ocr_pendiente"):
                 restantes_count += 1
+                _agregar_motivo(res.get("ocr_omitido_motivo") or "ocr_pendiente")
             else:
                 procesados += 1
                 procesados_claves.add(_clave_ocr_item(item))
-        except Exception:
+        except Exception as exc:
             restantes_count += 1
+            _agregar_motivo(type(exc).__name__ or "error_ocr")
 
     try:
         with open(ruta_estado, encoding="utf-8") as f:
@@ -346,6 +361,7 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
     else:
         restantes_merged = actual_lista
     info_actual["pdfs_ocr_pendientes"] = restantes_merged
+    info_actual["pdfs_ocr_pendientes_count"] = len(restantes_merged)
     directorio = os.path.dirname(os.path.abspath(ruta_estado)) or "."
     fd, tmp_path = tempfile.mkstemp(prefix=".estado_vig_ocr_", suffix=".tmp", dir=directorio)
     try:
@@ -359,7 +375,13 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
             pass
         return {"ok": False, "procesados": procesados, "restantes": len(restantes_merged), "omitidos": omitidos, "error": "escritura_fallida"}
 
-    return {"ok": True, "procesados": procesados, "restantes": len(restantes_merged), "omitidos": omitidos}
+    return {
+        "ok": True,
+        "procesados": procesados,
+        "restantes": len(restantes_merged),
+        "omitidos": omitidos,
+        "motivos_fallo": motivos_fallo,
+    }
 
 
 def evaluar_aviso_no_confirmadas(info_vig, ultimo_ciclo_avisado=""):
@@ -1119,11 +1141,15 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             self._sincronizar_aviso_vigilancia()
         if hasattr(self, "_js"):
             if isinstance(res, dict) and res.get("ok"):
-                self._js(
-                    "toast",
-                    f"OCR completado: {res.get('procesados', 0)} procesado(s), {res.get('restantes', 0)} pendiente(s).",
-                    "accent",
-                )
+                proc = int(res.get("procesados", 0) or 0)
+                rest = int(res.get("restantes", 0) or 0)
+                motivos = [str(m).strip() for m in (res.get("motivos_fallo") or []) if str(m).strip()]
+                msg = f"OCR completado: {proc} procesado(s), {rest} pendiente(s)"
+                if rest > 0 and motivos:
+                    msg += f" — motivo: {', '.join(motivos[:3])}."
+                else:
+                    msg += "."
+                self._js("toast", msg, "accent")
             else:
                 self._js("toast", "No se pudo completar el reproceso OCR.", "danger")
 

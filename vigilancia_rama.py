@@ -147,7 +147,13 @@ def formatear_resumen_revision(
     for p in parciales_l:
         if isinstance(p, dict):
             nombre_p = str(p.get("proceso") or p.get("nombre") or p.get("radicado") or "Proceso").strip()
-            mot_p = limpiar_jerga_detalle_rama(p.get("motivo") or p.get("detalle_estado") or "")
+            mot_raw = str(p.get("motivo") or p.get("detalle_estado") or "").strip()
+            if not mot_raw and ocr_n > 0:
+                mot_p = "PDF(s) pendiente(s) de OCR."
+            elif "ocr pendiente" in mot_raw.lower() and "truncad" not in mot_raw.lower():
+                mot_p = mot_raw if mot_raw.endswith(".") else mot_raw + "."
+            else:
+                mot_p = limpiar_jerga_detalle_rama(mot_raw)
         else:
             nombre_p = "Proceso"
             mot_p = limpiar_jerga_detalle_rama(p)

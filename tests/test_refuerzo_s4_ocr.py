@@ -174,8 +174,15 @@ def test_reprocesar_pdfs_ocr_merge_concurrente_y_sin_datos_sensibles(tmp_path: P
         return {"texto": "ok", "ocr_pendiente": False}
 
     res = ui_html.reprocesar_pdfs_ocr_pendientes(str(estado_path), extractor=extractor_con_cambio_concurrente)
-    assert res == {"ok": True, "procesados": 1, "restantes": 2, "omitidos": 1}
+    assert res == {
+        "ok": True,
+        "procesados": 1,
+        "restantes": 2,
+        "omitidos": 1,
+        "motivos_fallo": ["sin_ruta_local"],
+    }
 
     final = json.loads(estado_path.read_text(encoding="utf-8"))
     assert final["campo_nuevo"] == "ok"
     assert final["pdfs_ocr_pendientes"] == [sin_ruta, str(pdf_nuevo)]
+    assert final["pdfs_ocr_pendientes_count"] == 2
