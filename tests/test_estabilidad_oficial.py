@@ -222,6 +222,8 @@ with tempfile.TemporaryDirectory() as d:
     }}
     for atributo, ruta_aislada in rutas_aprendizaje.items():
         setattr(avatar.aprendizaje_autonomo, atributo, ruta_aislada)
+        if atributo == "RUTA_RADICADOS":
+            continue
         os.makedirs(os.path.dirname(ruta_aislada), exist_ok=True)
         with open(ruta_aislada, "w", encoding="utf-8") as f:
             json.dump([] if atributo == "RUTA_BITACORA" else {{}}, f)
@@ -307,6 +309,8 @@ with tempfile.TemporaryDirectory() as d:
     }}
     for atributo, ruta_aislada in rutas_aprendizaje.items():
         setattr(avatar.aprendizaje_autonomo, atributo, ruta_aislada)
+        if atributo == "RUTA_RADICADOS":
+            continue
         os.makedirs(os.path.dirname(ruta_aislada), exist_ok=True)
         with open(ruta_aislada, "w", encoding="utf-8") as f:
             json.dump([] if atributo == "RUTA_BITACORA" else {{}}, f)

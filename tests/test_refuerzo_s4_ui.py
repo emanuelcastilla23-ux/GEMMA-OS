@@ -159,6 +159,7 @@ def test_evento_js_ocr_reprocesar_y_fin_emiten_feedback():
     ventana._js = MagicMock()
     ventana._sincronizar_aviso_vigilancia = MagicMock()
     ventana._iniciar_reproceso_ocr = MagicMock()
+    ventana._lista_procesos = MagicMock(return_value=[])
     ventana._ocr_en_proceso = True
 
     ventana._al_evento_js({"a": "ocr_reprocesar"})

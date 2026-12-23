@@ -647,11 +647,16 @@ def test_publicacion_reciente_nunca_con_novedad_ni_chip_verde(monkeypatch):
 
 
 def test_aviso_no_confirmadas_no_repite_por_ultima_revision_y_detecta_cambio_de_conjunto():
+    from datetime import datetime, timedelta
+
+    base = datetime.now() - timedelta(hours=2)
+    ts = lambda minutos: (base + timedelta(minutes=minutos)).strftime("%Y-%m-%d %H:%M:%S")
+
     # Mismo conteo y conjunto tras 15 minutos con nueva ultima_revision -> no repite toast
     av1 = ui_html.evaluar_aviso_no_confirmadas({
         "errores_portal": 2,
         "radicados_pendientes": ["13001311000720260011100", "13001311000720260022200"],
-        "ultima_revision": "2026-12-16 09:00:00",
+        "ultima_revision": ts(0),
     }, "")
     assert av1["mostrar"] is True
     assert av1["emitir_toast"] is True
@@ -659,7 +664,7 @@ def test_aviso_no_confirmadas_no_repite_por_ultima_revision_y_detecta_cambio_de_
     av2 = ui_html.evaluar_aviso_no_confirmadas({
         "errores_portal": 2,
         "radicados_pendientes": ["13001311000720260022200", "13001311000720260011100"],
-        "ultima_revision": "2026-12-16 09:15:00",
+        "ultima_revision": ts(15),
     }, av1["ciclo_id"])
     assert av2["mostrar"] is True
     assert av2["emitir_toast"] is False
@@ -668,7 +673,7 @@ def test_aviso_no_confirmadas_no_repite_por_ultima_revision_y_detecta_cambio_de_
     av3 = ui_html.evaluar_aviso_no_confirmadas({
         "errores_portal": 2,
         "radicados_pendientes": ["13001311000720260011100", "13001311000720260033300"],
-        "ultima_revision": "2026-12-16 09:30:00",
+        "ultima_revision": ts(30),
     }, av2["ciclo_id"])
     assert av3["mostrar"] is True
     assert av3["emitir_toast"] is True
@@ -680,17 +685,17 @@ def test_aviso_no_confirmadas_no_repite_por_ultima_revision_y_detecta_cambio_de_
     win._sincronizar_aviso_vigilancia({
         "errores_portal": 1,
         "radicados_pendientes": ["13001311000720260011100"],
-        "ultima_revision": "2026-12-16 09:45:00",
+        "ultima_revision": ts(45),
     })
     win._sincronizar_aviso_vigilancia({
         "errores_portal": 0,
         "radicados_pendientes": [],
-        "ultima_revision": "2026-12-16 10:00:00",
+        "ultima_revision": ts(60),
     })
     win._sincronizar_aviso_vigilancia({
         "errores_portal": 1,
         "radicados_pendientes": ["13001311000720260011100"],
-        "ultima_revision": "2026-12-16 10:15:00",
+        "ultima_revision": ts(75),
     })
     toasts = [e for e in eventos if e[0] == "toast"]
     assert len(toasts) == 2
