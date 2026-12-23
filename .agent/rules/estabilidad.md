@@ -1,0 +1,11 @@
+# Política de parches de estabilización
+
+Reglas obligatorias para todos los agentes:
+1. NO cambiar `VERSION`, `docs/version.json`, `docs/index.html`, `docs/app.js`, ni crear tags o releases salvo instrucción explícita del usuario.
+2. Todo fix o refuerzo entra como parche de estabilización (`fix(estabilizacion): ...`) con test unitario obligatorio y auditoría QA antes de commit.
+3. Parches aprobados inamovibles (prohibido modificarlos o relajarlos sin orden explícita del usuario):
+   - Caché OCR SHA-256.
+   - Validación estricta `%PDF-` y protección de PDF previo.
+   - Alerta de atraso de vigilancia con cooldown 6h.
+   - UI `OFICIAL` en `~/avatar`.
+4. Antes de aprobar cualquier cambio futuro, ejecutar la batería de tests de estabilización acumulada para garantizar cero regresiones.
