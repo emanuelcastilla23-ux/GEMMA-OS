@@ -274,6 +274,64 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
 .gm-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; padding: 3px 8px; border-radius: 8px; background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline); }
 .gm-chip button { color: var(--text-muted); }
 
+/* ===== Barra lateral de conversaciones (estilo Gemini) ===== */
+#chatSidebar {
+  width: 248px;
+  min-width: 248px;
+  background: var(--bg-card);
+  border-right: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  overflow: hidden;
+  transition: width 160ms ease, opacity 160ms ease;
+}
+#chatSidebar.collapsed { display: none; }
+.chat-sb-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.chat-sb-item:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.chat-sb-item.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--text-primary);
+}
+.chat-sb-del {
+  opacity: 0;
+  color: var(--text-muted);
+  border-radius: 6px;
+  padding: 2px 5px;
+  font-size: 12px;
+  line-height: 1;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+}
+.chat-sb-item:hover .chat-sb-del,
+.chat-sb-item.active .chat-sb-del,
+.chat-sb-del:focus { opacity: 1; }
+.chat-sb-del:hover { color: var(--danger); background: var(--bg-base); }
+@media (max-width: 820px) {
+  #chatSidebar:not(.force-open) { display: none; }
+  #chatSidebar.force-open {
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 40;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  }
+}
+
 /* ===== Vidrio esmerilado (Studio Glass) ===== */
 :root { --g-blur: 24px; --g-alpha: 56%; --g-glow: .28; }
 .amb { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; background: var(--bg-base); }
@@ -450,8 +508,26 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     <!-- CONTENEDOR PRINCIPAL DE VISTAS -->
     <section id="workspaceContainer" class="flex-1 min-h-0 overflow-y-auto">
 
-      <!-- VISTA 1: ASISTENTE CON CARRUSEL COMPACTO DE 7 MOTORES -->
-      <div id="view-asistente" class="tab-view p-5 flex flex-col justify-between min-h-full fade-in gap-3.5">
+      <!-- VISTA 1: ASISTENTE CON BARRA LATERAL DE CONVERSACIONES + CARRUSEL DE 7 MOTORES -->
+      <div id="view-asistente" class="tab-view relative flex min-h-full fade-in">
+
+        <!-- BARRA LATERAL FIJA DE SESIONES (estilo Gemini) -->
+        <aside id="chatSidebar" aria-label="Conversaciones">
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="sidebarNewChatBtn" class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-semibold transition-opacity duration-150 hover:opacity-90" style="background-color: var(--accent); color: var(--accent-contrast);">
+              <span>+ Nuevo chat</span>
+            </button>
+            <button type="button" id="sidebarCloseBtn" title="Ocultar barra lateral" class="w-8 h-8 rounded-xl flex items-center justify-center text-[13px]" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
+              ×
+            </button>
+          </div>
+          <div class="relative">
+            <input id="sidebarSearchInput" type="text" autocomplete="off" placeholder="Buscar chats..." class="theme-input w-full text-[12px] px-3 py-1.5 rounded-xl" />
+          </div>
+          <div id="sidebarChatList" class="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5"></div>
+        </aside>
+
+        <div id="assistantMain" class="flex-1 min-w-0 p-5 flex flex-col justify-between gap-3.5">
 
         <div id="kpiRow" class="grid grid-cols-2 lg:grid-cols-4 gap-2.5"><div class="theme-card rounded-xl px-3.5 py-3" style="border: 1px solid var(--border-hairline);"><p class="text-[11px]" style="color: var(--text-muted);">Consultas · 7 días</p><p id="kpiConsultas" class="text-[17px] font-semibold truncate" style="color: var(--text-primary);">…</p><p id="kpiConsultasDelta" class="text-[11px] truncate" style="color: var(--text-secondary);"></p></div><div class="theme-card rounded-xl px-3.5 py-3" style="border: 1px solid var(--border-hairline);"><p class="text-[11px]" style="color: var(--text-muted);">Procesos</p><p id="kpiProcesos" class="text-[17px] font-semibold truncate" style="color: var(--text-primary);">…</p><p id="kpiNovedades" class="text-[11px] truncate" style="color: var(--text-secondary);"></p></div><div class="theme-card rounded-xl px-3.5 py-3" style="border: 1px solid var(--border-hairline);"><p class="text-[11px]" style="color: var(--text-muted);">Portal Rama Judicial</p><p id="kpiPortal" class="text-[17px] font-semibold truncate" style="color: var(--text-primary);">…</p><p id="kpiRevision" class="text-[11px] truncate" style="color: var(--text-secondary);"></p></div><div class="theme-card rounded-xl px-3.5 py-3" style="border: 1px solid var(--border-hairline);"><p class="text-[11px]" style="color: var(--text-muted);">Motor activo</p><p id="kpiMotor" class="text-[17px] font-semibold truncate" style="color: var(--text-primary);">…</p><p id="kpiMotorSub" class="text-[11px] truncate" style="color: var(--text-secondary);"></p></div></div>
         <div id="actividadBox" class="theme-card rounded-xl p-3 space-y-1.5" style="border: 1px solid var(--border-hairline);"></div>
@@ -538,6 +614,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         <div id="chatFeed" class="space-y-3 flex-1">
         </div>
 
+        </div>
       </div>
 
       <!-- VISTA 2: PROCESOS (Buscador + Filtros: Todos, Activos, Con novedad) -->
@@ -1078,6 +1155,11 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       workspaceContainer.classList.toggle('hidden', isCompact);
       mainFooter.classList.toggle('hidden', isCompact);
       compactCommandBar.classList.toggle('hidden', !isCompact);
+      var sb = document.getElementById('chatSidebar');
+      if (sb) {
+        if (isCompact) sb.classList.add('collapsed');
+        else if (window.innerWidth > 820 && !window.__sidebarManualOff) sb.classList.remove('collapsed');
+      }
 
       if (isCompact) {
         compactCommandInput.focus();
@@ -1811,6 +1893,8 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       (d.mensajes || []).forEach(function (m) {
         if (m.rol === 'separator') addSep(m.texto); else addMsg(m.rol === 'user' ? 'user' : 'gemma', m.texto, m.fuente);
       });
+      if (d.sesion_id !== undefined) activeSessionId = String(d.sesion_id || '');
+      if (Array.isArray(d.historial)) renderSidebarHistorial(d.historial, activeSessionId);
       iniciando = false;
       workspaceContainer.scrollTop = workspaceContainer.scrollHeight;
       send({ a: 'procesos' });
@@ -1879,18 +1963,8 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       pendingDeleteRadicado = null;
       renderProcesos();
     },
-    historial: function (lista) {
-      var b = modal('Historial');
-      b.innerHTML = '<button type="button" id="hNueva" class="ctl-btn on">+ Nueva sesión</button>' +
-        (lista.length ? lista.map(function (s) {
-          return '<button type="button" data-sid="' + esc(s.id) + '" class="w-full text-left px-3 py-2 rounded-xl" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
-            '<span class="block text-[12.5px] font-medium" style="color: var(--text-primary);">' + esc(s.titulo || 'Consulta') + '</span>' +
-            '<span class="block text-[11px] font-mono" style="color: var(--text-muted);">' + esc(s.motor || '') + ' · ' + s.n + ' mensajes</span></button>';
-        }).join('') : '<p class="text-[12.5px]" style="color: var(--text-muted);">Sin sesiones guardadas todavía.</p>');
-      document.getElementById('hNueva').onclick = function () { document.getElementById('gModal').remove(); send({ a: 'nueva' }); };
-      b.querySelectorAll('[data-sid]').forEach(function (el) {
-        el.onclick = function () { document.getElementById('gModal').remove(); send({ a: 'sesion', id: el.dataset.sid }); };
-      });
+    historial: function (lista, activeId) {
+      renderSidebarHistorial(lista || [], activeId !== undefined ? String(activeId || '') : activeSessionId);
     },
     updateInfo: function (d) {
       updHasNew = !!d.nueva;
@@ -2039,8 +2113,123 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   });
   var elFuenteSel = document.getElementById('fuenteSel');
   if (elFuenteSel) elFuenteSel.addEventListener('change', function (e) { send({ a: 'fuente', v: e.target.value }); });
+  var historialLista = [];
+  var activeSessionId = '';
+  var pendingDeleteSessionId = null;
+  window.__sidebarManualOff = false;
+
+  function toggleSidebarHistorial(forzar) {
+    var sb = document.getElementById('chatSidebar');
+    if (!sb) return;
+    if (isCompact) return;
+    switchTab('asistente');
+    var angosta = window.innerWidth <= 820;
+    var visibleActual = angosta ? sb.classList.contains('force-open') : !sb.classList.contains('collapsed');
+    var abrir = typeof forzar === 'boolean' ? forzar : !visibleActual;
+    if (angosta) {
+      sb.classList.toggle('force-open', abrir);
+      sb.classList.remove('collapsed');
+    } else {
+      sb.classList.toggle('collapsed', !abrir);
+      sb.classList.remove('force-open');
+      window.__sidebarManualOff = !abrir;
+    }
+    var btn = document.getElementById('btnHistorial');
+    if (btn) btn.classList.toggle('on', abrir);
+    if (abrir) send({ a: 'historial' });
+  }
+
+  function renderSidebarHistorial(lista, activeId) {
+    historialLista = Array.isArray(lista) ? lista : [];
+    if (activeId !== undefined) activeSessionId = String(activeId || '');
+    var cont = document.getElementById('sidebarChatList');
+    if (!cont) return;
+    var inp = document.getElementById('sidebarSearchInput');
+    var q = inp ? inp.value.trim().toLowerCase() : '';
+    var filtradas = q
+      ? historialLista.filter(function (s) { return String(s.titulo || '').toLowerCase().indexOf(q) !== -1; })
+      : historialLista;
+    if (!filtradas.length) {
+      cont.innerHTML = '<p class="text-[11.5px] px-2 py-3" style="color: var(--text-muted);">' +
+        (q ? 'Sin coincidencias.' : 'Sin conversaciones guardadas todavía.') + '</p>';
+      return;
+    }
+    cont.innerHTML = filtradas.map(function (s) {
+      var sid = String(s.id || '');
+      var esActiva = sid && sid === activeSessionId;
+      var confirmando = pendingDeleteSessionId === sid;
+      if (confirmando) {
+        return '<div class="chat-sb-item active" data-row="' + esc(sid) + '">' +
+          '<span class="flex-1 min-w-0 text-[11px] truncate" style="color: var(--text-primary);">¿Eliminar chat?</span>' +
+          '<button type="button" data-del-yes="' + esc(sid) + '" class="px-1.5 py-0.5 rounded text-[10.5px] font-semibold" style="background: var(--danger); color: #0B0D12;">Sí</button>' +
+          '<button type="button" data-del-no="1" class="px-1.5 py-0.5 rounded text-[10.5px]" style="background: var(--bg-base); color: var(--text-secondary); border: 1px solid var(--border-hairline);">No</button>' +
+          '</div>';
+      }
+      return '<div class="chat-sb-item' + (esActiva ? ' active' : '') + '" data-sid="' + esc(sid) + '">' +
+        '<div class="flex-1 min-w-0">' +
+        '<p class="text-[12px] font-medium truncate">' + esc(s.titulo || 'Consulta') + '</p>' +
+        '<p class="text-[10px] font-mono truncate" style="color: var(--text-muted);">' + esc(s.motor || '') + (s.n ? ' · ' + s.n + ' msj' : '') + '</p>' +
+        '</div>' +
+        '<button type="button" data-del="' + esc(sid) + '" class="chat-sb-del" title="Eliminar conversación" aria-label="Eliminar conversación">×</button>' +
+        '</div>';
+    }).join('');
+    cont.querySelectorAll('[data-sid]').forEach(function (el) {
+      el.onclick = function (ev) {
+        if (ev.target && ev.target.closest('[data-del]')) return;
+        pendingDeleteSessionId = null;
+        var sid = el.dataset.sid;
+        activeSessionId = sid;
+        send({ a: 'sesion', id: sid });
+        if (window.innerWidth <= 820) toggleSidebarHistorial(false);
+      };
+    });
+    cont.querySelectorAll('[data-del]').forEach(function (el) {
+      el.onclick = function (ev) {
+        ev.stopPropagation();
+        pendingDeleteSessionId = el.dataset.del;
+        renderSidebarHistorial(historialLista, activeSessionId);
+      };
+    });
+    cont.querySelectorAll('[data-del-yes]').forEach(function (el) {
+      el.onclick = function (ev) {
+        ev.stopPropagation();
+        var sid = el.dataset.delYes;
+        pendingDeleteSessionId = null;
+        send({ a: 'eliminar_sesion', id: sid });
+      };
+    });
+    cont.querySelectorAll('[data-del-no]').forEach(function (el) {
+      el.onclick = function (ev) {
+        ev.stopPropagation();
+        pendingDeleteSessionId = null;
+        renderSidebarHistorial(historialLista, activeSessionId);
+      };
+    });
+  }
+
+  var elSbNew = document.getElementById('sidebarNewChatBtn');
+  if (elSbNew) elSbNew.addEventListener('click', function () {
+    pendingDeleteSessionId = null;
+    send({ a: 'nueva' });
+    if (window.innerWidth <= 820) toggleSidebarHistorial(false);
+  });
+  var elSbClose = document.getElementById('sidebarCloseBtn');
+  if (elSbClose) elSbClose.addEventListener('click', function () { toggleSidebarHistorial(false); });
+  var elSbSearch = document.getElementById('sidebarSearchInput');
+  if (elSbSearch) elSbSearch.addEventListener('input', function () {
+    pendingDeleteSessionId = null;
+    renderSidebarHistorial(historialLista, activeSessionId);
+  });
   var elBtnHist = document.getElementById('btnHistorial');
-  if (elBtnHist) elBtnHist.addEventListener('click', function () { send({ a: 'historial' }); });
+  if (elBtnHist) elBtnHist.addEventListener('click', function () { toggleSidebarHistorial(); });
+  window.addEventListener('resize', function () {
+    var sb = document.getElementById('chatSidebar');
+    if (!sb || isCompact) return;
+    if (window.innerWidth > 820) {
+      sb.classList.remove('force-open');
+      if (!window.__sidebarManualOff) sb.classList.remove('collapsed');
+    }
+  });
   var elBtnReglas = document.getElementById('btnReglas');
   if (elBtnReglas) elBtnReglas.addEventListener('click', function () { send({ a: 'reglas' }); });
   var elBtnModelo = document.getElementById('btnModeloAgy');

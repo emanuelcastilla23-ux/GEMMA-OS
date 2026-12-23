@@ -340,6 +340,29 @@ class _SettingsPanel(QFrame):
         self.window._call("antigravity_model", model)
 
 
+_LEGADO_SESION_ID = "legado_historial_anterior"
+_LEGADO_MARCADOR = ".migracion_legado.json"
+
+
+def _generar_titulo_sesion(texto: str, max_len: int = 48) -> str:
+    limpio = " ".join(str(texto or "").split()).strip(" \t\r\n\"'“”`—–-:;.,")
+    if not limpio:
+        return "Consulta"
+    if len(limpio) <= max_len:
+        return limpio
+    recorte = limpio[:max_len].rsplit(" ", 1)[0].strip(" \t\r\n\"'“”`—–-:;.,")
+    if not recorte:
+        recorte = limpio[:max_len].rstrip()
+    return f"{recorte}…"
+
+
+def _load_session_safe(history, session_id):
+    return next(
+        (item for item in history.listar_sesiones(100) if item.get("id") == session_id),
+        None,
+    )
+
+
 class EditorialAvatarWindow(QMainWindow):
     submit_requested = Signal(str, list)
     command_requested = Signal(str)
@@ -949,10 +972,7 @@ class EditorialAvatarWindow(QMainWindow):
             self.set_status(f"No se pudo guardar el historial: {error}")
 
     def _load_session(self, session_id):
-        session = next(
-            (item for item in self.history.listar_sesiones(100) if item.get("id") == session_id),
-            None,
-        )
+        session = _load_session_safe(self.history, session_id)
         if not session:
             self.set_status("No se encontró la sesión seleccionada.")
             return
@@ -965,6 +985,12 @@ class EditorialAvatarWindow(QMainWindow):
             text = entry.get("texto", entry.get("text", ""))
             self._insert_message(role, str(text), entry.get("motor", ""))
         self.history_panel.establecer_abierto(False)
+
+    def _delete_session(self, session_id):
+        eliminada = self.history.eliminar_sesion(session_id)
+        if eliminada and session_id == self._session_id:
+            self._clear_chat()
+        return eliminada
 
     def _insert_message(self, role, text, source="", layout_index=None):
         if role == "separator":
@@ -1030,8 +1056,8 @@ class EditorialAvatarWindow(QMainWindow):
             "turn_id": turn_id,
         })
         self._turn_sources[turn_id] = self._engine_current_mode
-        if len(self._messages) == 1:
-            self._session_title = body[:64] or "Consulta"
+        if self._session_title in ("", "Nueva sesión", "Consulta") and len(self._messages) == 1:
+            self._session_title = _generar_titulo_sesion(text)
         self._turn_widgets[turn_id] = self._insert_message(
             "user", body, self._engine_current_mode
         )
@@ -1281,23 +1307,53 @@ class EditorialAvatarWindow(QMainWindow):
         event.acceptProposedAction()
 
     def _restore_legacy_history(self):
+        """Migra historial_chat.json una sola vez a historial/ sin cargarlo en la sesión activa."""
+        carpeta = Path(self.history._carpeta)
+        marcador = carpeta / _LEGADO_MARCADOR
+        if marcador.exists():
+            return False
+        if any(s.get("id") == _LEGADO_SESION_ID for s in self.history.listar_sesiones(100)):
+            return False
         try:
             with open(self.history_path, encoding="utf-8") as stream:
                 entries = json.load(stream)
         except (OSError, ValueError, TypeError):
-            return
+            return False
         if not isinstance(entries, list):
-            return
+            return False
+        mensajes = []
         for entry in entries[-100:]:
             if not isinstance(entry, dict):
                 continue
             role = entry.get("role")
             text = entry.get("text")
             if role in ("user", "assistant") and isinstance(text, str):
-                self._messages.append(
+                mensajes.append(
                     {"rol": role, "texto": text, "motor": entry.get("source", "")}
                 )
-                self._insert_message(role, text, entry.get("source", ""))
+        if not mensajes:
+            return False
+        try:
+            self.history.guardar_sesion(
+                _LEGADO_SESION_ID,
+                "Historial anterior",
+                "Legado",
+                mensajes,
+            )
+            os.makedirs(carpeta, exist_ok=True)
+            with open(marcador, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "migrado": True,
+                        "sesion_id": _LEGADO_SESION_ID,
+                        "origen": os.path.basename(self.history_path),
+                    },
+                    f,
+                    ensure_ascii=False,
+                )
+        except (OSError, ValueError):
+            return False
+        return True
 
     def _apply_theme(self, palette=None):
         palette = palette or self.temas.pal()

@@ -1,6 +1,8 @@
 from datetime import datetime
 import json
 import os
+from pathlib import Path
+import re
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -28,6 +30,18 @@ COLORES_MOTORES = {
     "Copilot": "#6366F1",
     "DeepSeek": "#06B6D4",
 }
+
+
+_SESION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+
+
+def _validar_sesion_id(sesion_id: str) -> str | None:
+    if not isinstance(sesion_id, str):
+        return None
+    limpio = sesion_id.strip()
+    if not _SESION_ID_RE.fullmatch(limpio):
+        return None
+    return limpio
 
 
 class HistorialEditorialHUD(QFrame):
@@ -84,10 +98,16 @@ class HistorialEditorialHUD(QFrame):
         self.recargar()
 
     def guardar_sesion(self, sesion_id: str, titulo: str, motor: str, mensajes: list[dict]) -> str:
+        sid = _validar_sesion_id(sesion_id)
+        if not sid:
+            raise ValueError(f"ID de sesión inválido: {sesion_id!r}")
         os.makedirs(self._carpeta, exist_ok=True)
-        ruta = os.path.join(self._carpeta, f"{sesion_id}.json")
+        carpeta_real = Path(self._carpeta).resolve()
+        ruta = (carpeta_real / f"{sid}.json").resolve()
+        if ruta.parent != carpeta_real:
+            raise ValueError("Ruta de sesión fuera de la carpeta de historial.")
         payload = {
-            "id": sesion_id,
+            "id": sid,
             "titulo": titulo.strip() or "Sesión sin título",
             "motor": motor,
             "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -101,7 +121,22 @@ class HistorialEditorialHUD(QFrame):
         with open(ruta, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
         self.recargar()
-        return ruta
+        return str(ruta)
+
+    def eliminar_sesion(self, sesion_id: str) -> bool:
+        sid = _validar_sesion_id(sesion_id)
+        if not sid or not os.path.isdir(self._carpeta):
+            return False
+        carpeta_real = Path(self._carpeta).resolve()
+        ruta = (carpeta_real / f"{sid}.json").resolve()
+        if ruta.parent != carpeta_real or not ruta.is_file():
+            return False
+        try:
+            ruta.unlink()
+        except OSError:
+            return False
+        self.recargar()
+        return True
 
     def listar_sesiones(self, limite: int = 12) -> list[dict]:
         if not os.path.isdir(self._carpeta):

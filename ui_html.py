@@ -827,6 +827,22 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         except OSError:
             return ""
 
+    def _payload_historial(self):
+        sesiones = self.history.listar_sesiones(100)
+        return [
+            {
+                "id": str(s.get("id", "")),
+                "titulo": str(s.get("titulo", "Consulta")),
+                "motor": str(s.get("motor", "")),
+                "fecha": str(s.get("fecha", "")),
+                "n": len(s.get("mensajes", [])),
+            }
+            for s in sesiones
+        ]
+
+    def _push_historial(self):
+        self._js("historial", self._payload_historial(), self._session_id)
+
     def _enviar_init(self):
         motores = []
         for modo, etiqueta in self.engines:
@@ -848,6 +864,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             "version": self._version_local() or "1.1.2",
             "fuente": self.system_mode.currentData(),
             "mensajes": self._mensajes_js(),
+            "sesion_id": self._session_id,
+            "historial": self._payload_historial(),
         })
         for nombre, boton in (("voice", self.voice_button), ("companion", self.companion_button)):
             self._js_estado("setControl", nombre, boton.isChecked())
@@ -900,23 +918,20 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 if indice >= 0 and indice != self.system_mode.currentIndex():
                     self.system_mode.setCurrentIndex(indice)
             elif accion == "historial":
-                sesiones = self.history.listar_sesiones(100)
-                self._js("historial", [
-                    {
-                        "id": str(s.get("id", "")),
-                        "titulo": str(s.get("titulo", "Consulta")),
-                        "motor": str(s.get("motor", "")),
-                        "n": len(s.get("mensajes", [])),
-                    }
-                    for s in sesiones
-                ])
+                self._push_historial()
             elif accion == "sesion":
                 self._load_session(str(d.get("id", "")))
                 self._js("restore", self._mensajes_js())
+                self._push_historial()
+            elif accion == "eliminar_sesion":
+                self._delete_session(str(d.get("id", "")))
+                self._push_historial()
             elif accion == "nueva":
                 self._new_session()
+                self._push_historial()
             elif accion == "limpiar":
                 self._clear_chat()
+                self._push_historial()
             elif accion == "reglas":
                 self._toggle_rules()
             elif accion == "api":
@@ -1865,6 +1880,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
     def _clear_chat(self):
         super()._clear_chat()
         self._js("clear")
+        self._push_historial()
 
     def append_user(self, text, attachments=None):
         turno = super().append_user(text, attachments)
@@ -1873,6 +1889,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         except (IndexError, KeyError):
             cuerpo = str(text)
         self._js("addUser", cuerpo)
+        self._push_historial()
         return turno
 
     def append_assistant(self, text, source=None, turn_id=None):
