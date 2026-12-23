@@ -374,6 +374,7 @@ def _reprocesar_pdfs_ocr_pendientes_impl(
                 ruta_pdf,
                 habilitar_ocr=True,
                 saltar_si_excede_paginas=False,
+                max_segundos_ocr=timeout_segundos,
             )
 
     def _clave_ocr_item(it):
@@ -1229,12 +1230,18 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     "noConfirmadas": aviso["no_confirmadas"],
                 },
             )
+            msg_ocr = aviso_ocr["mensaje"]
+            ultimo_motivo = str(getattr(self, "_ultimo_motivo_ocr", "") or "").strip()
+            if not aviso_ocr["mostrar"]:
+                self._ultimo_motivo_ocr = ""
+            elif ultimo_motivo:
+                msg_ocr = f"{msg_ocr} Último motivo: {ultimo_motivo}."
             self._js(
                 "ocrPendientesAviso",
                 {
                     "mostrar": aviso_ocr["mostrar"],
                     "cantidad": aviso_ocr["cantidad"],
-                    "mensaje": aviso_ocr["mensaje"],
+                    "mensaje": msg_ocr,
                     "enProceso": bool(getattr(self, "_ocr_en_proceso", False)),
                 },
             )
@@ -1247,9 +1254,20 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         from PySide6.QtCore import QTimer
 
         if getattr(self, "_ocr_en_proceso", False) or _OCR_REPROCESO_LOCK.locked():
+            if modo != "auto" and hasattr(self, "_js"):
+                self._js("toast", "Reproceso OCR ya en curso...", "accent")
+                self._js(
+                    "ocrPendientesAviso",
+                    {
+                        "mostrar": True,
+                        "cantidad": 0,
+                        "mensaje": "Reproceso OCR ya en curso...",
+                        "enProceso": True,
+                    },
+                )
             return
         self._ocr_en_proceso = True
-        if modo != "auto" and hasattr(self, "_js"):
+        if hasattr(self, "_js"):
             self._js(
                 "ocrPendientesAviso",
                 {
@@ -1272,13 +1290,19 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
     def _ocr_reproceso_fin(self, res, modo="manual"):
         import logging
         self._ocr_en_proceso = False
-        if hasattr(self, "_sincronizar_aviso_vigilancia"):
-            self._sincronizar_aviso_vigilancia()
         if isinstance(res, dict) and res.get("ok"):
             proc = int(res.get("procesados", 0) or 0)
             rest = int(res.get("restantes", 0) or 0)
             omit = int(res.get("omitidos", 0) or 0)
             motivos = [str(m).strip() for m in (res.get("motivos_fallo") or []) if str(m).strip()]
+            if rest > 0 and motivos:
+                self._ultimo_motivo_ocr = ", ".join(motivos[:3])
+            elif rest <= 0:
+                self._ultimo_motivo_ocr = ""
+            if hasattr(self, "_sincronizar_aviso_vigilancia"):
+                self._sincronizar_aviso_vigilancia()
+            if hasattr(self, "_js") and hasattr(self, "_lista_procesos"):
+                self._js("procesos", self._lista_procesos())
             logging.getLogger(__name__).info(
                 "OCR %s completado: %d procesado(s), %d pendiente(s), %d omitido(s)%s",
                 modo, proc, rest, omit,
@@ -1293,6 +1317,12 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._js("toast", msg, "accent")
         else:
             err = res.get("error") if isinstance(res, dict) else "desconocido"
+            if err and err != "en_proceso":
+                self._ultimo_motivo_ocr = str(err).strip()
+            if hasattr(self, "_sincronizar_aviso_vigilancia"):
+                self._sincronizar_aviso_vigilancia()
+            if hasattr(self, "_js") and hasattr(self, "_lista_procesos"):
+                self._js("procesos", self._lista_procesos())
             logging.getLogger(__name__).warning("OCR %s no completado: %s", modo, err)
             if modo != "auto" and hasattr(self, "_js"):
                 self._js("toast", "No se pudo completar el reproceso OCR.", "danger")

@@ -394,3 +394,117 @@ def test_reproceso_ocr_antibucle_auto_permite_manual(tmp_path: Path):
     assert res3["restantes"] == 0
     assert len(llamadas) == 2
     assert "fallido_auto.pdf" not in fallidos
+
+
+def test_iniciar_reproceso_ocr_lock_ocupado_emite_feedback():
+    class _FakeWin:
+        def __init__(self):
+            self._ocr_en_proceso = False
+            self.llamadas = []
+
+        def _js(self, fn, *args):
+            self.llamadas.append((fn, args))
+
+    win = _FakeWin()
+    assert ui_html._OCR_REPROCESO_LOCK.acquire(blocking=False)
+    try:
+        ui_html.HtmlAvatarWindow._iniciar_reproceso_ocr(win, modo="manual")
+    finally:
+        ui_html._OCR_REPROCESO_LOCK.release()
+
+    assert any(fn == "toast" and "en curso" in args[0].lower() for fn, args in win.llamadas)
+    banners = [args[0] for fn, args in win.llamadas if fn == "ocrPendientesAviso"]
+    assert banners and banners[-1]["enProceso"] is True
+    assert banners[-1]["mostrar"] is True
+
+
+def test_iniciar_reproceso_ocr_auto_refleja_en_proceso(monkeypatch):
+    class _FakeWin:
+        def __init__(self):
+            self._ocr_en_proceso = False
+            self.llamadas = []
+
+        def _js(self, fn, *args):
+            self.llamadas.append((fn, args))
+
+    class _NoopThread:
+        def __init__(self, target=None, daemon=None, name=None):
+            self.name = name
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr("threading.Thread", _NoopThread)
+    win = _FakeWin()
+    ui_html.HtmlAvatarWindow._iniciar_reproceso_ocr(win, modo="auto")
+    banners = [args[0] for fn, args in win.llamadas if fn == "ocrPendientesAviso"]
+    assert banners and banners[-1]["enProceso"] is True
+    assert banners[-1]["mostrar"] is True
+
+
+def test_ocr_reproceso_fin_refresca_procesos_y_persiste_motivo():
+    class _FakeWin:
+        def __init__(self):
+            self._ocr_en_proceso = True
+            self._ultimo_motivo_ocr = ""
+            self.llamadas = []
+
+        def _js(self, fn, *args):
+            self.llamadas.append((fn, args))
+
+        def _lista_procesos(self):
+            return [{"radicado": "123"}]
+
+        def _sincronizar_aviso_vigilancia(self):
+            return ui_html.HtmlAvatarWindow._sincronizar_aviso_vigilancia(
+                self, {"pdfs_ocr_pendientes": ["pendiente.pdf"]}
+            )
+
+    win = _FakeWin()
+    ui_html.HtmlAvatarWindow._ocr_reproceso_fin(
+        win,
+        {
+            "ok": True,
+            "procesados": 0,
+            "restantes": 1,
+            "omitidos": 0,
+            "motivos_fallo": ["timeout_ocr"],
+        },
+        modo="manual",
+    )
+
+    assert win._ocr_en_proceso is False
+    assert win._ultimo_motivo_ocr == "timeout_ocr"
+    assert any(fn == "procesos" and args[0] == [{"radicado": "123"}] for fn, args in win.llamadas)
+    banners = [args[0] for fn, args in win.llamadas if fn == "ocrPendientesAviso"]
+    assert banners and "timeout_ocr" in banners[-1]["mensaje"]
+    assert banners[-1]["enProceso"] is False
+
+
+def test_reprocesar_pdfs_ocr_pasa_max_segundos_ocr(tmp_path: Path, monkeypatch):
+    import ocr_pdf_rama
+
+    pdf = tmp_path / "doc_timeout.pdf"
+    pdf.write_bytes(b"%PDF-1.4 dummy")
+    estado_path = tmp_path / "estado_vigilancia.json"
+    estado_path.write_text(
+        json.dumps({"pdfs_ocr_pendientes": [str(pdf)], "pdfs_ocr_pendientes_count": 1}),
+        encoding="utf-8",
+    )
+
+    capturado = {}
+
+    def fake_extraer(ruta, habilitar_ocr=True, saltar_si_excede_paginas=False, max_segundos_ocr=None):
+        capturado["ruta"] = ruta
+        capturado["habilitar_ocr"] = habilitar_ocr
+        capturado["saltar_si_excede_paginas"] = saltar_si_excede_paginas
+        capturado["max_segundos_ocr"] = max_segundos_ocr
+        return {"texto": "ok", "ocr_pendiente": False}
+
+    monkeypatch.setattr(ocr_pdf_rama, "extraer_texto_pdf", fake_extraer)
+    res = ui_html.reprocesar_pdfs_ocr_pendientes(str(estado_path), timeout_segundos=37)
+    assert res["ok"] is True
+    assert res["procesados"] == 1
+    assert capturado["max_segundos_ocr"] == 37
+    assert capturado["habilitar_ocr"] is True
+    assert capturado["saltar_si_excede_paginas"] is False
