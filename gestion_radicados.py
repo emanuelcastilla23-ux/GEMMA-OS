@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 
 import plataforma
+import persistencia_json
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
@@ -38,51 +39,41 @@ def normalizar_radicado(valor):
 def bloqueo_radicados(ruta=None):
     """Bloqueo de escritura exclusivo (hilos + procesos) sobre radicados.json."""
     objetivo = os.path.abspath(ruta or RUTA_JSON)
-    carpeta = os.path.dirname(objetivo) or "."
-    os.makedirs(carpeta, exist_ok=True)
-    ruta_lock = objetivo + ".lock"
     with _LOCK_RADICADOS:
-        with open(ruta_lock, "a+", encoding="utf-8") as f_lock:
-            plataforma.bloquear(f_lock)
-            try:
-                yield objetivo
-            finally:
-                plataforma.desbloquear(f_lock)
+        with persistencia_json.bloqueo_json(objetivo) as dest:
+            yield dest
 
 
-def cargar_db(ruta=None):
+def cargar_db(ruta=None, retornar_estado=False):
     objetivo = ruta or RUTA_JSON
-    if not os.path.exists(objetivo):
-        return {"procesos": []}
-    try:
-        with open(objetivo, encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and isinstance(data.get("procesos"), list):
-            return data
-        if isinstance(data, list):
-            return {"procesos": data}
-    except Exception:
-        pass
-    return {"procesos": []}
+    data, ok = persistencia_json.leer_json_seguro(
+        objetivo,
+        lambda: {"procesos": []},
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    if ok and not isinstance(data.get("procesos"), list):
+        respaldo = persistencia_json._respaldar_archivo_corrupto(os.path.abspath(objetivo))
+        persistencia_json._registrar_aviso(
+            os.path.abspath(objetivo),
+            "estructura_invalida:procesos_no_lista",
+            respaldo,
+        )
+        data, ok = {"procesos": []}, False
+    if retornar_estado:
+        return data, ok
+    return data
 
 
 def _escribir_atomico(objetivo, data):
-    carpeta = os.path.dirname(objetivo) or "."
-    os.makedirs(carpeta, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".radicados_", suffix=".tmp", dir=carpeta)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, objetivo)
-    except Exception:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-        raise
+    persistencia_json.escribir_json_atomico(
+        objetivo,
+        data,
+        usar_lock=False,
+        indent=2,
+        ensure_ascii=False,
+        prefix=".radicados_",
+    )
 
 
 def guardar_db(data, ruta=None, _ya_bloqueado=False):
@@ -361,10 +352,24 @@ def reconciliar_procesos_activos():
     return cpnu_cache.reconciliar_radicados_activos(radicados_activos())
 
 
+class ErrorPersistenciaCorrupta(RuntimeError):
+    """Se lanza cuando radicados.json está corrupto y se aborta el guardado."""
+
+
 def actualizar_db(mutador, ruta=None):
     """Ejecuta lectura, mutación y guardado atómico de radicados.json bajo bloqueo."""
     with bloqueo_radicados(ruta) as objetivo:
-        db = cargar_db(objetivo)
+        db, lectura_ok = cargar_db(objetivo, retornar_estado=True)
+        if not lectura_ok:
+            persistencia_json._registrar_aviso(
+                objetivo,
+                "abortado_guardado_por_corrupcion",
+                "",
+            )
+            raise ErrorPersistenciaCorrupta(
+                "No se pudo guardar porque radicados.json está dañado o inválido. "
+                "Se preservó el archivo original y se creó una copia de respaldo (.bak)."
+            )
         guardar, resultado = mutador(db)
         if guardar:
             guardar_db(db, ruta=objetivo, _ya_bloqueado=True)
@@ -566,7 +571,10 @@ def registrar_proceso(texto):
             f"- Año: {anio}"
         ))
 
-    es_nuevo, despacho_final, mensaje = actualizar_db(_mutar)
+    try:
+        es_nuevo, despacho_final, mensaje = actualizar_db(_mutar)
+    except ErrorPersistenciaCorrupta as exc:
+        return f"Error al registrar el expediente: {exc}"
     if es_nuevo:
         try:
             import bitacora_consultorio
@@ -802,7 +810,10 @@ def registrar_datos(nombre, radicado, despacho="", clase="", formato="", alias="
             f"- Cliente: {nombre}\n- Radicado: {rad_norm}\n- Despacho: {despacho_final}\n- A\u00f1o: {anio}"
         ))
 
-    es_nuevo, despacho_final, mensaje = actualizar_db(_mutar)
+    try:
+        es_nuevo, despacho_final, mensaje = actualizar_db(_mutar)
+    except ErrorPersistenciaCorrupta as exc:
+        return f"Error al registrar el expediente: {exc}"
     if es_nuevo:
         try:
             import bitacora_consultorio
@@ -967,7 +978,10 @@ def cambiar_estado_proceso(texto, activo):
         verbo = "reactivado" if activo else "pausado"
         return True, f"Expediente de {obj.get('alias') or obj.get('nombre')} (Radicado {obj.get('radicado')}) {verbo} correctamente."
 
-    return actualizar_db(_mutar)
+    try:
+        return actualizar_db(_mutar)
+    except ErrorPersistenciaCorrupta as exc:
+        return f"Error al cambiar el estado del expediente: {exc}"
 
 
 def cambiar_alias_proceso(texto):
@@ -984,7 +998,10 @@ def cambiar_alias_proceso(texto):
         obj["alias"] = nuevo_alias
         return True, f"Actualicé el alias del radicado {obj.get('radicado')} a {nuevo_alias}."
 
-    return actualizar_db(_mutar)
+    try:
+        return actualizar_db(_mutar)
+    except ErrorPersistenciaCorrupta as exc:
+        return f"Error al cambiar el alias del expediente: {exc}"
 
 
 def interceptar_chat(texto):

@@ -2054,39 +2054,70 @@ def parsear_texto_estado_despacho(texto_pdf, nombre_doc=""):
 
 def _cargar_cache_estados_hash(ruta=None):
     destino = ruta or RUTA_CACHE_ESTADOS_DESPACHO
-    if not destino or not os.path.isfile(destino):
+    if not destino:
         return {}
-    try:
-        with open(destino, encoding="utf-8") as f:
-            data = json.load(f)
-        entradas = data.get("entradas") if isinstance(data, dict) else None
-        return dict(entradas) if isinstance(entradas, dict) else {}
-    except Exception as exc:
+    import persistencia_json
+    data, ok = persistencia_json.leer_json_seguro(
+        destino,
+        dict,
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+        usar_lock=True,
+    )
+    if not ok:
         try:
             import bitacora_ejecucion
             bitacora_ejecucion.registrar(
                 "WARN",
                 "revisar_rama",
-                f"{type(exc).__name__}: {exc}",
+                f"Cache de estados inválido o corrupto: {destino}",
                 evento="cache_estados_corrupto",
             )
         except Exception:
             pass
         return {}
+    entradas = data.get("entradas") if isinstance(data, dict) else None
+    return dict(entradas) if isinstance(entradas, dict) else {}
 
 
 def _guardar_cache_estados_hash(entradas, ruta=None):
     destino = ruta or RUTA_CACHE_ESTADOS_DESPACHO
     if not destino:
         return
+    import persistencia_json
     recortadas = dict(list((entradas or {}).items())[-MAX_HASHES_CACHE_ESTADOS:])
-    carpeta = os.path.dirname(destino)
-    if carpeta:
-        os.makedirs(carpeta, exist_ok=True)
-    tmp = f"{destino}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"entradas": recortadas}, f, ensure_ascii=False)
-    os.replace(tmp, destino)
+    persistencia_json.escribir_json_atomico(
+        destino,
+        {"entradas": recortadas},
+        usar_lock=True,
+        indent=None,
+        ensure_ascii=False,
+        prefix=".cache_estados_",
+    )
+
+
+def _actualizar_cache_estados_hash(digest, parsed, ruta=None):
+    destino = ruta or RUTA_CACHE_ESTADOS_DESPACHO
+    if not destino:
+        return False
+    import persistencia_json
+
+    def _mutar(data):
+        entradas = data.get("entradas") if isinstance(data, dict) else None
+        mapa = dict(entradas) if isinstance(entradas, dict) else {}
+        mapa[digest] = parsed
+        recortadas = dict(list(mapa.items())[-MAX_HASHES_CACHE_ESTADOS:])
+        return {"entradas": recortadas}
+
+    return persistencia_json.actualizar_json_atomico(
+        destino,
+        _mutar,
+        dict,
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+        indent=None,
+        ensure_ascii=False,
+    )
 
 
 def guardar_estado_pdf_cacheado(
@@ -2116,9 +2147,7 @@ def guardar_estado_pdf_cacheado(
         parsed["fecha_publicacion"] = fecha_req
         parsed["fecha_publicacion_conocida"] = True
     with _LOCK_CACHE_PORTAL:
-        entradas = _cargar_cache_estados_hash(ruta=ruta_cache)
-        entradas[digest] = parsed
-        _guardar_cache_estados_hash(entradas, ruta=ruta_cache)
+        _actualizar_cache_estados_hash(digest, parsed, ruta=ruta_cache)
     return parsed
 
 
@@ -2246,10 +2275,8 @@ def leer_estado_pdf_cacheado(
         parsed["ocr_pendiente"] = False
         parsed["texto"] = str(texto_pdf or "")
         with _LOCK_CACHE_PORTAL:
-            entradas = _cargar_cache_estados_hash(ruta=ruta_cache)
-            entradas[digest] = parsed
             try:
-                _guardar_cache_estados_hash(entradas, ruta=ruta_cache)
+                _actualizar_cache_estados_hash(digest, parsed, ruta=ruta_cache)
             except OSError:
                 pass
     return parsed, False

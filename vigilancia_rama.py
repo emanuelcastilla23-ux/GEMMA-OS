@@ -448,16 +448,13 @@ def notificar_alertas_terminos_con_cooldown(items, ahora=None, cooldown_horas=CO
     """Notifica en escritorio alertas de términos con cooldown persistido por (id, fecha_vencimiento, estado)."""
     if not items:
         return False, []
+    import persistencia_json
     ruta = ruta_estado or RUTA_ESTADO
     data = {}
-    if ruta and os.path.exists(ruta):
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                cargado = json.load(f)
-            if isinstance(cargado, dict):
-                data = cargado
-        except Exception:
-            data = {}
+    if ruta:
+        data, _ = persistencia_json.leer_json_seguro(
+            ruta, dict, tipo_esperado=dict, respaldar_corrupto=True
+        )
     reg = data.get("alertas_terminos_notificadas")
     reg = dict(reg) if isinstance(reg, dict) else {}
     pendientes = filtrar_alertas_terminos_nuevas(
@@ -475,26 +472,28 @@ def notificar_alertas_terminos_con_cooldown(items, ahora=None, cooldown_horas=CO
     if ref.tzinfo is not None:
         ref = ref.replace(tzinfo=None)
     marca = ref.strftime("%Y-%m-%d %H:%M:%S")
+    marcas_nuevas = {}
     for x in pendientes:
         clave = _clave_alerta_termino(x) if isinstance(x, dict) else str(x or "").strip()
         if clave:
-            reg[clave] = marca
-    data["alertas_terminos_notificadas"] = reg
+            marcas_nuevas[clave] = marca
     if ruta:
-        directorio = os.path.dirname(os.path.abspath(ruta)) or "."
-        tmp = ""
+        def _actualizar_reg(est):
+            reg_actual = est.get("alertas_terminos_notificadas")
+            reg_actual = dict(reg_actual) if isinstance(reg_actual, dict) else {}
+            reg_actual.update(marcas_nuevas)
+            est["alertas_terminos_notificadas"] = reg_actual
+
         try:
-            os.makedirs(directorio, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(prefix=".estado_vigilancia.", suffix=".tmp", dir=directorio)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, ruta)
+            persistencia_json.actualizar_json_atomico(
+                ruta,
+                _actualizar_reg,
+                dict,
+                tipo_esperado=dict,
+                respaldar_corrupto=True,
+            )
         except Exception:
-            if tmp and os.path.exists(tmp):
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
+            pass
     return True, pendientes
 
 
@@ -543,17 +542,6 @@ def _persistir_estado_vigilancia(estado):
         items_alerta = _items_alerta_terminos_relevantes(todos_term, umbral_dias=2)
         resultado["alertas_terminos"] = alertas[:8]
         resultado["alertas_terminos_items"] = [_serializar_item_alerta_termino(it) for it in items_alerta[:8]]
-        if os.path.exists(RUTA_ESTADO):
-            try:
-                with open(RUTA_ESTADO, encoding="utf-8") as f_prev:
-                    prev_est = json.load(f_prev)
-                if isinstance(prev_est, dict):
-                    for clave_pres in ("alertas_terminos_notificadas", "ultimo_aviso_atraso_ts", "fallos_consecutivos_fondo"):
-                        if clave_pres not in resultado and clave_pres in prev_est:
-                            resultado[clave_pres] = prev_est[clave_pres]
-            except Exception:
-                pass
-
         ruta_xlsx, total, con_nov, meta = exportar_excel_publicaciones(
             resultado["hallazgos_nuevos"], retornar_meta=True
         )
@@ -562,15 +550,24 @@ def _persistir_estado_vigilancia(estado):
         resultado["con_novedad_excel"] = con_nov
         resultado["resumen_excel"] = meta
 
-        directorio = os.path.dirname(os.path.abspath(RUTA_ESTADO))
-        fd, tmp_est = tempfile.mkstemp(prefix=".estado_vigilancia.", suffix=".tmp", dir=directorio)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as archivo:
-                json.dump(resultado, archivo, ensure_ascii=False, indent=2)
-            os.replace(tmp_est, RUTA_ESTADO)
-        finally:
-            if os.path.exists(tmp_est):
-                os.unlink(tmp_est)
+        import persistencia_json
+
+        def _mutar_estado(prev_est):
+            if isinstance(prev_est, dict):
+                for clave_pres in ("alertas_terminos_notificadas", "ultimo_aviso_atraso_ts", "fallos_consecutivos_fondo"):
+                    if clave_pres not in resultado and clave_pres in prev_est:
+                        resultado[clave_pres] = prev_est[clave_pres]
+            return resultado
+
+        persistencia_json.actualizar_json_atomico(
+            RUTA_ESTADO,
+            _mutar_estado,
+            dict,
+            tipo_esperado=dict,
+            respaldar_corrupto=True,
+            indent=2,
+            ensure_ascii=False,
+        )
 
     return resultado
 

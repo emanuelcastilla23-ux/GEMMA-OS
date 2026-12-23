@@ -480,39 +480,39 @@ def _reprocesar_pdfs_ocr_pendientes_impl(
             if es_auto:
                 fallidos_set.add(clave_fallo)
 
-    try:
-        with open(ruta_estado, encoding="utf-8") as f:
-            info_actual = json.load(f)
-    except Exception:
-        return {"ok": False, "procesados": procesados, "restantes": restantes_count, "omitidos": omitidos, "error": "estado_invalido"}
-    if not isinstance(info_actual, dict):
-        return {"ok": False, "procesados": procesados, "restantes": restantes_count, "omitidos": omitidos, "error": "estado_invalido"}
+    import persistencia_json
 
-    actual_raw = info_actual.get("pdfs_ocr_pendientes")
-    actual_lista = list(actual_raw) if isinstance(actual_raw, list) else []
-    if procesados_claves:
-        restantes_merged = [it for it in actual_lista if _clave_ocr_item(it) not in procesados_claves]
-    else:
-        restantes_merged = actual_lista
-    info_actual["pdfs_ocr_pendientes"] = restantes_merged
-    info_actual["pdfs_ocr_pendientes_count"] = len(restantes_merged)
-    directorio = os.path.dirname(os.path.abspath(ruta_estado)) or "."
-    fd, tmp_path = tempfile.mkstemp(prefix=".estado_vig_ocr_", suffix=".tmp", dir=directorio)
+    res_ocr = {"restantes": restantes_count}
+
+    def _limpiar_ocr(info_actual):
+        actual_raw = info_actual.get("pdfs_ocr_pendientes")
+        actual_lista = list(actual_raw) if isinstance(actual_raw, list) else []
+        if procesados_claves:
+            restantes_merged = [it for it in actual_lista if _clave_ocr_item(it) not in procesados_claves]
+        else:
+            restantes_merged = actual_lista
+        info_actual["pdfs_ocr_pendientes"] = restantes_merged
+        info_actual["pdfs_ocr_pendientes_count"] = len(restantes_merged)
+        res_ocr["restantes"] = len(restantes_merged)
+
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(info_actual, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, ruta_estado)
+        actualizado = persistencia_json.actualizar_json_atomico(
+            ruta_estado,
+            _limpiar_ocr,
+            dict,
+            tipo_esperado=dict,
+            respaldar_corrupto=True,
+        )
     except Exception:
-        try:
-            os.remove(tmp_path)
-        except Exception:
-            pass
-        return {"ok": False, "procesados": procesados, "restantes": len(restantes_merged), "omitidos": omitidos, "error": "escritura_fallida"}
+        return {"ok": False, "procesados": procesados, "restantes": restantes_count, "omitidos": omitidos, "error": "escritura_fallida"}
+
+    if not actualizado:
+        return {"ok": False, "procesados": procesados, "restantes": restantes_count, "omitidos": omitidos, "error": "estado_invalido"}
 
     return {
         "ok": True,
         "procesados": procesados,
-        "restantes": len(restantes_merged),
+        "restantes": res_ocr["restantes"],
         "omitidos": omitidos,
         "motivos_fallo": motivos_fallo,
     }
@@ -1445,12 +1445,15 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._js("toast", "No se pudo completar el reproceso OCR.", "danger")
 
     def _cargar_novedades(self):
-        import json
-        try:
-            with open(os.path.join(BASE, "novedades_ui.json"), encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return {}
+        import persistencia_json
+        datos, ok = persistencia_json.leer_json_seguro(
+            os.path.join(BASE, "novedades_ui.json"),
+            dict,
+            tipo_esperado=dict,
+            respaldar_corrupto=True,
+            usar_lock=True,
+        )
+        return datos if ok and isinstance(datos, dict) else {}
 
     def _iniciar_vigilancia(self):
         from PySide6.QtCore import QTimer
@@ -1530,13 +1533,24 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             elif es_manual:
                 self._js("toast", "Revisión terminada: portal verificado sin novedades nuevas", "active")
             return
-        nov = self._cargar_novedades()
         ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        for h in hallazgos:
-            nov[re.sub(r"\D", "", str(h.get("radicado", "")))] = ahora
+        claves_nov = [re.sub(r"\D", "", str(h.get("radicado", ""))) for h in hallazgos]
         try:
-            with open(os.path.join(BASE, "novedades_ui.json"), "w", encoding="utf-8") as f:
-                json.dump(nov, f, ensure_ascii=False, indent=2)
+            import persistencia_json
+
+            def _mutar_nov(nov):
+                for clave in claves_nov:
+                    nov[clave] = ahora
+
+            persistencia_json.actualizar_json_atomico(
+                os.path.join(BASE, "novedades_ui.json"),
+                _mutar_nov,
+                dict,
+                tipo_esperado=dict,
+                respaldar_corrupto=True,
+                indent=2,
+                ensure_ascii=False,
+            )
         except Exception:
             pass
         self._js("procesos", self._lista_procesos())

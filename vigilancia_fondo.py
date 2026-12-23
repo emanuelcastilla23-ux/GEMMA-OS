@@ -81,51 +81,63 @@ def evaluar_atraso_vigilancia(info_vig, umbral_horas=UMBRAL_ATRASO_HORAS, ahora=
 
 def _leer_estado_vigilancia():
     ruta = getattr(vr, "RUTA_ESTADO", "")
-    if not ruta or not os.path.isfile(ruta):
+    if not ruta:
         return {}
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    import persistencia_json
+    data, _ = persistencia_json.leer_json_seguro(
+        ruta, dict, tipo_esperado=dict, respaldar_corrupto=True
+    )
+    return data if isinstance(data, dict) else {}
 
 
 def _guardar_estado_vigilancia(estado):
     ruta = getattr(vr, "RUTA_ESTADO", "")
     if not ruta or not isinstance(estado, dict):
         return False
-    directorio = os.path.dirname(os.path.abspath(ruta)) or "."
-    tmp_est = ""
+    import persistencia_json
     try:
-        os.makedirs(directorio, exist_ok=True)
-        fd, tmp_est = tempfile.mkstemp(prefix=".estado_vigilancia.", suffix=".tmp", dir=directorio)
-        with os.fdopen(fd, "w", encoding="utf-8") as archivo:
-            json.dump(estado, archivo, ensure_ascii=False, indent=2)
-        os.replace(tmp_est, ruta)
-        return True
+        return persistencia_json.escribir_json_atomico(
+            ruta,
+            estado,
+            usar_lock=True,
+            indent=2,
+            ensure_ascii=False,
+            prefix=".estado_vigilancia.",
+        )
     except Exception:
-        if tmp_est and os.path.exists(tmp_est):
-            try:
-                os.unlink(tmp_est)
-            except OSError:
-                pass
         return False
 
 
 def _actualizar_fallos_fondo(fallo):
-    data = _leer_estado_vigilancia()
-    if fallo:
-        try:
-            actual = int(data.get("fallos_consecutivos_fondo", 0) or 0)
-        except (TypeError, ValueError):
-            actual = 0
-        nuevo = actual + 1
-    else:
-        nuevo = 0
-    data["fallos_consecutivos_fondo"] = nuevo
-    _guardar_estado_vigilancia(data)
-    return nuevo
+    ruta = getattr(vr, "RUTA_ESTADO", "")
+    resultado = {"nuevo": 0}
+
+    def _mutar(data):
+        if fallo:
+            try:
+                actual = int(data.get("fallos_consecutivos_fondo", 0) or 0)
+            except (TypeError, ValueError):
+                actual = 0
+            nuevo = actual + 1
+        else:
+            nuevo = 0
+        data["fallos_consecutivos_fondo"] = nuevo
+        resultado["nuevo"] = nuevo
+
+    if not ruta:
+        return 0
+    import persistencia_json
+    try:
+        ok = persistencia_json.actualizar_json_atomico(
+            ruta,
+            _mutar,
+            dict,
+            tipo_esperado=dict,
+            respaldar_corrupto=True,
+        )
+        return resultado["nuevo"] if ok else 0
+    except Exception:
+        return 0
 
 
 def _leer_ultima_revision_estado():
@@ -149,8 +161,18 @@ def _notificar_atraso(aviso_atraso, ahora=None, cooldown_horas=COOLDOWN_NOTIF_AT
         vr._notificar_escritorio("Vigilancia de Rama Judicial atrasada", aviso_atraso)
     except Exception:
         return False
-    data["ultimo_aviso_atraso_ts"] = ref.strftime("%Y-%m-%d %H:%M:%S")
-    _guardar_estado_vigilancia(data)
+    marca_atraso = ref.strftime("%Y-%m-%d %H:%M:%S")
+    ruta = getattr(vr, "RUTA_ESTADO", "")
+    if ruta:
+        import persistencia_json
+        def _marcar_atraso(est):
+            est["ultimo_aviso_atraso_ts"] = marca_atraso
+        try:
+            persistencia_json.actualizar_json_atomico(
+                ruta, _marcar_atraso, dict, tipo_esperado=dict, respaldar_corrupto=True
+            )
+        except Exception:
+            pass
     return True
 
 
