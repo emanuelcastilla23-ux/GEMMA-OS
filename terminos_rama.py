@@ -290,13 +290,72 @@ def analizar_documento_juzgado(texto, ejecutar=None, hoy=None, archivo=""):
     return resultado
 
 
-def cargar_terminos():
-    if not os.path.exists(RUTA_TERMINOS):
-        return {"terminos": []}
+_ULTIMA_LECTURA_FALLIDA = False
+
+
+def _respaldar_terminos_corrupto(ruta, contenido_crudo=None):
+    """Crea respaldo con timestamp si el archivo existe y tiene contenido."""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    destino = f"{ruta}.corrupt.{ts}.bak"
     try:
-        with open(RUTA_TERMINOS, encoding="utf-8") as f:
-            return json.load(f)
+        if contenido_crudo is None:
+            with open(ruta, "rb") as src:
+                contenido_crudo = src.read()
+        if not contenido_crudo:
+            return ""
+        with open(destino, "wb") as dst:
+            dst.write(contenido_crudo)
+        return destino
     except Exception:
+        return ""
+
+
+def _registrar_aviso_terminos_corrupto(motivo, respaldo=""):
+    print(
+        f"[terminos_rama] WARN: terminos.json corrupto o inválido ({motivo}). "
+        f"Respaldo: {respaldo or 'no creado'}",
+        flush=True,
+    )
+    try:
+        import bitacora_ejecucion
+        bitacora_ejecucion.registrar(
+            "WARN",
+            "terminos_rama",
+            f"terminos.json corrupto o inválido ({motivo})",
+            evento="terminos_json_corrupto",
+            contexto={"respaldo_creado": bool(respaldo)},
+        )
+    except Exception:
+        pass
+
+
+def ultima_lectura_fallida():
+    return bool(_ULTIMA_LECTURA_FALLIDA)
+
+
+def cargar_terminos():
+    global _ULTIMA_LECTURA_FALLIDA
+    if not os.path.exists(RUTA_TERMINOS):
+        _ULTIMA_LECTURA_FALLIDA = False
+        return {"terminos": []}
+    crudo = b""
+    try:
+        with open(RUTA_TERMINOS, "rb") as f:
+            crudo = f.read()
+        data = json.loads(crudo.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("terminos.json debe ser un objeto JSON dict")
+        if "terminos" in data:
+            if not isinstance(data["terminos"], list):
+                raise ValueError("la clave 'terminos' debe ser una lista")
+        elif not isinstance(data.get("items"), list):
+            raise ValueError("falta lista 'terminos' en terminos.json")
+        _ULTIMA_LECTURA_FALLIDA = False
+        return data
+    except Exception as exc:
+        _ULTIMA_LECTURA_FALLIDA = True
+        respaldo = _respaldar_terminos_corrupto(RUTA_TERMINOS, crudo)
+        _registrar_aviso_terminos_corrupto(type(exc).__name__ if str(exc) == "" else str(exc), respaldo)
         return {"terminos": []}
 
 def _limpiar_archivos_legacy_terminos():
@@ -804,12 +863,14 @@ def registrar_desde_pdf(proceso, radicado, despacho, fecha_publicacion, texto_pd
 
 def evaluar_alertas(umbral_dias=2, hoy=None, persistir=True):
     data = cargar_terminos()
+    lectura_fallida = _ULTIMA_LECTURA_FALLIDA
     hoy_d = a_fecha(hoy) if hoy is not None else date.today()
     import gestion_radicados
     activos = gestion_radicados.radicados_activos()
     proximos, todos = [], []
-    for t in data.get("terminos", []):
-        if t.get("estado", "activo") != "activo":
+    lista = data.get("terminos", []) if isinstance(data, dict) else []
+    for t in lista:
+        if not isinstance(t, dict) or t.get("estado", "activo") != "activo":
             continue
         if re.sub(r"\D", "", str(t.get("radicado", ""))) not in activos:
             continue
@@ -818,7 +879,7 @@ def evaluar_alertas(umbral_dias=2, hoy=None, persistir=True):
         todos.append(t)
         if 0 <= rest <= umbral_dias:
             proximos.append(t)
-    if persistir:
+    if persistir and not lectura_fallida:
         guardar_terminos(data)
     return proximos, todos
 

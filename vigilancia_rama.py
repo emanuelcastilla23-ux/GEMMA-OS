@@ -356,25 +356,153 @@ def _notificar_escritorio(titulo, cuerpo):
         return False
 
 
+COOLDOWN_NOTIF_TERMINOS_HORAS = 24
+
+
+def _clave_alerta_termino(item):
+    """Clave estable de deduplicación por (id, fecha_vencimiento, estado)."""
+    if not isinstance(item, dict):
+        return ""
+    tid = str(item.get("id") or "").strip()
+    venc = str(item.get("fecha_vencimiento") or "").strip()
+    estado = str(item.get("estado") or "activo").strip().lower()
+    if not tid:
+        rad = re.sub(r"\D", "", str(item.get("radicado") or ""))
+        tid = f"{rad}:{str(item.get('concepto') or '')[:40]}"
+    return f"{tid}|{venc}|{estado}"
+
+
+def _formatear_alerta_termino(item):
+    proc_n = item.get("proceso", "Proceso")
+    venc = item.get("fecha_vencimiento", "")
+    rest = item.get("dias_restantes", 0)
+    if isinstance(rest, (int, float)) and rest < 0:
+        return f"{proc_n}: término vencido hace {abs(int(rest))} día(s) hábil(es) ({venc})"
+    if rest == 0:
+        return f"{proc_n}: ¡VENCE HOY! ({venc}, 5:00 p. m.)"
+    return f"{proc_n}: vence {venc} ({int(rest)} día(s) hábil(es))"
+
+
+def _items_alerta_terminos_relevantes(todos, umbral_dias=2):
+    """Devuelve SIEMPRE términos vencidos (rest < 0) y próximos (0..umbral_dias), sin que uno oculte al otro."""
+    items = []
+    vistos = set()
+    for item in todos or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("estado") or "activo").strip().lower() != "activo":
+            continue
+        rest = item.get("dias_restantes")
+        if isinstance(rest, (int, float)) and rest <= umbral_dias:
+            clave = _clave_alerta_termino(item)
+            if clave and clave not in vistos:
+                vistos.add(clave)
+                items.append(item)
+    items.sort(key=lambda x: (float(x.get("dias_restantes", 0)), str(x.get("fecha_vencimiento") or "")))
+    return items
+
+
+def _serializar_item_alerta_termino(item):
+    return {
+        "id": str(item.get("id") or "").strip(),
+        "radicado": str(item.get("radicado") or "").strip(),
+        "proceso": str(item.get("proceso") or "Proceso").strip(),
+        "fecha_vencimiento": str(item.get("fecha_vencimiento") or "").strip(),
+        "dias_restantes": item.get("dias_restantes"),
+        "estado": str(item.get("estado") or "activo").strip().lower(),
+        "semaforo": str(item.get("semaforo") or "").strip(),
+        "clave": _clave_alerta_termino(item),
+        "texto": _formatear_alerta_termino(item),
+    }
+
+
+def filtrar_alertas_terminos_nuevas(items, registro_previo=None, ahora=None, cooldown_horas=COOLDOWN_NOTIF_TERMINOS_HORAS):
+    """Filtra alertas de términos nuevas o fuera de cooldown por (id, fecha_vencimiento, estado)."""
+    ref = ahora if isinstance(ahora, datetime) else datetime.now()
+    if ref.tzinfo is not None:
+        ref = ref.replace(tzinfo=None)
+    reg = dict(registro_previo) if isinstance(registro_previo, dict) else {}
+    nuevas = []
+    for item in items or []:
+        clave = _clave_alerta_termino(item) if isinstance(item, dict) else str(item or "").strip()
+        if not clave:
+            continue
+        ts_prev = reg.get(clave)
+        en_cooldown = False
+        if ts_prev:
+            try:
+                dt_prev = datetime.fromisoformat(str(ts_prev).replace("Z", "+00:00"))
+                if dt_prev.tzinfo is not None:
+                    dt_prev = dt_prev.replace(tzinfo=None)
+                trans = (ref - dt_prev).total_seconds()
+                if 0 <= trans < float(cooldown_horas) * 3600.0:
+                    en_cooldown = True
+            except ValueError:
+                en_cooldown = False
+        if not en_cooldown:
+            nuevas.append(item)
+    return nuevas
+
+
+def notificar_alertas_terminos_con_cooldown(items, ahora=None, cooldown_horas=COOLDOWN_NOTIF_TERMINOS_HORAS, ruta_estado=None):
+    """Notifica en escritorio alertas de términos con cooldown persistido por (id, fecha_vencimiento, estado)."""
+    if not items:
+        return False, []
+    ruta = ruta_estado or RUTA_ESTADO
+    data = {}
+    if ruta and os.path.exists(ruta):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                cargado = json.load(f)
+            if isinstance(cargado, dict):
+                data = cargado
+        except Exception:
+            data = {}
+    reg = data.get("alertas_terminos_notificadas")
+    reg = dict(reg) if isinstance(reg, dict) else {}
+    pendientes = filtrar_alertas_terminos_nuevas(
+        items, registro_previo=reg, ahora=ahora, cooldown_horas=cooldown_horas
+    )
+    if not pendientes:
+        return False, []
+    lineas = [
+        (x.get("texto") or _formatear_alerta_termino(x)) if isinstance(x, dict) else str(x)
+        for x in pendientes[:4]
+    ]
+    if not _notificar_escritorio("⏳ Términos Procesales", "\n".join(lineas)):
+        return False, []
+    ref = ahora if isinstance(ahora, datetime) else datetime.now()
+    if ref.tzinfo is not None:
+        ref = ref.replace(tzinfo=None)
+    marca = ref.strftime("%Y-%m-%d %H:%M:%S")
+    for x in pendientes:
+        clave = _clave_alerta_termino(x) if isinstance(x, dict) else str(x or "").strip()
+        if clave:
+            reg[clave] = marca
+    data["alertas_terminos_notificadas"] = reg
+    if ruta:
+        directorio = os.path.dirname(os.path.abspath(ruta)) or "."
+        tmp = ""
+        try:
+            os.makedirs(directorio, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".estado_vigilancia.", suffix=".tmp", dir=directorio)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, ruta)
+        except Exception:
+            if tmp and os.path.exists(tmp):
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+    return True, pendientes
+
+
 def _recopilar_alertas_terminos(persistir=True):
-    """Evalúa términos procesales sin generar .md ni .docx y devuelve alertas legibles."""
+    """Evalúa términos procesales sin generar .md ni .docx y devuelve alertas legibles (vencidos + próximos)."""
     proximos, todos = terminos_rama.evaluar_alertas(umbral_dias=2, persistir=persistir)
-    alertas = []
-    for item in proximos:
-        proc_n = item.get("proceso", "Proceso")
-        venc = item.get("fecha_vencimiento", "")
-        rest = item.get("dias_restantes", 0)
-        if rest == 0:
-            alertas.append(f"{proc_n}: ¡VENCE HOY! ({venc}, 5:00 p. m.)")
-        else:
-            alertas.append(f"{proc_n}: vence {venc} ({rest} día(s) hábil(es))")
-    if not alertas:
-        for item in todos:
-            rest = item.get("dias_restantes")
-            if isinstance(rest, (int, float)) and rest < 0:
-                alertas.append(
-                    f"{item.get('proceso', 'Proceso')}: término vencido hace {abs(int(rest))} día(s) hábil(es) ({item.get('fecha_vencimiento', '')})"
-                )
+    items = _items_alerta_terminos_relevantes(todos or proximos, umbral_dias=2)
+    alertas = [_formatear_alerta_termino(item) for item in items]
     return True, alertas, todos
 
 
@@ -411,8 +539,20 @@ def _persistir_estado_vigilancia(estado):
         ]
         resultado["pdfs_ocr_pendientes"] = ocr_pend_activos
         resultado["pdfs_ocr_pendientes_count"] = len(ocr_pend_activos)
-        _, alertas, _ = _recopilar_alertas_terminos(persistir=False)
+        _, alertas, todos_term = _recopilar_alertas_terminos(persistir=False)
+        items_alerta = _items_alerta_terminos_relevantes(todos_term, umbral_dias=2)
         resultado["alertas_terminos"] = alertas[:8]
+        resultado["alertas_terminos_items"] = [_serializar_item_alerta_termino(it) for it in items_alerta[:8]]
+        if os.path.exists(RUTA_ESTADO):
+            try:
+                with open(RUTA_ESTADO, encoding="utf-8") as f_prev:
+                    prev_est = json.load(f_prev)
+                if isinstance(prev_est, dict):
+                    for clave_pres in ("alertas_terminos_notificadas", "ultimo_aviso_atraso_ts", "fallos_consecutivos_fondo"):
+                        if clave_pres not in resultado and clave_pres in prev_est:
+                            resultado[clave_pres] = prev_est[clave_pres]
+            except Exception:
+                pass
 
         ruta_xlsx, total, con_nov, meta = exportar_excel_publicaciones(
             resultado["hallazgos_nuevos"], retornar_meta=True
@@ -828,9 +968,6 @@ def _ciclo_vigilancia_bloqueado(
     if notificar and hallazgos_ord:
         cuerpo = resumen_lineas[:3]
         titulo = "⚖️ Novedad en Rama Judicial"
-        if alertas_terminos:
-            titulo = "⚖️ Novedad y alerta de términos"
-            cuerpo.extend(["", "Términos procesales:", *alertas_terminos[:3]])
         if parciales_post:
             cuerpo.append(f"Pendientes de revisar: {len(parciales_post)} proceso(s) requieren verificación manual.")
         if txt_no_conf:
@@ -846,13 +983,17 @@ def _ciclo_vigilancia_bloqueado(
         _notificar_escritorio("Pendientes de revisar · Rama Judicial", cuerpo_parc)
     elif notificar and procesos_no_conf:
         _notificar_escritorio("⚠️ Procesos sin confirmar en Rama Judicial", txt_no_conf)
-    elif notificar and alertas_terminos:
-        _notificar_escritorio("⏳ Términos Procesales", "\n".join(alertas_terminos[:2]))
     elif notificar and ruta_xlsx:
         _notificar_escritorio(
             "📊 Informe de Procesos (7:00 p. m.)",
             f"Excel actualizado: {total} proceso(s), {con_nov} novedad(es) hoy, {meta_resumen.get('errores_portal', 0)} consulta(s) no confirmada(s).",
         )
+    if notificar:
+        items_notif_term = estado.get("alertas_terminos_items") or []
+        if not items_notif_term and alertas_terminos:
+            items_notif_term = list(alertas_terminos)
+        if items_notif_term:
+            notificar_alertas_terminos_con_cooldown(items_notif_term)
 
     try:
         err_meta = int(meta_resumen.get("errores_portal", 0))

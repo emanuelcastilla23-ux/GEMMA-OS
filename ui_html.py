@@ -518,6 +518,59 @@ def _reprocesar_pdfs_ocr_pendientes_impl(
     }
 
 
+def evaluar_aviso_terminos(info_vig, ultimas_claves_avisadas=None):
+    """Construye aviso visible deduplicado de alertas de términos (vencidos y próximos)."""
+    info = info_vig if isinstance(info_vig, dict) else {}
+    raw_items = info.get("alertas_terminos_items")
+    raw_txt = info.get("alertas_terminos")
+    claves = []
+    textos = []
+    vistos = set()
+    if isinstance(raw_items, list) and raw_items:
+        for it in raw_items:
+            if not isinstance(it, dict):
+                continue
+            clave = str(it.get("clave") or "").strip()
+            if not clave:
+                tid = str(it.get("id") or "").strip()
+                venc = str(it.get("fecha_vencimiento") or "").strip()
+                estado = str(it.get("estado") or "activo").strip().lower()
+                clave = f"{tid}|{venc}|{estado}" if (tid or venc) else str(it.get("texto") or "").strip()
+            if clave and clave not in vistos:
+                vistos.add(clave)
+                claves.append(clave)
+                txt = str(it.get("texto") or "").strip()
+                if txt:
+                    textos.append(txt)
+    elif isinstance(raw_txt, list) and raw_txt:
+        for t in raw_txt:
+            txt = str(t or "").strip()
+            if txt and txt not in vistos:
+                vistos.add(txt)
+                claves.append(txt)
+                textos.append(txt)
+    prev = set(ultimas_claves_avisadas or [])
+    if not claves:
+        return {
+            "mostrar": False,
+            "cantidad": 0,
+            "mensaje": "",
+            "claves": [],
+            "emitir_toast": False,
+        }
+    nuevas = [c for c in claves if c not in prev]
+    resumen = "; ".join(textos[:2]) if textos else f"{len(claves)} alerta(s) de términos"
+    if len(claves) > 2:
+        resumen += f" (+{len(claves) - 2} más)"
+    return {
+        "mostrar": True,
+        "cantidad": len(claves),
+        "mensaje": f"⏳ Términos: {resumen}",
+        "claves": claves,
+        "emitir_toast": bool(nuevas),
+    }
+
+
 def evaluar_aviso_atraso_vigilancia(info_vig, ultimo_ciclo_atraso="", umbral_horas=24, ahora=None):
     """Construye aviso visible si ultima_revision supera el umbral o hay fallos repetidos."""
     import vigilancia_fondo
@@ -1272,16 +1325,14 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         aviso = evaluar_aviso_no_confirmadas(info_vig, getattr(self, "_ultimo_ciclo_no_confirmadas", ""))
         aviso_atraso = evaluar_aviso_atraso_vigilancia(info_vig, getattr(self, "_ultimo_ciclo_atraso", ""))
         aviso_ocr = evaluar_aviso_ocr_pendientes(info_vig)
+        aviso_term = evaluar_aviso_terminos(info_vig, getattr(self, "_ultimas_claves_terminos_avisadas", None))
         self._ultimo_ciclo_no_confirmadas = aviso["ciclo_id"]
         self._ultimo_ciclo_atraso = aviso_atraso["ciclo_id"]
+        self._ultimas_claves_terminos_avisadas = set(aviso_term["claves"])
         if hasattr(self, "_js"):
-            mostrar_vig = aviso["mostrar"] or aviso_atraso["mostrar"]
-            if aviso["mostrar"] and aviso_atraso["mostrar"]:
-                msg_vig = f"{aviso['mensaje']} · {aviso_atraso['mensaje']}"
-            elif aviso_atraso["mostrar"]:
-                msg_vig = aviso_atraso["mensaje"]
-            else:
-                msg_vig = aviso["mensaje"]
+            partes_vig = [x["mensaje"] for x in (aviso, aviso_atraso, aviso_term) if x["mostrar"] and x["mensaje"]]
+            mostrar_vig = bool(partes_vig)
+            msg_vig = " · ".join(partes_vig)
             self._js(
                 "vigilanciaAviso",
                 {
@@ -1289,6 +1340,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     "mensaje": msg_vig,
                     "noConfirmadas": aviso["no_confirmadas"],
                     "atrasada": aviso_atraso["atrasada"],
+                    "alertasTerminos": aviso_term["cantidad"],
                 },
             )
             msg_ocr = aviso_ocr["mensaje"]
@@ -1310,6 +1362,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._js("toast", aviso["mensaje"], "accent")
             elif aviso_atraso["emitir_toast"]:
                 self._js("toast", aviso_atraso["mensaje"], "accent")
+            if aviso_term["emitir_toast"]:
+                self._js("toast", aviso_term["mensaje"], "accent")
         return aviso
 
     def _iniciar_reproceso_ocr(self, modo="manual"):

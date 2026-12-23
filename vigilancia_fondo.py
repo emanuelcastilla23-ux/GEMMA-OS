@@ -195,6 +195,14 @@ def main():
             vr._notificar_escritorio("Novedad en Rama Judicial", cuerpo)
         except Exception:
             pass
+    alertas_term = est.get("alertas_terminos") or []
+    alertas_term_items = est.get("alertas_terminos_items") or []
+    items_notif_term = alertas_term_items if alertas_term_items else alertas_term
+    if items_notif_term:
+        try:
+            vr.notificar_alertas_terminos_con_cooldown(items_notif_term)
+        except Exception:
+            pass
     revisar_ok = bool(est.get("revisar_ok", False))
     fallos_fondo = (
         int(_leer_estado_vigilancia().get("fallos_consecutivos_fondo", 0) or 0)
@@ -215,6 +223,8 @@ def main():
         "procesos_no_confirmados": est.get("procesos_no_confirmados") or [],
         "procesos_activos": int(est.get("procesos_activos", 0) or 0),
         "hallazgos": h,
+        "alertas_terminos": alertas_term,
+        "alertas_terminos_items": alertas_term_items,
         "detalle_error": str(est.get("detalle_error") or "")[:400],
     }
     if not en_curso:
