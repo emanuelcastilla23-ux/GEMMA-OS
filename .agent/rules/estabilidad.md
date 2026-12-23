@@ -9,4 +9,5 @@ Reglas obligatorias para todos los agentes:
    - Alerta de atraso de vigilancia con cooldown 6h.
    - UI `OFICIAL` en `~/avatar`.
    - 4 modos de búsqueda: persistencia simétrica 23d/SPOA/corto/Altas Cortes, preservación en timeout, deduplicación por enlace normalizado y `_token_en_texto` (`tests/test_estabilizacion_modos_busqueda.py`).
+   - Términos: respaldo anti-corrupción `terminos.json`, alertas vencidos+próximos con cooldown coordinado en fondo/UI y fecha local sin sesgo UTC (`tests/test_estabilizacion_terminos.py`).
 4. Antes de aprobar cualquier cambio futuro, ejecutar la batería de tests de estabilización acumulada para garantizar cero regresiones.
