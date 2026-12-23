@@ -8,4 +8,5 @@ Reglas obligatorias para todos los agentes:
    - Validación estricta `%PDF-` y protección de PDF previo.
    - Alerta de atraso de vigilancia con cooldown 6h.
    - UI `OFICIAL` en `~/avatar`.
+   - 4 modos de búsqueda: persistencia simétrica 23d/SPOA/corto/Altas Cortes, preservación en timeout, deduplicación por enlace normalizado y `_token_en_texto` (`tests/test_estabilizacion_modos_busqueda.py`).
 4. Antes de aprobar cualquier cambio futuro, ejecutar la batería de tests de estabilización acumulada para garantizar cero regresiones.
