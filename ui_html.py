@@ -288,10 +288,21 @@ def _es_ruta_ocr_temporal_segura(ruta_pdf, base_dir=None):
     return bool(re.fullmatch(r"[0-9a-f]{64}\.pdf", nombre))
 
 
+import threading as _threading
+
 TIMEOUT_OCR_PDF_SEGUNDOS = 120
+_OCR_REPROCESO_LOCK = _threading.Lock()
+_OCR_AUTO_FALLIDOS = set()
 
 
-def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None, timeout_segundos=TIMEOUT_OCR_PDF_SEGUNDOS):
+def reprocesar_pdfs_ocr_pendientes(
+    ruta_estado,
+    extractor=None,
+    timeout_segundos=TIMEOUT_OCR_PDF_SEGUNDOS,
+    modo="manual",
+    fallidos_auto=None,
+    lock=None,
+):
     """Reprocesa los PDFs listados en pdfs_ocr_pendientes y limpia los completados en estado_vigilancia.json."""
     import concurrent.futures
     import json
@@ -300,6 +311,44 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None, timeout_segundos
     import tempfile
 
     _log = logging.getLogger(__name__)
+    candado = lock if lock is not None else _OCR_REPROCESO_LOCK
+    fallidos_set = fallidos_auto if fallidos_auto is not None else _OCR_AUTO_FALLIDOS
+    es_auto = (modo == "auto")
+
+    if not candado.acquire(blocking=False):
+        return {"ok": False, "procesados": 0, "restantes": 0, "omitidos": 0, "error": "en_proceso"}
+
+    try:
+        return _reprocesar_pdfs_ocr_pendientes_impl(
+            ruta_estado,
+            extractor=extractor,
+            timeout_segundos=timeout_segundos,
+            es_auto=es_auto,
+            fallidos_set=fallidos_set,
+            _log=_log,
+        )
+    finally:
+        candado.release()
+
+
+def _reprocesar_pdfs_ocr_pendientes_impl(
+    ruta_estado,
+    extractor=None,
+    timeout_segundos=TIMEOUT_OCR_PDF_SEGUNDOS,
+    es_auto=False,
+    fallidos_set=None,
+    _log=None,
+):
+    import concurrent.futures
+    import json
+    import logging
+    import subprocess
+    import tempfile
+
+    if _log is None:
+        _log = logging.getLogger(__name__)
+    if fallidos_set is None:
+        fallidos_set = _OCR_AUTO_FALLIDOS
 
     if not ruta_estado or not os.path.exists(ruta_estado):
         return {"ok": False, "procesados": 0, "restantes": 0, "omitidos": 0, "error": "estado_no_disponible"}
@@ -357,6 +406,13 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None, timeout_segundos
             omitidos += 1
             restantes_count += 1
             _agregar_motivo("archivo_no_encontrado")
+            if es_auto:
+                fallidos_set.add(os.path.basename(ruta_pdf) or ruta_pdf)
+            continue
+        clave_fallo = os.path.basename(ruta_pdf) or ruta_pdf
+        if es_auto and clave_fallo in fallidos_set:
+            omitidos += 1
+            restantes_count += 1
             continue
         max_bytes_ocr = 50 * 1024 * 1024
         try:
@@ -365,11 +421,15 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None, timeout_segundos
             omitidos += 1
             restantes_count += 1
             _agregar_motivo("archivo_no_encontrado")
+            if es_auto:
+                fallidos_set.add(clave_fallo)
             continue
         if tamano_pdf > max_bytes_ocr:
             omitidos += 1
             restantes_count += 1
             _agregar_motivo("archivo_demasiado_grande")
+            if es_auto:
+                fallidos_set.add(clave_fallo)
             continue
         try:
             pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
@@ -381,9 +441,12 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None, timeout_segundos
             if isinstance(res, dict) and res.get("ocr_pendiente"):
                 restantes_count += 1
                 _agregar_motivo(res.get("ocr_omitido_motivo") or "ocr_pendiente")
+                if es_auto:
+                    fallidos_set.add(clave_fallo)
             else:
                 procesados += 1
                 procesados_claves.add(_clave_ocr_item(item))
+                fallidos_set.discard(clave_fallo)
                 if _es_ruta_ocr_temporal_segura(ruta_pdf):
                     try:
                         os.remove(ruta_pdf)
@@ -392,10 +455,14 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None, timeout_segundos
         except (concurrent.futures.TimeoutError, TimeoutError, subprocess.TimeoutExpired):
             restantes_count += 1
             _agregar_motivo("timeout_ocr")
+            if es_auto:
+                fallidos_set.add(clave_fallo)
             _log.warning("Timeout OCR (%ss) en %s", timeout_segundos, os.path.basename(ruta_pdf))
         except Exception as exc:
             restantes_count += 1
             _agregar_motivo(type(exc).__name__ or "error_ocr")
+            if es_auto:
+                fallidos_set.add(clave_fallo)
 
     try:
         with open(ruta_estado, encoding="utf-8") as f:
@@ -1160,14 +1227,14 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._js("toast", aviso["mensaje"], "accent")
         return aviso
 
-    def _iniciar_reproceso_ocr(self):
+    def _iniciar_reproceso_ocr(self, modo="manual"):
         import threading
         from PySide6.QtCore import QTimer
 
-        if getattr(self, "_ocr_en_proceso", False):
+        if getattr(self, "_ocr_en_proceso", False) or _OCR_REPROCESO_LOCK.locked():
             return
         self._ocr_en_proceso = True
-        if hasattr(self, "_js"):
+        if modo != "auto" and hasattr(self, "_js"):
             self._js(
                 "ocrPendientesAviso",
                 {
@@ -1179,29 +1246,40 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             )
 
         ruta_est = os.path.join(BASE, "estado_vigilancia.json")
+        nombre_hilo = "ocr_reproceso_auto" if modo == "auto" else "ocr_reproceso_manual"
 
         def _worker():
-            res = reprocesar_pdfs_ocr_pendientes(ruta_est)
-            QTimer.singleShot(0, self, lambda r=res: self._ocr_reproceso_fin(r))
+            res = reprocesar_pdfs_ocr_pendientes(ruta_est, modo=modo)
+            QTimer.singleShot(0, self, lambda r=res, m=modo: self._ocr_reproceso_fin(r, modo=m))
 
-        threading.Thread(target=_worker, daemon=True, name="ocr_reproceso_manual").start()
+        threading.Thread(target=_worker, daemon=True, name=nombre_hilo).start()
 
-    def _ocr_reproceso_fin(self, res):
+    def _ocr_reproceso_fin(self, res, modo="manual"):
+        import logging
         self._ocr_en_proceso = False
         if hasattr(self, "_sincronizar_aviso_vigilancia"):
             self._sincronizar_aviso_vigilancia()
-        if hasattr(self, "_js"):
-            if isinstance(res, dict) and res.get("ok"):
-                proc = int(res.get("procesados", 0) or 0)
-                rest = int(res.get("restantes", 0) or 0)
-                motivos = [str(m).strip() for m in (res.get("motivos_fallo") or []) if str(m).strip()]
+        if isinstance(res, dict) and res.get("ok"):
+            proc = int(res.get("procesados", 0) or 0)
+            rest = int(res.get("restantes", 0) or 0)
+            omit = int(res.get("omitidos", 0) or 0)
+            motivos = [str(m).strip() for m in (res.get("motivos_fallo") or []) if str(m).strip()]
+            logging.getLogger(__name__).info(
+                "OCR %s completado: %d procesado(s), %d pendiente(s), %d omitido(s)%s",
+                modo, proc, rest, omit,
+                f" — motivo: {', '.join(motivos[:3])}" if motivos else "",
+            )
+            if modo != "auto" and hasattr(self, "_js"):
                 msg = f"OCR completado: {proc} procesado(s), {rest} pendiente(s)"
                 if rest > 0 and motivos:
                     msg += f" — motivo: {', '.join(motivos[:3])}."
                 else:
                     msg += "."
                 self._js("toast", msg, "accent")
-            else:
+        else:
+            err = res.get("error") if isinstance(res, dict) else "desconocido"
+            logging.getLogger(__name__).warning("OCR %s no completado: %s", modo, err)
+            if modo != "auto" and hasattr(self, "_js"):
                 self._js("toast", "No se pudo completar el reproceso OCR.", "danger")
 
     def _cargar_novedades(self):
@@ -1265,6 +1343,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         aviso_vig = None
         if not (info_vig and info_vig.get("en_curso")):
             aviso_vig = self._sincronizar_aviso_vigilancia(info_vig or {})
+            if evaluar_aviso_ocr_pendientes(info_vig or {}).get("cantidad", 0) > 0:
+                self._iniciar_reproceso_ocr(modo="auto")
         if not hallazgos:
             self._js("procesos", self._lista_procesos())
             if info_vig and info_vig.get("en_curso"):

@@ -280,3 +280,117 @@ def test_reprocesar_pdfs_ocr_pendientes_timeout_conserva_pendiente(tmp_path: Pat
     assert len(final["pdfs_ocr_pendientes"]) == 1
     assert final["pdfs_ocr_pendientes"][0]["ruta"] == str(pdf_lento)
     assert final["pdfs_ocr_pendientes_count"] == 1
+
+
+def test_reproceso_ocr_candado_evita_ejecuciones_solapadas(tmp_path: Path):
+    import threading
+
+    pdf = tmp_path / "doc_lock.pdf"
+    pdf.write_bytes(b"%PDF-1.4 lock")
+    estado_path = tmp_path / "estado_vigilancia.json"
+    estado_path.write_text(
+        json.dumps({"pdfs_ocr_pendientes": [str(pdf)], "pdfs_ocr_pendientes_count": 1}),
+        encoding="utf-8",
+    )
+
+    candado = threading.Lock()
+    en_extractor = threading.Event()
+    liberar = threading.Event()
+    resultados = {}
+
+    def extractor_bloqueante(_ruta):
+        en_extractor.set()
+        liberar.wait(2)
+        return {"texto": "ok", "ocr_pendiente": False}
+
+    def run_primero():
+        resultados["auto"] = ui_html.reprocesar_pdfs_ocr_pendientes(
+            str(estado_path),
+            extractor=extractor_bloqueante,
+            modo="auto",
+            lock=candado,
+            fallidos_auto=set(),
+        )
+
+    t = threading.Thread(target=run_primero)
+    t.start()
+    assert en_extractor.wait(2)
+
+    res_solapado = ui_html.reprocesar_pdfs_ocr_pendientes(
+        str(estado_path),
+        extractor=lambda _r: {"texto": "no_debe_correr", "ocr_pendiente": False},
+        modo="manual",
+        lock=candado,
+        fallidos_auto=set(),
+    )
+    assert res_solapado["ok"] is False
+    assert res_solapado["error"] == "en_proceso"
+
+    liberar.set()
+    t.join(timeout=2)
+    assert resultados["auto"]["ok"] is True
+    assert resultados["auto"]["procesados"] == 1
+
+
+def test_reproceso_ocr_antibucle_auto_permite_manual(tmp_path: Path):
+    import threading
+
+    pdf_fail = tmp_path / "fallido_auto.pdf"
+    pdf_fail.write_bytes(b"%PDF-1.4 fail")
+    estado_path = tmp_path / "estado_vigilancia.json"
+    estado_path.write_text(
+        json.dumps({"pdfs_ocr_pendientes": [str(pdf_fail)], "pdfs_ocr_pendientes_count": 1}),
+        encoding="utf-8",
+    )
+
+    fallidos = set()
+    candado = threading.Lock()
+    llamadas = []
+
+    def extractor_falla_una_vez(_ruta):
+        llamadas.append(len(llamadas) + 1)
+        if len(llamadas) == 1:
+            raise RuntimeError("error_simulado")
+        return {"texto": "ok_manual", "ocr_pendiente": False}
+
+    # 1er intento automático: falla y queda registrado en anti-bucle
+    res1 = ui_html.reprocesar_pdfs_ocr_pendientes(
+        str(estado_path),
+        extractor=extractor_falla_una_vez,
+        modo="auto",
+        fallidos_auto=fallidos,
+        lock=candado,
+    )
+    assert res1["ok"] is True
+    assert res1["procesados"] == 0
+    assert res1["restantes"] == 1
+    assert "fallido_auto.pdf" in fallidos
+    assert len(llamadas) == 1
+
+    # 2do intento automático: debe omitirse sin volver a llamar al extractor
+    res2 = ui_html.reprocesar_pdfs_ocr_pendientes(
+        str(estado_path),
+        extractor=extractor_falla_una_vez,
+        modo="auto",
+        fallidos_auto=fallidos,
+        lock=candado,
+    )
+    assert res2["ok"] is True
+    assert res2["procesados"] == 0
+    assert res2["omitidos"] == 1
+    assert res2["restantes"] == 1
+    assert len(llamadas) == 1
+
+    # Intento manual: sí reintenta y limpia el registro anti-bucle
+    res3 = ui_html.reprocesar_pdfs_ocr_pendientes(
+        str(estado_path),
+        extractor=extractor_falla_una_vez,
+        modo="manual",
+        fallidos_auto=fallidos,
+        lock=candado,
+    )
+    assert res3["ok"] is True
+    assert res3["procesados"] == 1
+    assert res3["restantes"] == 0
+    assert len(llamadas) == 2
+    assert "fallido_auto.pdf" not in fallidos
