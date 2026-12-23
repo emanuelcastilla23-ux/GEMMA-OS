@@ -302,6 +302,7 @@ def reprocesar_pdfs_ocr_pendientes(
     modo="manual",
     fallidos_auto=None,
     lock=None,
+    ruta_cache=None,
 ):
     """Reprocesa los PDFs listados en pdfs_ocr_pendientes y limpia los completados en estado_vigilancia.json."""
     import concurrent.futures
@@ -326,6 +327,7 @@ def reprocesar_pdfs_ocr_pendientes(
             es_auto=es_auto,
             fallidos_set=fallidos_set,
             _log=_log,
+            ruta_cache=ruta_cache,
         )
     finally:
         candado.release()
@@ -338,6 +340,7 @@ def _reprocesar_pdfs_ocr_pendientes_impl(
     es_auto=False,
     fallidos_set=None,
     _log=None,
+    ruta_cache=None,
 ):
     import concurrent.futures
     import json
@@ -445,6 +448,18 @@ def _reprocesar_pdfs_ocr_pendientes_impl(
                 if es_auto:
                     fallidos_set.add(clave_fallo)
             else:
+                texto_extraido = res.get("texto", "") if isinstance(res, dict) else str(res or "")
+                with open(ruta_pdf, "rb") as f_pdf:
+                    raw_pdf_bytes = f_pdf.read()
+                if raw_pdf_bytes:
+                    import revisar_rama
+
+                    revisar_rama.guardar_estado_pdf_cacheado(
+                        raw_pdf_bytes,
+                        texto_extraido,
+                        nombre_doc=os.path.basename(ruta_pdf),
+                        ruta_cache=ruta_cache,
+                    )
                 procesados += 1
                 procesados_claves.add(_clave_ocr_item(item))
                 fallidos_set.discard(clave_fallo)

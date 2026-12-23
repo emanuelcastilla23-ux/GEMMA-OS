@@ -2,10 +2,21 @@ import json
 import os
 import sys
 from pathlib import Path
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import revisar_rama
 import ui_html
+
+
+@pytest.fixture(autouse=True)
+def _aislar_cache_estados(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        revisar_rama,
+        "RUTA_CACHE_ESTADOS_DESPACHO",
+        str(tmp_path / "cache_estados_despacho.json"),
+    )
 
 
 def test_evaluar_aviso_ocr_pendientes_vacio():
@@ -508,3 +519,82 @@ def test_reprocesar_pdfs_ocr_pasa_max_segundos_ocr(tmp_path: Path, monkeypatch):
     assert capturado["max_segundos_ocr"] == 37
     assert capturado["habilitar_ocr"] is True
     assert capturado["saltar_si_excede_paginas"] is False
+
+
+def test_reproceso_ocr_persiste_en_cache_y_revisar_rama_reutiliza(tmp_path: Path):
+    import hashlib
+    import revisar_rama
+
+    raw_pdf = b"%PDF-1.4 estado escaneado grande simulado"
+    digest = hashlib.sha256(raw_pdf).hexdigest()
+    pdf_path = tmp_path / f"{digest}.pdf"
+    pdf_path.write_bytes(raw_pdf)
+    ruta_cache = tmp_path / "cache_estados_despacho.json"
+    estado_path = tmp_path / "estado_vigilancia.json"
+
+    # 1) Ciclo inicial: leer_estado_pdf_cacheado marca el PDF como ocr_pendiente ("tamano") y no lo cachea.
+    parsed_pend, hit_pend = revisar_rama.leer_estado_pdf_cacheado(
+        raw_pdf,
+        nombre_doc="ESTADO_001.pdf",
+        ruta_cache=str(ruta_cache),
+        lector_pdf=lambda _b: {"texto": "", "ocr_pendiente": True, "ocr_omitido_motivo": "tamano"},
+    )
+    assert hit_pend is False
+    assert parsed_pend.get("ocr_pendiente") is True
+    assert parsed_pend.get("ocr_omitido_motivo") == "tamano"
+
+    estado_path.write_text(
+        json.dumps(
+            {
+                "pdfs_ocr_pendientes": [
+                    {
+                        "radicado": "13001400300120260000100",
+                        "paginas": 18,
+                        "motivo": "tamano",
+                        "ruta": str(pdf_path),
+                    }
+                ],
+                "pdfs_ocr_pendientes_count": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    texto_ocr = (
+        "JUZGADO 001 CIVIL MUNICIPAL DE CARTAGENA\n"
+        "ESTADO No. 015\n"
+        "2026-00001 AUTO ADMISORIO 2026-04-10\n"
+        "SE FIJA EN ESTADO HOY 2026-04-11\n"
+    )
+
+    # 2) Reproceso OCR: guarda el resultado en caché en disco por SHA-256 y limpia el pendiente.
+    res = ui_html.reprocesar_pdfs_ocr_pendientes(
+        str(estado_path),
+        extractor=lambda _r: {"texto": texto_ocr, "ocr_pendiente": False},
+        ruta_cache=str(ruta_cache),
+    )
+    assert res["ok"] is True
+    assert res["procesados"] == 1
+    assert res["restantes"] == 0
+
+    cache_data = json.loads(ruta_cache.read_text(encoding="utf-8"))
+    assert digest in cache_data["entradas"]
+    entrada = cache_data["entradas"][digest]
+    assert entrada["sha256"] == digest
+    assert entrada["ocr_pendiente"] is False
+    assert entrada["texto"] == texto_ocr
+
+    # 3) Siguiente consulta: leer_estado_pdf_cacheado reutiliza la entrada sin volver a leer ni marcar pendiente.
+    def lector_no_debe_correr(_b):
+        raise AssertionError("No debía releer el PDF tras persistir en caché")
+
+    parsed_ok, hit_ok = revisar_rama.leer_estado_pdf_cacheado(
+        raw_pdf,
+        nombre_doc="ESTADO_001.pdf",
+        ruta_cache=str(ruta_cache),
+        lector_pdf=lector_no_debe_correr,
+    )
+    assert hit_ok is True
+    assert parsed_ok.get("ocr_pendiente") is False
+    assert parsed_ok.get("sha256") == digest
+    assert parsed_ok.get("texto") == texto_ocr

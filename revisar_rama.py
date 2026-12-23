@@ -1534,38 +1534,52 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                         )
                         with _LOCK_CACHE_PORTAL:
                             cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
-                        info_pdf = ocr_pdf_rama.extraer_texto_pdf(
-                            raw_pdf,
-                            max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
-                            max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
-                            saltar_si_excede_paginas=True,
-                        )
-                        txt_pdf = info_pdf.get("texto") or ""
-                        if info_pdf.get("ocr_aplicado"):
-                            pdfs_ocr_aplicados += 1
-                        if info_pdf.get("ocr_pendiente"):
-                            ocr_pendiente_doc = True
-                            motivo_ocr = info_pdf.get("ocr_omitido_motivo") or "tamano"
-                            pags_doc = int(info_pdf.get("paginas") or 0)
-                            ruta_pend = _guardar_pdf_ocr_pendiente(raw_pdf)
-                            reg_pend = {
-                                "titulo": nombre_doc,
-                                "enlace": href_abs,
-                                "paginas": pags_doc,
-                                "motivo": motivo_ocr,
-                            }
-                            if ruta_pend:
-                                reg_pend["ruta"] = ruta_pend
-                            pdfs_ocr_pendientes.append(reg_pend)
-                            _registrar_ocr_pendiente_bitacora(
-                                nombre_doc,
-                                motivo_ocr,
-                                pags_doc,
-                                ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
-                                ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
-                                enlace=href_abs,
-                                radicado=rad,
+                        digest_pdf = hashlib.sha256(raw_pdf).hexdigest() if raw_pdf else ""
+                        entrada_disco = None
+                        if digest_pdf:
+                            with _LOCK_CACHE_PORTAL:
+                                entrada_disco = _cargar_cache_estados_hash().get(digest_pdf)
+                        if (
+                            isinstance(entrada_disco, dict)
+                            and not entrada_disco.get("ocr_pendiente")
+                            and not entrada_disco.get("error_lectura")
+                            and not entrada_disco.get("truncado")
+                            and isinstance(entrada_disco.get("texto"), str)
+                        ):
+                            txt_pdf = entrada_disco["texto"]
+                        else:
+                            info_pdf = ocr_pdf_rama.extraer_texto_pdf(
+                                raw_pdf,
+                                max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                                max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                                saltar_si_excede_paginas=True,
                             )
+                            txt_pdf = info_pdf.get("texto") or ""
+                            if info_pdf.get("ocr_aplicado"):
+                                pdfs_ocr_aplicados += 1
+                            if info_pdf.get("ocr_pendiente"):
+                                ocr_pendiente_doc = True
+                                motivo_ocr = info_pdf.get("ocr_omitido_motivo") or "tamano"
+                                pags_doc = int(info_pdf.get("paginas") or 0)
+                                ruta_pend = _guardar_pdf_ocr_pendiente(raw_pdf)
+                                reg_pend = {
+                                    "titulo": nombre_doc,
+                                    "enlace": href_abs,
+                                    "paginas": pags_doc,
+                                    "motivo": motivo_ocr,
+                                }
+                                if ruta_pend:
+                                    reg_pend["ruta"] = ruta_pend
+                                pdfs_ocr_pendientes.append(reg_pend)
+                                _registrar_ocr_pendiente_bitacora(
+                                    nombre_doc,
+                                    motivo_ocr,
+                                    pags_doc,
+                                    ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                                    ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                                    enlace=href_abs,
+                                    radicado=rad,
+                                )
                     except Exception as exc:
                         txt_pdf = ""
                         errores_lectura_pdf += 1
@@ -2022,6 +2036,39 @@ def _guardar_cache_estados_hash(entradas, ruta=None):
     os.replace(tmp, destino)
 
 
+def guardar_estado_pdf_cacheado(
+    origen_pdf,
+    texto_pdf,
+    nombre_doc="",
+    ruta_cache=None,
+    url="",
+    fecha_publicacion="",
+):
+    """Persiste en el caché de estados por SHA-256 el resultado ya extraído (ocr_pendiente=False)."""
+    if not origen_pdf:
+        return None
+    es_bytes = isinstance(origen_pdf, (bytes, bytearray))
+    payload_hash = bytes(origen_pdf) if es_bytes else str(origen_pdf).encode("utf-8")
+    digest = hashlib.sha256(payload_hash).hexdigest()
+    txt = str(texto_pdf or "")
+    parsed = parsear_texto_estado_despacho(txt, nombre_doc=nombre_doc)
+    parsed["sha256"] = digest
+    parsed["ocr_pendiente"] = False
+    parsed["texto"] = txt
+    url_req = str(url or "").strip()
+    if url_req:
+        parsed["url_estado"] = url_req
+    fecha_req = _validar_fecha_iso(fecha_publicacion) if fecha_publicacion else ""
+    if fecha_req and not parsed.get("fecha_publicacion"):
+        parsed["fecha_publicacion"] = fecha_req
+        parsed["fecha_publicacion_conocida"] = True
+    with _LOCK_CACHE_PORTAL:
+        entradas = _cargar_cache_estados_hash(ruta=ruta_cache)
+        entradas[digest] = parsed
+        _guardar_cache_estados_hash(entradas, ruta=ruta_cache)
+    return parsed
+
+
 def leer_estado_pdf_cacheado(
     origen_pdf,
     nombre_doc="",
@@ -2143,6 +2190,8 @@ def leer_estado_pdf_cacheado(
     elif truncado_doc:
         parsed["truncado"] = True
     elif len((texto_pdf or "").strip()) >= 20:
+        parsed["ocr_pendiente"] = False
+        parsed["texto"] = str(texto_pdf or "")
         with _LOCK_CACHE_PORTAL:
             entradas = _cargar_cache_estados_hash(ruta=ruta_cache)
             entradas[digest] = parsed
