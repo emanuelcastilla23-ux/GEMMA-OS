@@ -288,10 +288,18 @@ def _es_ruta_ocr_temporal_segura(ruta_pdf, base_dir=None):
     return bool(re.fullmatch(r"[0-9a-f]{64}\.pdf", nombre))
 
 
-def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
+TIMEOUT_OCR_PDF_SEGUNDOS = 120
+
+
+def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None, timeout_segundos=TIMEOUT_OCR_PDF_SEGUNDOS):
     """Reprocesa los PDFs listados en pdfs_ocr_pendientes y limpia los completados en estado_vigilancia.json."""
+    import concurrent.futures
     import json
+    import logging
+    import subprocess
     import tempfile
+
+    _log = logging.getLogger(__name__)
 
     if not ruta_estado or not os.path.exists(ruta_estado):
         return {"ok": False, "procesados": 0, "restantes": 0, "omitidos": 0, "error": "estado_no_disponible"}
@@ -350,7 +358,7 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
             restantes_count += 1
             _agregar_motivo("archivo_no_encontrado")
             continue
-        max_bytes_ocr = 25 * 1024 * 1024
+        max_bytes_ocr = 50 * 1024 * 1024
         try:
             tamano_pdf = os.path.getsize(ruta_pdf)
         except OSError:
@@ -364,7 +372,12 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
             _agregar_motivo("archivo_demasiado_grande")
             continue
         try:
-            res = extractor(ruta_pdf)
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            fut = pool.submit(extractor, ruta_pdf)
+            try:
+                res = fut.result(timeout=timeout_segundos)
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
             if isinstance(res, dict) and res.get("ocr_pendiente"):
                 restantes_count += 1
                 _agregar_motivo(res.get("ocr_omitido_motivo") or "ocr_pendiente")
@@ -376,6 +389,10 @@ def reprocesar_pdfs_ocr_pendientes(ruta_estado, extractor=None):
                         os.remove(ruta_pdf)
                     except OSError:
                         pass
+        except (concurrent.futures.TimeoutError, TimeoutError, subprocess.TimeoutExpired):
+            restantes_count += 1
+            _agregar_motivo("timeout_ocr")
+            _log.warning("Timeout OCR (%ss) en %s", timeout_segundos, os.path.basename(ruta_pdf))
         except Exception as exc:
             restantes_count += 1
             _agregar_motivo(type(exc).__name__ or "error_ocr")

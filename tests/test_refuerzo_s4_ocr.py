@@ -230,3 +230,53 @@ def test_reprocesar_pdf_pendiente_real_de_1_a_0_y_borra_temporal(tmp_path: Path)
     final = json.loads(estado_path.read_text(encoding="utf-8"))
     assert final["pdfs_ocr_pendientes"] == []
     assert final["pdfs_ocr_pendientes_count"] == 0
+
+
+def test_reprocesar_pdfs_ocr_pendientes_timeout_conserva_pendiente(tmp_path: Path):
+    import threading
+    import ui_html
+
+    pdf_lento = tmp_path / "lento.pdf"
+    pdf_ok = tmp_path / "ok.pdf"
+    pdf_lento.write_bytes(b"%PDF-1.4\n1 0 obj<<>>endobj\n")
+    pdf_ok.write_bytes(b"%PDF-1.4\n1 0 obj<<>>endobj\n")
+    estado_path = tmp_path / "estado_vigilancia.json"
+    estado_path.write_text(
+        json.dumps(
+            {
+                "pdfs_ocr_pendientes": [
+                    {"radicado": "111", "ruta": str(pdf_lento), "motivo": "ocr"},
+                    {"radicado": "222", "ruta": str(pdf_ok), "motivo": "ocr"},
+                ],
+                "pdfs_ocr_pendientes_count": 2,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ev = threading.Event()
+
+    def extractor_lento(ruta):
+        if ruta == str(pdf_lento):
+            ev.wait(2)
+            return {"texto": "tarde", "ocr_pendiente": False}
+        return {"texto": "ok", "ocr_pendiente": False}
+
+    try:
+        res = ui_html.reprocesar_pdfs_ocr_pendientes(
+            str(estado_path),
+            extractor=extractor_lento,
+            timeout_segundos=0.2,
+        )
+    finally:
+        ev.set()
+
+    assert res["ok"] is True
+    assert res["procesados"] == 1
+    assert res["restantes"] == 1
+    assert "timeout_ocr" in res["motivos_fallo"]
+
+    final = json.loads(estado_path.read_text(encoding="utf-8"))
+    assert len(final["pdfs_ocr_pendientes"]) == 1
+    assert final["pdfs_ocr_pendientes"][0]["ruta"] == str(pdf_lento)
+    assert final["pdfs_ocr_pendientes_count"] == 1
