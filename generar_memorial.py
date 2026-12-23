@@ -8,6 +8,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Pt
 
 import documentos
+import persistencia_json
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
@@ -58,16 +59,24 @@ def cargar_perfil():
         "correo": "consultoriojuridico@usbctg.edu.co",
     }
     if not os.path.exists(RUTA_PERFIL):
-        with open(RUTA_PERFIL, "w", encoding="utf-8") as f:
-            json.dump(defecto, f, ensure_ascii=False, indent=2)
+        persistencia_json.escribir_json_atomico(
+            RUTA_PERFIL,
+            defecto,
+            usar_lock=True,
+            indent=2,
+            ensure_ascii=False,
+        )
         return defecto
-    try:
-        datos = json.load(open(RUTA_PERFIL, encoding="utf-8"))
+    datos, ok = persistencia_json.leer_json_seguro(
+        RUTA_PERFIL,
+        dict,
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    if ok:
         for k in ("nombre", "cedula", "direccion", "correo"):
             if datos.get(k):
                 defecto[k] = datos[k]
-    except Exception:
-        pass
     return defecto
 
 

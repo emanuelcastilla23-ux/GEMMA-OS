@@ -3,6 +3,7 @@ import os
 import re
 import unicodedata
 import motor
+import persistencia_json
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_ESTADO = os.path.join(BASE, "estado_interrogatorio.json")
@@ -223,18 +224,28 @@ def _copiloto_activo():
 
 
 def _cargar_estado():
-    if os.path.exists(RUTA_ESTADO):
-        try:
-            return json.load(open(RUTA_ESTADO, encoding="utf-8"))
-        except Exception:
-            pass
-    return {"activo": False, "tema": "", "dominio": "general", "ronda": 0, "historial": []}
+    datos, ok = persistencia_json.leer_json_seguro(
+        RUTA_ESTADO,
+        lambda: {"activo": False, "tema": "", "dominio": "general", "ronda": 0, "historial": []},
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    return (
+        datos
+        if ok and isinstance(datos, dict)
+        else {"activo": False, "tema": "", "dominio": "general", "ronda": 0, "historial": []}
+    )
 
 
 def _guardar_estado(est):
     try:
-        with open(RUTA_ESTADO, "w", encoding="utf-8") as f:
-            json.dump(est, f, ensure_ascii=False, indent=2)
+        persistencia_json.escribir_json_atomico(
+            RUTA_ESTADO,
+            est,
+            usar_lock=True,
+            indent=2,
+            ensure_ascii=False,
+        )
     except Exception:
         pass
 

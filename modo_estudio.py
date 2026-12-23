@@ -1,4 +1,5 @@
 import json, os, re, shutil, sys, unicodedata
+import persistencia_json
 import subprocess_compat as subprocess
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -10,16 +11,22 @@ def _norm(txt):
     return re.sub(r"\s+", " ", s).strip()
 
 def _cargar_sesion():
-    if not os.path.exists(RUTA_SESION):
-        return {"activo": False}
-    try:
-        return json.load(open(RUTA_SESION, encoding="utf-8"))
-    except Exception:
-        return {"activo": False}
+    datos, ok = persistencia_json.leer_json_seguro(
+        RUTA_SESION,
+        lambda: {"activo": False},
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    return datos if ok and isinstance(datos, dict) else {"activo": False}
 
 def _guardar_sesion(data):
-    with open(RUTA_SESION, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    persistencia_json.escribir_json_atomico(
+        RUTA_SESION,
+        data,
+        usar_lock=True,
+        indent=2,
+        ensure_ascii=False,
+    )
 
 def _extraer_material_archivo(texto):
     m = re.search(r"((?:~|/)[A-Za-z0-9_./-]+\.(?:pdf|txt|md))", texto, re.I)

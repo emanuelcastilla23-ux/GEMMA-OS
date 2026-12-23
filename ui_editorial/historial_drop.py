@@ -1,8 +1,8 @@
 from datetime import datetime
-import json
 import os
 from pathlib import Path
 import re
+import persistencia_json
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -118,8 +118,13 @@ class HistorialEditorialHUD(QFrame):
                 if isinstance(item, dict)
             ),
         }
-        with open(ruta, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, ensure_ascii=False)
+        persistencia_json.escribir_json_atomico(
+            ruta,
+            payload,
+            usar_lock=True,
+            indent=2,
+            ensure_ascii=False,
+        )
         self.recargar()
         return str(ruta)
 
@@ -149,9 +154,13 @@ class HistorialEditorialHUD(QFrame):
         res = []
         for ruta in archivos:
             try:
-                with open(ruta, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if isinstance(data, dict) and "id" in data:
+                data, ok = persistencia_json.leer_json_seguro(
+                    ruta,
+                    dict,
+                    tipo_esperado=dict,
+                    respaldar_corrupto=True,
+                )
+                if ok and isinstance(data, dict) and "id" in data:
                     res.append(data)
             except Exception:
                 continue

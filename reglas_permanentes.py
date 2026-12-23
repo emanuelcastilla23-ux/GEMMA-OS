@@ -1,11 +1,11 @@
 """Reglas explícitas del usuario, persistidas fuera del historial conversacional."""
 
-import json
 import os
 import re
-import tempfile
 import unicodedata
 from datetime import date
+
+import persistencia_json
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_REGLAS = os.path.join(BASE, "reglas_permanentes.json")
@@ -80,29 +80,37 @@ def _regla_inicial():
 
 
 def _guardar(reglas):
-    carpeta = os.path.dirname(RUTA_REGLAS)
-    os.makedirs(carpeta, exist_ok=True)
-    fd, temporal = tempfile.mkstemp(prefix=".reglas_permanentes_", suffix=".tmp", dir=carpeta)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as archivo:
-            json.dump(reglas, archivo, ensure_ascii=False, indent=2)
-            archivo.write("\n")
-        os.replace(temporal, RUTA_REGLAS)
-    finally:
-        if os.path.exists(temporal):
-            os.remove(temporal)
+    return persistencia_json.escribir_json_atomico(
+        RUTA_REGLAS,
+        reglas,
+        usar_lock=True,
+        indent=2,
+        ensure_ascii=False,
+        prefix=".reglas_permanentes_",
+    )
+
+
+def _cargar_con_estado():
+    existe = os.path.exists(RUTA_REGLAS)
+    reglas, ok = persistencia_json.leer_json_seguro(
+        RUTA_REGLAS,
+        list,
+        tipo_esperado=list,
+        respaldar_corrupto=True,
+    )
+    if not ok:
+        return _regla_inicial(), False
+    if not existe:
+        inicial = _regla_inicial()
+        _guardar(inicial)
+        return inicial, True
+    if reglas:
+        return [r for r in reglas if isinstance(r, dict)], True
+    return _regla_inicial(), True
 
 
 def _cargar():
-    try:
-        with open(RUTA_REGLAS, encoding="utf-8") as archivo:
-            reglas = json.load(archivo)
-        if isinstance(reglas, list) and reglas:
-            return [r for r in reglas if isinstance(r, dict)]
-    except (OSError, ValueError, TypeError):
-        pass
-    reglas = _regla_inicial()
-    _guardar(reglas)
+    reglas, _ok = _cargar_con_estado()
     return reglas
 
 
@@ -151,7 +159,9 @@ def interceptar_chat(texto):
         mandato = re.sub(r"[.!?]+$", "", mandato).strip()
         if not mandato:
             return "No encontré el contenido de la regla. Escríbelo después de «Regla permanente:»."
-        reglas = _cargar()
+        reglas, ok = _cargar_con_estado()
+        if not ok:
+            return "No pude guardar la regla porque reglas_permanentes.json está corrupto (se creó respaldo automático y no fue sobrescrito)."
         existente = next(
             (r for r in reglas if _normalizar(r.get("regla")) == _normalizar(mandato)), None
         )
@@ -172,7 +182,9 @@ def interceptar_chat(texto):
     m = _RE_DESACTIVAR.search(texto)
     if m:
         numero = int(m.group(1))
-        reglas = _cargar()
+        reglas, ok = _cargar_con_estado()
+        if not ok:
+            return "No pude desactivar la regla porque reglas_permanentes.json está corrupto (se creó respaldo automático y no fue sobrescrito)."
         regla = next((r for r in reglas if int(r.get("id", 0)) == numero), None)
         if not regla or regla.get("activa") is not True:
             return f"No hay una regla activa número {numero}."

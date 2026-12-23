@@ -1,5 +1,5 @@
-import json
 import os
+import persistencia_json
 from PySide6.QtCore import QObject, QPointF, QRectF, Signal, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QWidget
@@ -175,8 +175,14 @@ class GestorTemasHUD(QObject):
         if not os.path.exists(self._ruta):
             return
         try:
-            with open(self._ruta, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            data, ok = persistencia_json.leer_json_seguro(
+                self._ruta,
+                dict,
+                tipo_esperado=dict,
+                respaldar_corrupto=True,
+            )
+            if not ok:
+                return
             if data.get("modo") in MODOS_BASE:
                 self.modo = data["modo"]
             if isinstance(data.get("acento"), str) and QColor(data["acento"]).isValid():
@@ -200,24 +206,23 @@ class GestorTemasHUD(QObject):
 
     def guardar(self) -> None:
         try:
-            os.makedirs(os.path.dirname(os.path.abspath(self._ruta)), exist_ok=True)
-            with open(self._ruta, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "modo": self.modo,
-                        "acento": self.acento,
-                        "fondo_tipo": self.fondo_tipo,
-                        "imagen_path": self.imagen_path,
-                        "velo_imagen": self.velo_imagen,
-                        "opacidad_hud": self.opacidad_hud,
-                        "font_size": self.font_size,
-                        "temperatura": self.temperatura,
-                        "sonidos_activos": self.sonidos_activos,
-                    },
-                    f,
-                    indent=2,
-                    ensure_ascii=False,
-                )
+            persistencia_json.escribir_json_atomico(
+                self._ruta,
+                {
+                    "modo": self.modo,
+                    "acento": self.acento,
+                    "fondo_tipo": self.fondo_tipo,
+                    "imagen_path": self.imagen_path,
+                    "velo_imagen": self.velo_imagen,
+                    "opacidad_hud": self.opacidad_hud,
+                    "font_size": self.font_size,
+                    "temperatura": self.temperatura,
+                    "sonidos_activos": self.sonidos_activos,
+                },
+                usar_lock=True,
+                indent=2,
+                ensure_ascii=False,
+            )
         except Exception:
             pass
 

@@ -1,6 +1,8 @@
 import hashlib, json, os, re, shutil, tempfile, threading, unicodedata, uuid
 from datetime import date, datetime, timedelta, timezone
 
+import persistencia_json
+
 RAIZ = os.environ.get("GEMMA_CASOS_DIR") or os.path.expanduser("~/Documentos/Asistente")
 CARPETA_CASOS = os.path.join(RAIZ, "Casos")
 RUTA_META = os.path.join(RAIZ, "casos_meta.json")
@@ -35,31 +37,25 @@ class ArchivoTareasCorruptoError(RuntimeError):
 
 
 def _leer(ruta, defecto):
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return defecto
+    tipo = type(defecto) if isinstance(defecto, (dict, list)) else None
+    datos, _ok = persistencia_json.leer_json_seguro(
+        ruta,
+        lambda: defecto.copy() if isinstance(defecto, (dict, list)) else defecto,
+        tipo_esperado=tipo,
+        respaldar_corrupto=True,
+    )
+    return datos
 
 
 def _escribir(ruta, data):
-    objetivo = os.path.abspath(ruta)
-    carpeta = os.path.dirname(objetivo) or "."
-    os.makedirs(carpeta, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".casos_", suffix=".tmp", dir=carpeta)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, objetivo)
-    except Exception:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-        raise
+    persistencia_json.escribir_json_atomico(
+        ruta,
+        data,
+        usar_lock=True,
+        indent=2,
+        ensure_ascii=False,
+        prefix=".casos_",
+    )
 
 
 def _respaldar_archivo_corrupto(ruta):
@@ -158,7 +154,15 @@ def _id():
 
 # ---------- ficha del caso
 def get_meta(rad):
-    m = _leer(RUTA_META, {}).get(_dig(rad), {})
+    data, _ok = persistencia_json.leer_json_seguro(
+        RUTA_META,
+        dict,
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    m = data.get(_dig(rad), {})
+    if not isinstance(m, dict):
+        m = {}
     return {"etapa": m.get("etapa", ""), "prioridad": m.get("prioridad", "media"),
             "cliente": m.get("cliente", ""), "notas": m.get("notas", ""),
             "proximo_hito": m.get("proximo_hito", "")}
@@ -166,12 +170,27 @@ def get_meta(rad):
 
 def set_meta(rad, **campos):
     permitidos = ("etapa", "prioridad", "cliente", "notas", "proximo_hito")
-    data = _leer(RUTA_META, {})
-    m = data.setdefault(_dig(rad), {})
-    for k, v in campos.items():
-        if k in permitidos:
-            m[k] = str(v)
-    _escribir(RUTA_META, data)
+    clave = _dig(rad)
+
+    def _mod(data):
+        m = data.setdefault(clave, {})
+        if not isinstance(m, dict):
+            m = {}
+            data[clave] = m
+        for k, v in campos.items():
+            if k in permitidos:
+                m[k] = str(v)
+        return True
+
+    ok = persistencia_json.actualizar_json_atomico(
+        RUTA_META,
+        _mod,
+        default_factory=dict,
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    if not ok:
+        return {"etapa": "", "prioridad": "media", "cliente": "", "notas": "", "proximo_hito": ""}
     return get_meta(rad)
 
 
@@ -304,21 +323,41 @@ def tarea_del(tid):
 
 # ---------- eventos
 def eventos(rad=None):
-    lista = _leer(RUTA_EVENTOS, [])
-    return [e for e in lista if not rad or e.get("radicado") == _dig(rad)]
+    lista, _ok = persistencia_json.leer_json_seguro(
+        RUTA_EVENTOS,
+        list,
+        tipo_esperado=list,
+        respaldar_corrupto=True,
+    )
+    return [e for e in lista if isinstance(e, dict) and (not rad or e.get("radicado") == _dig(rad))]
 
 
 def evento_add(rad, titulo, inicio, fin="", lugar="", tipo="audiencia"):
-    lista = _leer(RUTA_EVENTOS, [])
     e = {"id": _id(), "radicado": _dig(rad), "titulo": str(titulo).strip(), "inicio": str(inicio).strip(),
          "fin": str(fin).strip(), "lugar": str(lugar).strip(), "tipo": tipo}
-    lista.append(e)
-    _escribir(RUTA_EVENTOS, lista)
+
+    def _mod(lista):
+        lista.append(e)
+        return True
+
+    persistencia_json.actualizar_json_atomico(
+        RUTA_EVENTOS,
+        _mod,
+        default_factory=list,
+        tipo_esperado=list,
+        respaldar_corrupto=True,
+    )
     return e
 
 
 def evento_del(eid):
-    _escribir(RUTA_EVENTOS, [e for e in _leer(RUTA_EVENTOS, []) if e.get("id") != eid])
+    persistencia_json.actualizar_json_atomico(
+        RUTA_EVENTOS,
+        lambda lista: [e for e in lista if not (isinstance(e, dict) and e.get("id") == eid)],
+        default_factory=list,
+        tipo_esperado=list,
+        respaldar_corrupto=True,
+    )
 
 
 # ---------- términos (los calcula terminos_rama.py)

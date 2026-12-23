@@ -1,5 +1,7 @@
 import json, time, os, re, threading, urllib.request, urllib.error
 
+import persistencia_json
+
 ARCHIVO = os.path.join(os.environ.get("GEMMA_MEMORIA_DIR") or os.path.dirname(os.path.abspath(__file__)), "memoria.json")
 TTL = 24 * 60 * 60  # 24 horas
 MAX_MENSAJES = 40
@@ -47,44 +49,62 @@ def agentmemory_guardar_si_solicitado(texto):
         return False
 
 
-def _cargar():
+def _cargar_con_estado():
     with _MEM_LOCK:
-        try:
-            with open(ARCHIVO, "r", encoding="utf-8") as f:
-                datos = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
-            datos = []
+        datos, ok = persistencia_json.leer_json_seguro(
+            ARCHIVO,
+            list,
+            tipo_esperado=list,
+            respaldar_corrupto=True,
+        )
+    if not ok:
+        return [], False
     ahora = time.time()
-    return [m for m in datos if isinstance(m, dict) and ahora - float(m.get("ts", 0)) < TTL]
+    return [m for m in datos if isinstance(m, dict) and ahora - float(m.get("ts", 0)) < TTL], True
+
+
+def _cargar():
+    datos, _ok = _cargar_con_estado()
+    return datos
 
 
 def _guardar(datos):
     with _MEM_LOCK:
-        tmp = f"{ARCHIVO}.tmp.{os.getpid()}.{threading.get_ident()}"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(datos[-MAX_MENSAJES:], f, ensure_ascii=False, indent=1)
-        os.replace(tmp, ARCHIVO)
+        return persistencia_json.escribir_json_atomico(
+            ARCHIVO,
+            datos[-MAX_MENSAJES:],
+            usar_lock=True,
+            indent=1,
+            ensure_ascii=False,
+        )
 
 
 def agregar(rol, texto):
+    ahora = time.time()
     with _MEM_LOCK:
-        try:
-            with open(ARCHIVO, "r", encoding="utf-8") as f:
-                datos = json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
-            datos = []
-        ahora = time.time()
-        datos = [m for m in datos if isinstance(m, dict) and ahora - float(m.get("ts", 0)) < TTL]
-        datos.append({"rol": rol, "texto": texto, "ts": ahora})
-        tmp = f"{ARCHIVO}.tmp.{os.getpid()}.{threading.get_ident()}"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(datos[-MAX_MENSAJES:], f, ensure_ascii=False, indent=1)
-        os.replace(tmp, ARCHIVO)
+        def _mod(datos):
+            filtrados = [
+                m for m in datos
+                if isinstance(m, dict) and ahora - float(m.get("ts", 0)) < TTL
+            ]
+            filtrados.append({"rol": rol, "texto": texto, "ts": ahora})
+            return filtrados[-MAX_MENSAJES:]
+
+        return persistencia_json.actualizar_json_atomico(
+            ARCHIVO,
+            _mod,
+            default_factory=list,
+            tipo_esperado=list,
+            respaldar_corrupto=True,
+            indent=1,
+            ensure_ascii=False,
+        )
 
 
 def historial():
-    datos = _cargar()
-    _guardar(datos)
+    datos, ok = _cargar_con_estado()
+    if ok and os.path.exists(ARCHIVO):
+        _guardar(datos)
     return [{"role": m["rol"], "content": m["texto"]} for m in datos]
 
 
