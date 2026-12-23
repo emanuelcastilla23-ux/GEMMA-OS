@@ -84,6 +84,41 @@ ui_window = None
 server = None
 tray = None
 _mira_ventana = None
+_LOCK_INSTANCIA = None
+
+
+def _ruta_lock_instancia():
+    return os.path.join(os.path.expanduser("~"), ".cache", "gemma", f"{NOMBRE}.lock")
+
+
+def adquirir_lock_instancia(ruta_lock=None):
+    """Adquiere flock exclusivo no bloqueante para evitar instancias duplicadas."""
+    ruta = ruta_lock or _ruta_lock_instancia()
+    os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
+    fh = open(ruta, "a+", encoding="utf-8")
+    try:
+        plataforma.bloquear(fh, no_bloquear=True)
+    except (BlockingIOError, OSError):
+        fh.close()
+        return None
+    return fh
+
+
+def liberar_lock_instancia(fh=None):
+    global _LOCK_INSTANCIA
+    objetivo = fh if fh is not None else _LOCK_INSTANCIA
+    if objetivo is None:
+        return
+    try:
+        plataforma.desbloquear(objetivo)
+    except Exception:
+        pass
+    try:
+        objetivo.close()
+    except Exception:
+        pass
+    if objetivo is _LOCK_INSTANCIA:
+        _LOCK_INSTANCIA = None
 
 
 def _js_mascota(codigo):
@@ -1171,7 +1206,7 @@ def _montar_mascota_opcional():
 
 
 def main():
-    global app, ui_window, server, tray, _mira_ventana
+    global app, ui_window, server, tray, _mira_ventana, _LOCK_INSTANCIA
 
     try:
         import recursos as _recursos
@@ -1198,6 +1233,16 @@ def main():
         sock.write(orden.encode())
         sock.flush()
         sock.waitForBytesWritten(300)
+        return 0
+
+    _LOCK_INSTANCIA = adquirir_lock_instancia()
+    if _LOCK_INSTANCIA is None:
+        sock_re = QLocalSocket()
+        sock_re.connectToServer(NOMBRE)
+        if sock_re.waitForConnected(1500):
+            sock_re.write(orden.encode())
+            sock_re.flush()
+            sock_re.waitForBytesWritten(300)
         return 0
 
     memoria_agente.iniciar_en_segundo_plano()
@@ -1438,6 +1483,7 @@ def main():
                 view.deleteLater()
             except Exception:
                 pass
+        liberar_lock_instancia()
 
     app.aboutToQuit.connect(_limpiar_al_salir)
     captura.enganchar(globals().get("mira"), None)

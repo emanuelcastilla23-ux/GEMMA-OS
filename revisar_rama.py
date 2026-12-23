@@ -32,7 +32,8 @@ import memoria_agente
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_JSON = os.path.join(BASE, "radicados.json")
-RUTA_LOCK_REVISION = os.path.join(BASE, ".revisar_rama.lock")
+_DIR_CACHE_LOCK = os.path.join(os.path.expanduser("~"), ".cache", "gemma")
+RUTA_LOCK_REVISION = os.path.join(_DIR_CACHE_LOCK, "revisar_rama.lock")
 RUTA_CACHE_ESTADOS_DESPACHO = os.path.join(BASE, "runtime", "cache_estados_despacho.json")
 DIAS_HABILES_ESTADOS_DESPACHO = 3
 MAX_HASHES_CACHE_ESTADOS = 500
@@ -3861,6 +3862,7 @@ def main(argv=None):
         return
     candado_rev = None
     try:
+        os.makedirs(os.path.dirname(RUTA_LOCK_REVISION) or ".", exist_ok=True)
         candado_rev = open(RUTA_LOCK_REVISION, "a+", encoding="utf-8")
         try:
             plataforma.bloquear(candado_rev, no_bloquear=True)

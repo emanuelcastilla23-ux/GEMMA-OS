@@ -5,12 +5,17 @@ RAIZ="$PWD"
 export DISPLAY="${DISPLAY:-:0}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}"
 
-if [ -x "$RAIZ/.venv/bin/python" ]; then
-    PY="$RAIZ/.venv/bin/python"
-elif [ -x "$RAIZ/venv/bin/python" ]; then
-    PY="$RAIZ/venv/bin/python"
-else
-    PY="$(command -v python3 || command -v python)"
+PY=""
+for cand in "$RAIZ/.venv/bin/python" "$RAIZ/venv/bin/python" "$(command -v python3 || true)" "$(command -v python || true)"; do
+    if [ -n "$cand" ] && [ -x "$cand" ] && "$cand" -c "import PySide6" >/dev/null 2>&1; then
+        PY="$cand"
+        break
+    fi
+done
+
+if [ -z "$PY" ]; then
+    echo "No encuentro un python con PySide6 en .venv, venv ni en el sistema." >&2
+    exit 1
 fi
 
 LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/GemmaOS"

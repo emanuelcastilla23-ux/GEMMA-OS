@@ -12,6 +12,7 @@ import http.client
 import json
 import os
 import random
+import signal
 import socket
 import ssl
 import time
@@ -628,6 +629,43 @@ def http_get_json(
         ) from exc
 
 
+def _terminar_grupo_proceso(proc):
+    """Termina el grupo de procesos completo (incl. QtWebEngineProcess hijos)."""
+    if proc is None:
+        return
+    if os.name != "nt":
+        try:
+            pgid = os.getpgid(proc.pid)
+            os.killpg(pgid, signal.SIGTERM)
+        except OSError:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        try:
+            proc.communicate(timeout=2.0)
+            return
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        try:
+            pgid = os.getpgid(proc.pid)
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+    else:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        proc.communicate(timeout=2.0)
+    except Exception:
+        pass
+
+
 def ejecutar_proceso_auxiliar(
     cmd: list[str],
     *,
@@ -648,7 +686,7 @@ def ejecutar_proceso_auxiliar(
     errors: str | None = "replace",
     sleep_fn: Callable[[float], None] = time.sleep,
 ):
-    """Ejecuta un servicio auxiliar CLI con timeout obligatorio (prohibido bloqueo indefinido)."""
+    """Ejecuta un servicio auxiliar CLI en nueva sesión con timeout y killpg al vencer."""
     if not isinstance(cmd, (list, tuple)) or not cmd:
         raise ValueError("cmd debe ser una lista no vacía de argumentos.")
     t_eff = validar_timeout(timeout, defecto=None)
@@ -675,10 +713,13 @@ def ejecutar_proceso_auxiliar(
 
     def _intento():
         kw: dict[str, Any] = {
-            "capture_output": capture_output,
             "text": text,
-            "timeout": pol.timeout,
         }
+        if capture_output:
+            kw["stdout"] = subprocess.PIPE
+            kw["stderr"] = subprocess.PIPE
+        if os.name != "nt":
+            kw["start_new_session"] = True
         if cwd is not None:
             kw["cwd"] = cwd
         if env is not None:
@@ -688,7 +729,13 @@ def ejecutar_proceso_auxiliar(
                 kw["encoding"] = encoding
             if errors:
                 kw["errors"] = errors
-        res = subprocess.run(list(cmd), **kw)
+        proc = subprocess.Popen(list(cmd), **kw)
+        try:
+            stdout, stderr = proc.communicate(timeout=pol.timeout)
+        except subprocess.TimeoutExpired:
+            _terminar_grupo_proceso(proc)
+            raise
+        res = subprocess.CompletedProcess(list(cmd), proc.returncode, stdout, stderr)
         if codigos_reintentables and res.returncode in codigos_reintentables:
             raise _CodigoProcesoReintentable(
                 f"Proceso {op} terminó con código transitorio {res.returncode}"
