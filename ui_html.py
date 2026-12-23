@@ -518,6 +518,30 @@ def _reprocesar_pdfs_ocr_pendientes_impl(
     }
 
 
+def evaluar_aviso_atraso_vigilancia(info_vig, ultimo_ciclo_atraso="", umbral_horas=24, ahora=None):
+    """Construye aviso visible si ultima_revision supera el umbral o hay fallos repetidos."""
+    import vigilancia_fondo
+    res = vigilancia_fondo.evaluar_atraso_vigilancia(info_vig, umbral_horas=umbral_horas, ahora=ahora)
+    if res["atrasada"]:
+        clave = f"atraso:{res['ultima_revision']}|{res['fallos_consecutivos']}"
+        return {
+            "mostrar": True,
+            "atrasada": True,
+            "horas_atraso": res["horas_atraso"],
+            "mensaje": res["mensaje"],
+            "ciclo_id": clave,
+            "emitir_toast": clave != str(ultimo_ciclo_atraso or ""),
+        }
+    return {
+        "mostrar": False,
+        "atrasada": False,
+        "horas_atraso": res["horas_atraso"],
+        "mensaje": "",
+        "ciclo_id": "",
+        "emitir_toast": False,
+    }
+
+
 def evaluar_aviso_no_confirmadas(info_vig, ultimo_ciclo_avisado=""):
     """Construye aviso visible sin spam: solo avisa si pasa de 0 a >0 o cambia el conjunto no confirmado."""
     info = info_vig if isinstance(info_vig, dict) else {}
@@ -1234,15 +1258,25 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             except Exception:
                 return
         aviso = evaluar_aviso_no_confirmadas(info_vig, getattr(self, "_ultimo_ciclo_no_confirmadas", ""))
+        aviso_atraso = evaluar_aviso_atraso_vigilancia(info_vig, getattr(self, "_ultimo_ciclo_atraso", ""))
         aviso_ocr = evaluar_aviso_ocr_pendientes(info_vig)
         self._ultimo_ciclo_no_confirmadas = aviso["ciclo_id"]
+        self._ultimo_ciclo_atraso = aviso_atraso["ciclo_id"]
         if hasattr(self, "_js"):
+            mostrar_vig = aviso["mostrar"] or aviso_atraso["mostrar"]
+            if aviso["mostrar"] and aviso_atraso["mostrar"]:
+                msg_vig = f"{aviso['mensaje']} · {aviso_atraso['mensaje']}"
+            elif aviso_atraso["mostrar"]:
+                msg_vig = aviso_atraso["mensaje"]
+            else:
+                msg_vig = aviso["mensaje"]
             self._js(
                 "vigilanciaAviso",
                 {
-                    "mostrar": aviso["mostrar"],
-                    "mensaje": aviso["mensaje"],
+                    "mostrar": mostrar_vig,
+                    "mensaje": msg_vig,
                     "noConfirmadas": aviso["no_confirmadas"],
+                    "atrasada": aviso_atraso["atrasada"],
                 },
             )
             msg_ocr = aviso_ocr["mensaje"]
@@ -1262,6 +1296,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             )
             if aviso["emitir_toast"]:
                 self._js("toast", aviso["mensaje"], "accent")
+            elif aviso_atraso["emitir_toast"]:
+                self._js("toast", aviso_atraso["mensaje"], "accent")
         return aviso
 
     def _iniciar_reproceso_ocr(self, modo="manual"):

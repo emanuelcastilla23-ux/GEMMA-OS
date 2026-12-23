@@ -166,6 +166,52 @@ def seleccionar_proceso(consulta):
             pts_max, mejor = pts, p
     return (mejor, "") if mejor else (None, "No identifiqué a cuál cliente o radicado corresponde la solicitud.")
 
+def _validar_encabezado_pdf(datos, tam_total=None):
+    """Valida encabezado %PDF- en los primeros 1024 bytes (acepta BOM UTF-8) y rechaza HTML de error."""
+    if not isinstance(datos, (bytes, bytearray)):
+        return False, "Archivo vacío o inválido."
+    tam = len(datos) if tam_total is None else int(tam_total)
+    if tam <= 500:
+        return False, "Archivo vacío o demasiado pequeño para ser un PDF válido."
+    inicio = bytes(datos)
+    if inicio.startswith(b"\xef\xbb\xbf"):
+        inicio = inicio[3:]
+    inicio = inicio.lstrip()
+    pref_low = inicio[:256].lower()
+    if (
+        pref_low.startswith(b"<!doctype html")
+        or pref_low.startswith(b"<html")
+        or pref_low.startswith(b"<head")
+        or pref_low.startswith(b"<body")
+        or b"<html" in pref_low
+        or b"<!doctype html" in pref_low
+    ):
+        return False, "El portal devolvió una página HTML de error en lugar de un PDF."
+    if b"%PDF-" in inicio[:1024]:
+        return True, ""
+    return False, "El archivo descargado no tiene encabezado PDF válido (%PDF-)."
+
+
+def validar_bytes_pdf(raw):
+    """Valida que los bytes descargados correspondan a un PDF real."""
+    return _validar_encabezado_pdf(raw)
+
+
+def validar_archivo_pdf(ruta_archivo):
+    """Valida un archivo en disco comprobando tamaño y encabezado %PDF-."""
+    if not ruta_archivo or not os.path.isfile(ruta_archivo):
+        return False, "El archivo PDF no existe en disco."
+    try:
+        tam = os.path.getsize(ruta_archivo)
+        if tam <= 500:
+            return False, "Archivo vacío o demasiado pequeño para ser un PDF válido."
+        with open(ruta_archivo, "rb") as f:
+            head = f.read(4096)
+    except OSError as exc:
+        return False, f"No se pudo leer el archivo descargado: {exc}"
+    return _validar_encabezado_pdf(head, tam_total=tam)
+
+
 def leer_pdf_completo(ruta_pdf):
     import ocr_pdf_rama
     return ocr_pdf_rama.leer_texto_pdf(ruta_pdf)
@@ -578,18 +624,34 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
         def tras_fetch(res):
             if isinstance(res, str) and res.startswith("B64:"):
                 raw = base64.b64decode(res[4:])
-                if len(raw) > 500:
+                valido_pdf, motivo_pdf = validar_bytes_pdf(raw)
+                if valido_pdf:
                     with open(ruta_dest, "wb") as f:
                         f.write(raw)
                     log(f"Descarga fetch OK ({len(raw)} bytes)")
                     al_terminar(True)
                     return
+                log(f"Descarga fetch rechazada ({len(raw)} bytes): {motivo_pdf}", nivel="WARN")
             log(f"Fetch devolvió {str(res)[:60]}; intentando descarga directa...")
             page.load(QUrl(url_doc))
             def esperar_dl(intentos=0):
-                if st["descarga_ok"] or (os.path.exists(ruta_dest) and os.path.getsize(ruta_dest) > 500):
-                    al_terminar(True)
-                elif intentos < 24:
+                existe = os.path.exists(ruta_dest)
+                tam = os.path.getsize(ruta_dest) if existe else 0
+                if st["descarga_ok"] or tam > 500:
+                    valido_pdf, motivo_pdf = validar_archivo_pdf(ruta_dest)
+                    if valido_pdf:
+                        al_terminar(True)
+                        return
+                    if st["descarga_ok"] or intentos >= 24:
+                        try:
+                            if existe:
+                                os.remove(ruta_dest)
+                        except OSError:
+                            pass
+                        log(f"Descarga directa rechazada ({tam} bytes): {motivo_pdf}", nivel="WARN")
+                        al_terminar(False)
+                        return
+                if intentos < 24:
                     QTimer.singleShot(500, lambda: esperar_dl(intentos + 1))
                 else:
                     al_terminar(False)
@@ -754,6 +816,15 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
     def procesar_estado_y_elegir_auto(ruta_est):
         anotacion, fila = "", ""
         if ruta_est and os.path.exists(ruta_est):
+            valido_est, motivo_est = validar_archivo_pdf(ruta_est)
+            if not valido_est:
+                log(f"Estado temporal descartado: {motivo_est}", nivel="WARN")
+                try:
+                    os.remove(ruta_est)
+                except OSError:
+                    pass
+                ruta_est = ""
+        if ruta_est and os.path.exists(ruta_est):
             txt_est = leer_pdf_completo(ruta_est)
             verif_desp = verificar_despacho_estado(txt_est, proc)
             if not verif_desp.get("ok"):
@@ -814,8 +885,18 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
         ruta_final = os.path.join(CARPETA_DESCARGAS, nombre_final)
 
         def al_bajar_auto(ok):
-            if not ok or not (os.path.exists(ruta_final) and os.path.getsize(ruta_final) > 500):
-                terminar(f"Encontré '{mejor_doc['nombre']}', pero el portal no entregó el archivo binario.")
+            if not ok:
+                terminar(f"Encontré '{mejor_doc['nombre']}', pero el portal no entregó un PDF válido.")
+                return
+            valido_pdf, motivo_pdf = validar_archivo_pdf(ruta_final)
+            if not valido_pdf:
+                if os.path.exists(ruta_final):
+                    try:
+                        os.remove(ruta_final)
+                    except OSError:
+                        pass
+                detalle = f" ({motivo_pdf})" if motivo_pdf else ""
+                terminar(f"Encontré '{mejor_doc['nombre']}', pero el portal no entregó un PDF válido{detalle}.")
                 return
             contenido = leer_pdf_completo(ruta_final)
             terms = terminos_rama.registrar_desde_pdf(proc.get("nombre", ""), rad, proc.get("despacho", ""), fecha_obj, contenido, mejor_doc["nombre"])
