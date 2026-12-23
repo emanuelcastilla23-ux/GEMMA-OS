@@ -207,13 +207,20 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo, paginaActual) => {
   const tituloPag = document.title || '';
   const radStr = String(radicado || '').trim();
   const radicadoBuscado = radStr.replace(/\D/g, '');
+  const esSpoa21 = radicadoBuscado.length === 21 && (radicadoBuscado.slice(5, 7) === '60' || radicadoBuscado.slice(5, 7) === '61');
+  const mAc = radStr.match(/^(SC|STC|SL|STL|SP|STP|AP|AC|AL|AHP|APL)\s*[- ]?(\d{2,6})\s*[-/]\s*((?:19|20)\d{2})$/i);
+  const altaCorteRe = mAc
+    ? new RegExp('(?:^|[^A-Za-z0-9])' + mAc[1].toUpperCase() + '\\s*[- ]?0*' + String(parseInt(mAc[2], 10)) + '\\s*[-/]\\s*' + mAc[3] + '(?![A-Za-z0-9])', 'i')
+    : null;
   let anio = '', cons = '';
-  if (radicadoBuscado.length === 23) {
+  if (radicadoBuscado.length === 23 || esSpoa21) {
     anio = radicadoBuscado.slice(12, 16);
     cons = String(parseInt(radicadoBuscado.slice(16, 21), 10));
-  } else {
+  } else if (!altaCorteRe) {
     const mc = radStr.match(/(19\d{2}|20\d{2})\D+(\d{1,5})/);
+    const mcInv = !mc ? radStr.match(/^\s*(\d{1,6})\s*[-./]\s*(19\d{2}|20\d{2})(?:\D|$)/) : null;
     if (mc) { anio = mc[1]; cons = String(parseInt(mc[2], 10)); }
+    else if (mcInv) { anio = mcInv[2]; cons = String(parseInt(mcInv[1], 10)); }
   }
   const sep0 = '[\\s\\-./]*', sepN = '[\\s\\-./]+';
   const cortoRe = (anio && cons)
@@ -221,11 +228,18 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo, paginaActual) => {
     : null;
 
   const coincideRad = (txt) => {
-    if (!radicadoBuscado && !cortoRe) return true;
+    if (!radicadoBuscado && !cortoRe && !altaCorteRe) return true;
     const soloDig = txt.replace(/\D/g, '');
     if (radicadoBuscado.length === 23 && soloDig.includes(radicadoBuscado)) return true;
+    if (esSpoa21 && soloDig.includes(radicadoBuscado)) return true;
+    if (altaCorteRe && altaCorteRe.test(txt)) return true;
     if (modo === 'largo' || modo === 'completo') return false;
     return cortoRe ? cortoRe.test(txt) : false;
+  };
+  const escRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tieneToken = (normTxt, tok) => {
+    if (!tok) return false;
+    return new RegExp('(?:^|[^a-z0-9])' + escRe(tok) + '(?:$|[^a-z0-9])', 'i').test(normTxt);
   };
 
   const reFecha = /(?:el\s+d[ií]a\s+\d{1,2}[\s\-./]+[a-zA-Z]{3,4}\.?[\s\-./]+\d{4}|\b\d{1,2}[/-]\d{1,2}[/-]20\d{2}\b|\b20\d{2}-\d{2}-\d{2}\b)/i;
@@ -246,14 +260,17 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo, paginaActual) => {
       fechasPagina.push(mf ? mf[0] : '');
     }
     const nn = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    const hits = tk.filter(t => nn.includes(t)).length;
+    const hits = tk.filter(t => tieneToken(nn, t)).length;
     const tieneRad = coincideRad(txt);
     if (modo === 'nombre') {
       if (!tieneRad && hits < Math.min(2, Math.max(1, tk.length))) return;
     } else if (!tieneRad) {
       return;
     }
-    const largo = radicadoBuscado.length === 23 && txt.replace(/\D/g, '').includes(radicadoBuscado);
+    const soloDigItem = txt.replace(/\D/g, '');
+    const largo = (radicadoBuscado.length === 23 && soloDigItem.includes(radicadoBuscado))
+      || (esSpoa21 && soloDigItem.includes(radicadoBuscado))
+      || (!!altaCorteRe && altaCorteRe.test(txt));
     if (seen.has(key)) return;
     seen.add(key);
     out.push({
@@ -305,7 +322,9 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo, paginaActual) => {
   }
 
   const bodyDig = body.replace(/\D/g, '');
-  const rawRadHit = (radicadoBuscado.length === 23 && bodyDig.includes(radicadoBuscado));
+  const rawRadHit = (radicadoBuscado.length === 23 && bodyDig.includes(radicadoBuscado))
+    || (esSpoa21 && bodyDig.includes(radicadoBuscado))
+    || (!!altaCorteRe && altaCorteRe.test(body));
   const esError = /\b(500|502|503|504)\b(?!\s+result)|bad\s+gateway|service\s+unavailable|gateway\s+time-?out|error\s+del\s+servidor|no\s+se\s+puede\s+acceder/i.test(tituloPag + ' ' + body.slice(0, 1500));
   const tieneUI = /publicaciones\s+procesales/i.test(body) && (!!document.querySelector('input[type="text"], input[type="search"]') || /b[uú]squeda|resultados?/i.test(body));
   const matchResultados = body.match(/\b(\d+)\s+results?\s+for\b|\b(\d+)\s+resultados?\b|\bde\s+(\d+)\s+resultados?\b|\bof\s+(\d+)\s+results?\b/i);
@@ -514,15 +533,24 @@ def rad_corto(rad):
     return ""
 
 
+def _token_en_texto(token, texto_norm):
+    if not token:
+        return False
+    return re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", texto_norm or "") is not None
+
+
 def tokens_nombre(nombre):
     t = _norm(nombre)
     stop = {
         "contra", "demandado", "demandante", "proceso", "ejecutivo", "verbal",
         "sociedad", "ltda", "los", "las", "para", "sin", "nombre", "expediente",
         "vigilancia", "sucesion", "alimentos", "divorcio", "custodia", "ordinario",
+        "del", "por", "con", "una", "uno", "san", "que", "mas", "sus", "son",
+        "fue", "ser", "hay", "ver", "dos", "nos", "les", "era", "esa", "ese",
+        "eso", "sas", "cia", "esp", "nit", "rut",
     }
     out = []
-    for w in re.findall(r"[a-z]{4,}", t):
+    for w in re.findall(r"[a-z]{3,}", t):
         if w not in stop and w not in out:
             out.append(w)
     return out[:6]
@@ -751,7 +779,7 @@ def elegir_por_corto(items, ntok=None, formato="auto", proc=None, devolver_posib
             continue
         if _tiene_conflicto_despacho(txt_norm, txt_dig, perfil):
             continue
-        hits = sum(1 for t in toks if t in txt_norm) if toks else int(it.get("hits", 0))
+        hits = sum(1 for t in toks if _token_en_texto(t, txt_norm)) if toks else int(it.get("hits", 0))
         desp_ok = _coincide_despacho(txt_norm, txt_dig, perfil)
         if desp_ok:
             confirmados.append(it)
@@ -838,7 +866,7 @@ def filtrar_por_nombre(items, proc):
             continue
         if _tiene_conflicto_despacho(txt_norm, txt_dig, perfil):
             continue
-        hits_legacy = sum(1 for t in tokens_partes(proc or {}) if t in txt_norm) if proc else int(it.get("hits", 0))
+        hits_legacy = sum(1 for t in tokens_partes(proc or {}) if _token_en_texto(t, txt_norm)) if proc else int(it.get("hits", 0))
         desp_ok = _coincide_despacho(txt_norm, txt_dig, perfil)
         if it.get("tiene_rad"):
             if hits_legacy >= 1 or desp_ok:
@@ -939,14 +967,39 @@ def _clave_item(item):
     return (item.get("titulo") or "", (item.get("texto") or "")[:90])
 
 
+def _normalizar_enlace_item(url):
+    s = str(url or "").strip()
+    if not s:
+        return ""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    p = urlsplit(s)
+    scheme = p.scheme.lower()
+    netloc = p.netloc.lower()
+    path = re.sub(r"/{2,}", "/", p.path).rstrip("/")
+    query = urlencode(sorted(parse_qsl(p.query, keep_blank_values=False)))
+    es_doc = path.lower().endswith(".pdf") or "/documents/" in path.lower()
+    fragment = "" if es_doc else p.fragment
+    if not es_doc and not query and not fragment and path.lower() in ("", "/search", "/inicio"):
+        return ""
+    return urlunsplit((scheme, netloc, path, query, fragment))
+
+
 def _fusionar_items(actuales, nuevos):
-    vistos = {_clave_item(i) for i in actuales}
+    vistos_clave = {_clave_item(i) for i in actuales}
+    vistos_enlace = {
+        e for i in actuales
+        if (e := _normalizar_enlace_item(i.get("enlace") or i.get("url")))
+    }
     out = list(actuales)
     for i in nuevos or []:
         k = _clave_item(i)
-        if k not in vistos:
-            vistos.add(k)
-            out.append(i)
+        e = _normalizar_enlace_item(i.get("enlace") or i.get("url"))
+        if k in vistos_clave or (e and e in vistos_enlace):
+            continue
+        vistos_clave.add(k)
+        if e:
+            vistos_enlace.add(e)
+        out.append(i)
     return out
 
 
@@ -2651,10 +2704,11 @@ def fusionar_resultados_despacho(resultados, por_radicado, errores_por_radicado=
         })
         lista_actual = list(actual.get("items") or [])
         for it_d in items_desp:
+            enlace_d = _normalizar_enlace_item(it_d.get("enlace"))
             coincidente = next(
                 (
                     it for it in lista_actual
-                    if (it.get("enlace") and it.get("enlace") == it_d.get("enlace"))
+                    if (enlace_d and _normalizar_enlace_item(it.get("enlace")) == enlace_d)
                     or (
                         (it.get("titulo") or "") == (it_d.get("titulo") or "")
                         and (it.get("fecha_iso") or "") == (it_d.get("fecha_iso") or "")
@@ -2848,16 +2902,24 @@ def consultar_todos(
                 ):
                     cerrar_proceso(s, avanzar_cola=False)
                 else:
-                    rad_s = str(s["proc"]["radicado"]).strip()
-                    estado_global["res"].setdefault(rad_s, {
-                        "estado": "error_portal",
-                        "detalle": "Tiempo máximo global agotado esperando respuesta del portal.",
-                        "items": [],
-                        "posibles": [],
-                        "fases_verificadas": [],
-                        "fases_truncadas": [],
-                        "metricas_fases": {},
-                    })
+                    confirmados_s = list(s.get("confirmados") or [])
+                    if confirmados_s:
+                        s["fases_error"].append((
+                            "timeout_global",
+                            "Tiempo máximo global agotado esperando respuesta del portal.",
+                        ))
+                        cerrar_proceso(s, avanzar_cola=False)
+                    else:
+                        rad_s = str(s["proc"]["radicado"]).strip()
+                        estado_global["res"].setdefault(rad_s, {
+                            "estado": "error_portal",
+                            "detalle": "Tiempo máximo global agotado esperando respuesta del portal.",
+                            "items": [],
+                            "posibles": [],
+                            "fases_verificadas": [],
+                            "fases_truncadas": [],
+                            "metricas_fases": {},
+                        })
                 s["activo"] = False
         for p in procesos[estado_global["cola_idx"]:]:
             rad = str(p["radicado"]).strip()

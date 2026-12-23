@@ -371,6 +371,23 @@ def actualizar_db(mutador, ruta=None):
         return resultado
 
 
+def _clave_norm_formato(rad):
+    crudo = str(rad or "").strip()
+    if not crudo:
+        return ""
+    dig = re.sub(r"\D", "", crudo)
+    if len(dig) == 23:
+        return dig
+    try:
+        import radicado_flexible as _rf
+        norm = _rf.normalizar_radicado_flexible(crudo)
+        if norm:
+            return norm.upper()
+    except Exception:
+        pass
+    return crudo.upper()
+
+
 def guardar_formatos_procesos(mapa, ruta=None):
     """Actualiza los formatos de consulta de procesos bajo bloqueo y reemplazo atómico."""
     validos = ("largo", "corto", "auto", "todo")
@@ -382,10 +399,30 @@ def guardar_formatos_procesos(mapa, ruta=None):
                 db = json.load(f)
         except Exception:
             return False
+        mapa_raw = {}
+        mapa_norm = {}
+        for k, v in (mapa or {}).items():
+            val = str(v or "").strip().lower()
+            if val not in validos:
+                continue
+            k_str = str(k or "").strip()
+            if not k_str:
+                continue
+            mapa_raw[k_str] = val
+            kn = _clave_norm_formato(k_str)
+            if kn:
+                mapa_norm[kn] = val
         cambio = False
         for p in db.get("procesos", []):
-            dig = re.sub(r"\D", "", str(p.get("radicado", "")))
-            nuevo = str((mapa or {}).get(dig, "")).lower()
+            crudo = str(p.get("radicado", "")).strip()
+            dig = re.sub(r"\D", "", crudo)
+            kn = _clave_norm_formato(crudo)
+            nuevo = (
+                mapa_raw.get(crudo)
+                or mapa_norm.get(kn)
+                or (mapa_raw.get(dig) if len(dig) in (21, 23) else "")
+                or ""
+            )
             if nuevo in validos and str(p.get("formato", "auto")).lower() != nuevo:
                 p["formato"] = nuevo
                 cambio = True

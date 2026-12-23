@@ -1144,7 +1144,14 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         try:
             import vigilancia_rama as vr  # noqa: F811
 
-            base_vr = {str(x.get("radicado", "")).strip(): x for x in vr.cargar_procesos()}
+            base_vr = {}
+            for x in vr.cargar_procesos():
+                rx = str(x.get("radicado", "")).strip()
+                if rx:
+                    base_vr[rx] = x
+                    dx = re.sub(r"\D", "", rx)
+                    if len(dx) in (21, 23):
+                        base_vr.setdefault(dx, x)
         except Exception:
             vr = None
         self._rad_original = {}
@@ -1193,7 +1200,12 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             digitos = re.sub(r"\D", "", crudo) or crudo
             clave_rad = digitos if len(digitos) == 23 else crudo
             self._rad_original[clave_rad] = crudo
-            raw_p = base_vr.get(crudo, p)
+            raw_p = (
+                base_vr.get(crudo)
+                or base_vr.get(clave_rad)
+                or (base_vr.get(digitos) if len(digitos) in (21, 23) else None)
+                or p
+            )
             resumen_rama = _formatear_publicacion_ui(_resumen_rama_proceso(raw_p))
             actuacion = resumen_rama["actuacion"]
             fecha = resumen_rama["fechaISO"]
@@ -1237,7 +1249,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     if isinstance(item, dict)
                 ],
                 "_orden": (1, fecha_orden) if fecha_orden else (0, ""),
-                "formato": str(p.get("formato") or "auto").lower(),
+                "formato": str(p.get("formato") or raw_p.get("formato") or "auto").lower(),
             })
         salida.sort(key=lambda x: x["_orden"], reverse=True)
         for x in salida:
