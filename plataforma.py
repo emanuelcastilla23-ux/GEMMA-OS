@@ -249,13 +249,25 @@ def notificar(titulo, cuerpo="", urgente=False, app="Asistente"):
                 pass
             if not mostrado and sys.stdout is not None:
                 print("[notificación] %s: %s" % (titulo, cuerpo), flush=True)
-        elif shutil.which("notify-send"):
+        elif not ES_MAC and not ES_WIN:
+            if (
+                (not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"))
+                or not os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+            ):
+                return False
+            if not shutil.which("notify-send"):
+                return False
             nivel = "critical" if urgente else "normal"
-            subprocess.Popen(
-                ["notify-send", "-u", nivel, "-a", app, titulo, cuerpo], **_SILENCIO
-            )
-        else:
-            return False
+            try:
+                r = subprocess.run(
+                    ["notify-send", "-u", nivel, "-a", app, titulo, cuerpo],
+                    timeout=3,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return r.returncode == 0
+            except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+                return False
         return True
     except Exception as e:
         print("[plataforma] notificación falló: %s" % e, flush=True)

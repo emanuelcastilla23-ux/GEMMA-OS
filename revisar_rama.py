@@ -1586,54 +1586,64 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                         raw_pdf = _http_get_bytes(
                             opener, href_abs, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
                         )
-                        with _LOCK_CACHE_PORTAL:
-                            cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
-                        digest_pdf = hashlib.sha256(raw_pdf).hexdigest() if raw_pdf else ""
-                        entrada_disco = None
-                        if digest_pdf:
+                        raw_pdf_valido = bool(raw_pdf) and bytes(raw_pdf)[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-")
+                        pdf_invalido_o_cifrado = not raw_pdf_valido
+                        if raw_pdf_valido:
                             with _LOCK_CACHE_PORTAL:
-                                entrada_disco = _cargar_cache_estados_hash().get(digest_pdf)
-                        if (
-                            isinstance(entrada_disco, dict)
-                            and not entrada_disco.get("ocr_pendiente")
-                            and not entrada_disco.get("error_lectura")
-                            and not entrada_disco.get("truncado")
-                            and isinstance(entrada_disco.get("texto"), str)
-                        ):
-                            txt_pdf = entrada_disco["texto"]
-                        else:
-                            info_pdf = ocr_pdf_rama.extraer_texto_pdf(
-                                raw_pdf,
-                                max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
-                                max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
-                                saltar_si_excede_paginas=True,
-                            )
-                            txt_pdf = info_pdf.get("texto") or ""
-                            if info_pdf.get("ocr_aplicado"):
-                                pdfs_ocr_aplicados += 1
-                            if info_pdf.get("ocr_pendiente"):
-                                ocr_pendiente_doc = True
-                                motivo_ocr = info_pdf.get("ocr_omitido_motivo") or "tamano"
-                                pags_doc = int(info_pdf.get("paginas") or 0)
-                                ruta_pend = _guardar_pdf_ocr_pendiente(raw_pdf)
-                                reg_pend = {
-                                    "titulo": nombre_doc,
-                                    "enlace": href_abs,
-                                    "paginas": pags_doc,
-                                    "motivo": motivo_ocr,
-                                }
-                                if ruta_pend:
-                                    reg_pend["ruta"] = ruta_pend
-                                pdfs_ocr_pendientes.append(reg_pend)
-                                _registrar_ocr_pendiente_bitacora(
-                                    nombre_doc,
-                                    motivo_ocr,
-                                    pags_doc,
-                                    ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
-                                    ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
-                                    enlace=href_abs,
-                                    radicado=rad,
+                                cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
+                            digest_pdf = hashlib.sha256(raw_pdf).hexdigest()
+                            entrada_disco = None
+                            if digest_pdf:
+                                with _LOCK_CACHE_PORTAL:
+                                    entrada_disco = _cargar_cache_estados_hash().get(digest_pdf)
+                            if (
+                                isinstance(entrada_disco, dict)
+                                and not entrada_disco.get("ocr_pendiente")
+                                and not entrada_disco.get("error_lectura")
+                                and not entrada_disco.get("truncado")
+                                and entrada_disco.get("metodo") not in ("invalido", "cifrado")
+                                and isinstance(entrada_disco.get("texto"), str)
+                            ):
+                                txt_pdf = entrada_disco["texto"]
+                            else:
+                                info_pdf = ocr_pdf_rama.extraer_texto_pdf(
+                                    raw_pdf,
+                                    max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                                    max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                                    saltar_si_excede_paginas=True,
                                 )
+                                txt_pdf = info_pdf.get("texto") or ""
+                                if info_pdf.get("metodo") in ("invalido", "cifrado"):
+                                    pdf_invalido_o_cifrado = True
+                                    txt_pdf = ""
+                                if info_pdf.get("ocr_aplicado"):
+                                    pdfs_ocr_aplicados += 1
+                                if info_pdf.get("ocr_pendiente"):
+                                    ocr_pendiente_doc = True
+                                    motivo_ocr = info_pdf.get("ocr_omitido_motivo") or "tamano"
+                                    pags_doc = int(info_pdf.get("paginas") or 0)
+                                    ruta_pend = _guardar_pdf_ocr_pendiente(raw_pdf)
+                                    reg_pend = {
+                                        "titulo": nombre_doc,
+                                        "enlace": href_abs,
+                                        "paginas": pags_doc,
+                                        "motivo": motivo_ocr,
+                                    }
+                                    if ruta_pend:
+                                        reg_pend["ruta"] = ruta_pend
+                                    pdfs_ocr_pendientes.append(reg_pend)
+                                    _registrar_ocr_pendiente_bitacora(
+                                        nombre_doc,
+                                        motivo_ocr,
+                                        pags_doc,
+                                        ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                                        ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                                        enlace=href_abs,
+                                        radicado=rad,
+                                    )
+                        else:
+                            txt_pdf = ""
+                            errores_lectura_pdf += 1
                     except Exception as exc:
                         txt_pdf = ""
                         errores_lectura_pdf += 1
@@ -1649,7 +1659,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                         except Exception:
                             pass
                     else:
-                        if not ocr_pendiente_doc and len((txt_pdf or "").strip()) >= 25:
+                        if not ocr_pendiente_doc and not pdf_invalido_o_cifrado and len((txt_pdf or "").strip()) >= 25:
                             with _LOCK_CACHE_PORTAL:
                                 cache_pdfs[href_abs] = txt_pdf
                 pdfs_estado_leidos += 1
@@ -2203,57 +2213,71 @@ def leer_estado_pdf_cacheado(
     truncado_doc = False
     texto_pdf = ""
     if es_bytes:
-        try:
-            if lector_pdf is not None:
-                res_lectura = lector_pdf(bytes(origen_pdf))
-                if isinstance(res_lectura, dict):
-                    texto_pdf = res_lectura.get("texto", "")
-                    ocr_pendiente_doc = bool(res_lectura.get("ocr_pendiente"))
-                    ocr_omitido_motivo = str(res_lectura.get("ocr_omitido_motivo") or "")
-                    truncado_doc = bool(res_lectura.get("truncado"))
-                    if res_lectura.get("error") or res_lectura.get("error_lectura"):
-                        error_lectura_doc = True
-                        error_detalle = str(res_lectura.get("error") or res_lectura.get("error_lectura"))
-                else:
-                    texto_pdf = str(res_lectura or "")
-            else:
-                import ocr_pdf_rama
-                info_pdf = ocr_pdf_rama.extraer_texto_pdf(
-                    bytes(origen_pdf),
-                    max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
-                    max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
-                    saltar_si_excede_paginas=True,
-                )
-                texto_pdf = info_pdf.get("texto") or ""
-                truncado_doc = bool(info_pdf.get("truncado"))
-                if info_pdf.get("error"):
-                    error_lectura_doc = True
-                    error_detalle = str(info_pdf.get("error"))
-                if info_pdf.get("ocr_pendiente"):
-                    ocr_pendiente_doc = True
-                    ocr_omitido_motivo = str(info_pdf.get("ocr_omitido_motivo") or "tamano")
-                    _registrar_ocr_pendiente_bitacora(
-                        nombre_doc,
-                        ocr_omitido_motivo,
-                        int(info_pdf.get("paginas") or 0),
-                        ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
-                        ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
-                    )
-        except Exception as exc:
+        raw_bytes_check = bytes(origen_pdf)
+        if not raw_bytes_check or not raw_bytes_check[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
             error_lectura_doc = True
-            error_detalle = f"{type(exc).__name__}: {exc}"
+            error_detalle = "pdf_invalido"
             texto_pdf = ""
+        else:
             try:
-                import bitacora_ejecucion
-                bitacora_ejecucion.registrar(
-                    "ERROR",
-                    "revisar_rama",
-                    error_detalle,
-                    evento="error_lectura_estado_cache",
-                    contexto={"sha256": digest},
-                )
-            except Exception:
-                pass
+                if lector_pdf is not None:
+                    res_lectura = lector_pdf(raw_bytes_check)
+                    if isinstance(res_lectura, dict):
+                        texto_pdf = res_lectura.get("texto", "")
+                        ocr_pendiente_doc = bool(res_lectura.get("ocr_pendiente"))
+                        ocr_omitido_motivo = str(res_lectura.get("ocr_omitido_motivo") or "")
+                        truncado_doc = bool(res_lectura.get("truncado"))
+                        if res_lectura.get("metodo") in ("invalido", "cifrado"):
+                            error_lectura_doc = True
+                            error_detalle = str(res_lectura.get("metodo"))
+                            texto_pdf = ""
+                        elif res_lectura.get("error") or res_lectura.get("error_lectura"):
+                            error_lectura_doc = True
+                            error_detalle = str(res_lectura.get("error") or res_lectura.get("error_lectura"))
+                    else:
+                        texto_pdf = str(res_lectura or "")
+                else:
+                    import ocr_pdf_rama
+                    info_pdf = ocr_pdf_rama.extraer_texto_pdf(
+                        raw_bytes_check,
+                        max_paginas_ocr=ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                        max_segundos_ocr=ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                        saltar_si_excede_paginas=True,
+                    )
+                    texto_pdf = info_pdf.get("texto") or ""
+                    truncado_doc = bool(info_pdf.get("truncado"))
+                    if info_pdf.get("metodo") in ("invalido", "cifrado"):
+                        error_lectura_doc = True
+                        error_detalle = str(info_pdf.get("metodo"))
+                        texto_pdf = ""
+                    elif info_pdf.get("error"):
+                        error_lectura_doc = True
+                        error_detalle = str(info_pdf.get("error"))
+                    if info_pdf.get("ocr_pendiente"):
+                        ocr_pendiente_doc = True
+                        ocr_omitido_motivo = str(info_pdf.get("ocr_omitido_motivo") or "tamano")
+                        _registrar_ocr_pendiente_bitacora(
+                            nombre_doc,
+                            ocr_omitido_motivo,
+                            int(info_pdf.get("paginas") or 0),
+                            ocr_pdf_rama.MAX_PAGINAS_OCR_CICLO,
+                            ocr_pdf_rama.MAX_SEGUNDOS_OCR_CICLO,
+                        )
+            except Exception as exc:
+                error_lectura_doc = True
+                error_detalle = f"{type(exc).__name__}: {exc}"
+                texto_pdf = ""
+                try:
+                    import bitacora_ejecucion
+                    bitacora_ejecucion.registrar(
+                        "ERROR",
+                        "revisar_rama",
+                        error_detalle,
+                        evento="error_lectura_estado_cache",
+                        contexto={"sha256": digest},
+                    )
+                except Exception:
+                    pass
     else:
         texto_pdf = str(origen_pdf)
 

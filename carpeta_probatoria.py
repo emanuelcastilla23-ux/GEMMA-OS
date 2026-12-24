@@ -135,7 +135,7 @@ def _ahora_utc():
 def _nombre_seguro(nombre, defecto="documento"):
     limpio = re.sub(r"[\\/:*?\"<>|\x00-\x1f]+", "_", str(nombre or "").strip())
     limpio = re.sub(r"\s+", " ", limpio).strip(" ._")
-    return limpio[:150] or defecto
+    return limpio.encode("utf-8")[:200].decode("utf-8", "ignore").rstrip(" ._") or defecto
 
 
 def _resolver_raiz_casos(raiz_casos=None):

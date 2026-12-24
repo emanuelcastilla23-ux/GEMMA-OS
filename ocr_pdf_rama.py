@@ -24,6 +24,34 @@ MAX_PAGINAS_OCR_DEFECTO = 15
 MAX_PAGINAS_OCR_CICLO = 10
 MAX_SEGUNDOS_OCR_CICLO = 60
 MIN_CHARS_PAGINA_DEFECTO = 25
+_EXCEPCIONES_TIMEOUT = (TimeoutError, subprocess.TimeoutExpired, resiliencia.ErrorServicioTimeout)
+
+
+def _resultado_vacio(metodo="sin_texto", es_escaneado=False):
+    return {
+        "texto": "",
+        "paginas": 0,
+        "paginas_embebido": 0,
+        "paginas_ocr": 0,
+        "ocr_aplicado": False,
+        "es_escaneado": es_escaneado,
+        "metodo": metodo,
+        "ocr_pendiente": False,
+        "ocr_omitido_motivo": "",
+    }
+
+
+def _es_pdf_valido(origen, es_bytes):
+    if es_bytes:
+        return bool(origen) and origen[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-")
+    try:
+        if not os.path.isfile(origen) or os.path.getsize(origen) <= 0:
+            return False
+        with open(origen, "rb") as f:
+            inicio = f.read(1024)
+        return inicio.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-")
+    except OSError:
+        return False
 
 
 def _importar_pymupdf():
@@ -77,6 +105,8 @@ def _ocr_imagen(ruta_png, bin_tesseract, idioma, timeout=30):
         )
         if r.returncode == 0:
             return (r.stdout or "").strip()
+    except _EXCEPCIONES_TIMEOUT:
+        raise
     except Exception:
         pass
     return ""
@@ -92,11 +122,15 @@ def _extraer_con_pymupdf(
     max_segundos_ocr=None,
     saltar_si_excede_paginas=False,
 ):
+    if not _es_pdf_valido(origen, es_bytes):
+        return _resultado_vacio(metodo="invalido", es_escaneado=False)
     mod = _importar_pymupdf()
     if mod is None:
         return None
     doc = mod.open(stream=origen, filetype="pdf") if es_bytes else mod.open(origen)
     try:
+        if getattr(doc, "needs_pass", False) or getattr(doc, "is_encrypted", False):
+            return _resultado_vacio(metodo="cifrado", es_escaneado=False)
         total = len(doc)
         textos_por_pag = {}
         indices_ocr = []
@@ -147,7 +181,7 @@ def _extraer_con_pymupdf(
                             try:
                                 doc[idx].get_pixmap(dpi=dpi).save(img_path)
                                 txt_ocr = _ocr_imagen(img_path, bin_tess, idioma, timeout=timeout_pg)
-                            except (TimeoutError, subprocess.TimeoutExpired):
+                            except _EXCEPCIONES_TIMEOUT:
                                 ocr_pendiente = True
                                 ocr_omitido_motivo = "tiempo"
                                 break
@@ -386,6 +420,9 @@ def extraer_texto_pdf(
 
     es_bytes = isinstance(origen_bytes_o_ruta, (bytes, bytearray))
     origen = bytes(origen_bytes_o_ruta) if es_bytes else str(origen_bytes_o_ruta)
+
+    if not _es_pdf_valido(origen, es_bytes):
+        return _resultado_vacio(metodo="invalido", es_escaneado=False)
 
     res = None
     try:
