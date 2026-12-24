@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess_compat as subprocess
 import sys
 import tempfile
@@ -36,7 +37,10 @@ RUTA_CHAT_LOCK = os.path.join(BASE, ".vigilancia_chat.lock")
 CARPETA_INFORMES = plataforma.carpeta_asistente("Informes_Rama")
 
 ESPERAS_REINTENTO_CICLO_S = (120, 300)
+MAX_PRESUPUESTO_PARED_CICLO_S = 900.0
 _LOCK_CICLO_MEMORIA = threading.Lock()
+_PROC_ACTIVO_LOCK = threading.Lock()
+_PROC_ACTIVO = None
 
 MESES = [
     "enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -302,24 +306,194 @@ def _huella_procesos(procesos):
     return huellas
 
 
-def _ejecutar_script(nombre_script, args=None, timeout=240):
+def _presupuesto_pared_ciclo(valor=None):
+    if valor is not None:
+        try:
+            v = float(valor)
+            if v > 0:
+                return v
+        except (TypeError, ValueError):
+            pass
+    crudo = os.environ.get("GEMMA_VIGILANCIA_MAX_PARED_S")
+    if crudo:
+        try:
+            v = float(crudo)
+            if v > 0:
+                return v
+        except (TypeError, ValueError):
+            pass
+    return MAX_PRESUPUESTO_PARED_CICLO_S
+
+
+def _terminar_grupo_proceso(proc, gracia_s=1.5):
+    if proc is None:
+        return
+    try:
+        if proc.poll() is not None:
+            return
+    except Exception:
+        pass
+    pid = getattr(proc, "pid", None)
+    if os.name != "nt" and isinstance(pid, int) and pid > 0:
+        try:
+            pgid = os.getpgid(pid)
+            os.killpg(pgid, signal.SIGTERM)
+        except OSError:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        gracia_eff = max(0.05, float(gracia_s))
+        limite = time.monotonic() + gracia_eff
+        iter_max = max(1, int(gracia_eff / 0.05) + 5)
+        for _ in range(iter_max):
+            if time.monotonic() >= limite:
+                break
+            try:
+                if proc.poll() is not None:
+                    return
+            except Exception:
+                return
+            time.sleep(0.05)
+        try:
+            pgid = os.getpgid(pid)
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    else:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        try:
+            if hasattr(proc, "wait"):
+                proc.wait(timeout=max(0.05, float(gracia_s)))
+                return
+        except Exception:
+            pass
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        if hasattr(proc, "wait"):
+            proc.wait(timeout=1.0)
+    except Exception:
+        pass
+
+
+def terminar_proceso_activo(gracia_s=0.8):
+    global _PROC_ACTIVO
+    with _PROC_ACTIVO_LOCK:
+        proc = _PROC_ACTIVO
+    if proc is not None:
+        _terminar_grupo_proceso(proc, gracia_s=gracia_s)
+
+
+def _ejecutar_comando_con_reloj_pared(cmd, timeout_s, deadline_pared=None, cwd=None, env=None, poll_interval=0.2):
+    global _PROC_ACTIVO
+    inicio_pared = time.time()
+    inicio_mono = time.monotonic()
+    t_eff = max(0.01, float(timeout_s))
+    lim_mono = inicio_mono + t_eff
+    lim_pared = float(deadline_pared) if deadline_pared is not None else (inicio_pared + t_eff)
+
+    kw = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+    }
+    if os.name != "nt":
+        kw["start_new_session"] = True
+    if cwd is not None:
+        kw["cwd"] = cwd
+    if env is not None:
+        kw["env"] = env
+
+    proc = subprocess.Popen(list(cmd), **kw)
+    with _PROC_ACTIVO_LOCK:
+        _PROC_ACTIVO = proc
+
+    out_chunks = []
+    err_chunks = []
+
+    def _drenar(stream, destino):
+        if stream is None:
+            return
+        try:
+            data = stream.read()
+            if data:
+                destino.append(data)
+        except Exception:
+            pass
+
+    t_out = threading.Thread(target=_drenar, args=(proc.stdout, out_chunks), daemon=True)
+    t_err = threading.Thread(target=_drenar, args=(proc.stderr, err_chunks), daemon=True)
+    t_out.start()
+    t_err.start()
+
+    vencido = False
+    try:
+        while proc.poll() is None:
+            if time.time() >= lim_pared or time.monotonic() >= lim_mono:
+                vencido = True
+                _terminar_grupo_proceso(proc)
+                break
+            rest_pared = lim_pared - time.time()
+            rest_mono = lim_mono - time.monotonic()
+            pausa = max(0.01, min(float(poll_interval), rest_pared, rest_mono))
+            time.sleep(pausa)
+        t_out.join(timeout=1.5)
+        t_err.join(timeout=1.5)
+    finally:
+        with _PROC_ACTIVO_LOCK:
+            if _PROC_ACTIVO is proc:
+                _PROC_ACTIVO = None
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+    if vencido:
+        raise subprocess.TimeoutExpired(cmd=list(cmd), timeout=t_eff)
+    return proc.returncode, "".join(out_chunks), "".join(err_chunks)
+
+
+def _ejecutar_script(nombre_script, args=None, timeout=240, deadline_pared=None):
     ruta = os.path.join(BASE, nombre_script)
     if not os.path.exists(ruta):
         return False, f"No existe {nombre_script}"
     t_eff = resiliencia.validar_timeout(timeout, defecto=240.0)
+    lim_pared = float(deadline_pared) if deadline_pared is not None else (time.time() + t_eff)
+    restante = lim_pared - time.time()
+    if restante <= 0:
+        return False, f"Tiempo agotado ejecutando {nombre_script}"
+    t_eff = min(t_eff, restante)
     try:
-        env = dict(os.environ, AGENTMEMORY_NO_AUTOSTART="1", PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+        env = dict(
+            os.environ,
+            AGENTMEMORY_NO_AUTOSTART="1",
+            PYTHONUTF8="1",
+            PYTHONIOENCODING="utf-8",
+            RAMA_DEADLINE_PARED=str(lim_pared),
+        )
         cmd = [sys.executable, ruta] + list(args or [])
-        r = resiliencia.ejecutar_proceso_auxiliar(
+        rc, stdout, stderr = _ejecutar_comando_con_reloj_pared(
             cmd,
-            timeout=t_eff,
-            servicio="rama_script",
-            operacion=nombre_script,
+            timeout_s=t_eff,
+            deadline_pared=lim_pared,
             cwd=BASE,
             env=env,
         )
-        salida = (r.stdout or "").strip() or (r.stderr or "").strip()
-        return r.returncode == 0, salida
+        salida = (stdout or "").strip() or (stderr or "").strip()
+        return rc == 0, salida
     except (resiliencia.ErrorServicioTimeout, subprocess.TimeoutExpired):
         return False, f"Tiempo agotado ejecutando {nombre_script}"
     except Exception as e:
@@ -661,6 +835,7 @@ def ciclo_vigilancia(
     solo_pendientes=False,
     esperas_reintento_ciclo=None,
     sleep_fn=time.sleep,
+    presupuesto_pared_s=None,
 ):
     if not _LOCK_CICLO_MEMORIA.acquire(blocking=False):
         return _estado_ciclo_en_curso()
@@ -687,6 +862,7 @@ def ciclo_vigilancia(
             solo_pendientes=solo_pendientes,
             esperas_reintento_ciclo=esperas_reintento_ciclo,
             sleep_fn=sleep_fn,
+            presupuesto_pared_s=presupuesto_pared_s,
         )
     finally:
         if candado is not None:
@@ -721,12 +897,24 @@ def _ciclo_vigilancia_bloqueado(
     solo_pendientes=False,
     esperas_reintento_ciclo=None,
     sleep_fn=time.sleep,
+    presupuesto_pared_s=None,
 ):
     antes = _huella_procesos(cargar_procesos())
+    presupuesto_eff = _presupuesto_pared_ciclo(presupuesto_pared_s)
+    limite_pared = time.time() + presupuesto_eff
 
     # 1. Revisar publicaciones en el portal (completa o reanudando solo pendientes degradados)
     args_rev = ["--solo-pendientes"] if solo_pendientes else []
-    ok_rev, salida_rev = _ejecutar_script("revisar_rama.py", args=args_rev, timeout=720)
+    restante_ini = limite_pared - time.time()
+    if restante_ini <= 0:
+        ok_rev, salida_rev = False, "Tiempo máximo global agotado antes de iniciar revisión"
+    else:
+        ok_rev, salida_rev = _ejecutar_script(
+            "revisar_rama.py",
+            args=args_rev,
+            timeout=min(720.0, restante_ini),
+            deadline_pared=limite_pared,
+        )
 
     procesos_post_rev = cargar_procesos()
 
@@ -740,10 +928,23 @@ def _ciclo_vigilancia_bloqueado(
         rads_reintento = _radicados_con_reintento_ciclo(procesos_post_rev)
         if not rads_reintento and ok_rev:
             break
+        restante = limite_pared - time.time()
+        if restante <= 0:
+            break
         if espera_s > 0:
-            sleep_fn(espera_s)
+            pausa = min(espera_s, restante)
+            if pausa > 0:
+                sleep_fn(pausa)
+        restante = limite_pared - time.time()
+        if restante <= 0:
+            break
         args_retry = ["--radicados", ",".join(rads_reintento)] if rads_reintento else ["--solo-pendientes"]
-        ok_rev_i, sal_rev_i = _ejecutar_script("revisar_rama.py", args=args_retry, timeout=720)
+        ok_rev_i, sal_rev_i = _ejecutar_script(
+            "revisar_rama.py",
+            args=args_retry,
+            timeout=min(720.0, restante),
+            deadline_pared=limite_pared,
+        )
         ok_rev = ok_rev_i
         if sal_rev_i:
             salida_rev = sal_rev_i

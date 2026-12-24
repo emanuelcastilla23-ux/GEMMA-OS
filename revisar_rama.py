@@ -2485,6 +2485,22 @@ def _agrupar_procesos_por_despacho(procesos_activos, url_inicio, cache_portal, o
     return list(grupos_consulta.values())
 
 
+MAX_PRESUPUESTO_PARED_REVISION_S = 900.0
+
+
+def _leer_deadline_pared_env():
+    crudo = os.environ.get("RAMA_DEADLINE_PARED")
+    if not crudo:
+        return None
+    try:
+        val = float(crudo)
+        if val > 0:
+            return val
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
 def revisar_estados_por_despacho(
     procesos,
     hoy="",
@@ -2493,6 +2509,7 @@ def revisar_estados_por_despacho(
     dias_habiles=DIAS_HABILES_ESTADOS_DESPACHO,
     ruta_cache=None,
     lector_pdf=None,
+    deadline_pared=None,
 ):
     """Consulta estados de los últimos 3 días hábiles una vez por despacho distinto y asigna filas exactas."""
     procesos_activos = [
@@ -2536,6 +2553,11 @@ def revisar_estados_por_despacho(
     cache_hits = 0
     soportado_alguno = False
 
+    deadline_eff = float(deadline_pared) if deadline_pared is not None else _leer_deadline_pared_env()
+
+    def _plazo_vencido():
+        return deadline_eff is not None and time.time() >= deadline_eff
+
     def _marcar_grupo_parcial(grupo_ref, motivo):
         nonlocal truncado
         truncado = True
@@ -2548,17 +2570,27 @@ def revisar_estados_por_despacho(
                 if motivo and motivo not in lista_e:
                     lista_e.append(motivo)
 
-    for grupo in grupos:
+    for idx_grupo, grupo in enumerate(grupos):
+        if _plazo_vencido():
+            for g_rest in grupos[idx_grupo:]:
+                _marcar_grupo_parcial(g_rest, "Tiempo máximo global agotado durante revisión por despacho.")
+            break
         filtros = grupo["filtros"]
         tarjetas_grupo = []
         vistas_det = set()
         consultas_despacho += 1
 
         for cod_desp in filtros.get("cods_despacho") or [""]:
+            if _plazo_vencido():
+                _marcar_grupo_parcial(grupo, "Tiempo máximo global agotado durante revisión por despacho.")
+                break
             portlet_id = PORTLET_INICIO_DEFAULT
             fechas_stream = []
             orden_desc_ok = True
             for cur in range(1, MAX_PAGINAS_INICIO + 1):
+                if _plazo_vencido():
+                    _marcar_grupo_parcial(grupo, "Tiempo máximo global agotado durante revisión por despacho.")
+                    break
                 ns = f"_{portlet_id}_"
                 params = {
                     "p_p_id": portlet_id,
@@ -2637,6 +2669,9 @@ def revisar_estados_por_despacho(
                     break
 
         for tj in tarjetas_grupo[:MAX_DETALLES_INICIO]:
+            if _plazo_vencido():
+                _marcar_grupo_parcial(grupo, "Tiempo máximo global agotado durante revisión por despacho.")
+                break
             with _LOCK_CACHE_PORTAL:
                 html_det = (cache_portal.get("detalles_html") or {}).get(tj["detail_url"])
             if html_det is None:
@@ -2667,6 +2702,9 @@ def revisar_estados_por_despacho(
             tiene_suelta_tarjeta = any(not _es_doc_estado_general(n_doc) for _, n_doc in docs)
 
             for href_abs, nombre_doc in docs:
+                if _plazo_vencido():
+                    _marcar_grupo_parcial(grupo, "Tiempo máximo global agotado durante revisión por despacho.")
+                    break
                 es_estado_pdf = bool(
                     re.search(r"estado|traslado|fijaci|edicto|lista|planilla", _norm(nombre_doc))
                     and nombre_doc.lower().endswith(".pdf")
@@ -3585,15 +3623,40 @@ def consultar_todos(
         handlers_carga.append((pg, h_carga))
         pg.loadFinished.connect(h_carga)
 
-    QTimer.singleShot(max(600000, 240000 * max(1, len(procesos))), terminar)
+    deadline_env = _leer_deadline_pared_env()
+    tope_rel_s = max(600.0, 240.0 * max(1, len(procesos)))
+    if deadline_env is not None:
+        deadline_pared = deadline_env
+        tope_ms = max(1, int(max(0.0, deadline_pared - time.time()) * 1000))
+    else:
+        deadline_pared = time.time() + tope_rel_s
+        tope_ms = int(tope_rel_s * 1000)
+
+    watchdog_pared = QTimer()
+    watchdog_pared.setInterval(5000)
+
+    def _check_pared():
+        if time.time() >= deadline_pared:
+            terminar()
+
+    watchdog_pared.timeout.connect(_check_pared)
+    watchdog_pared.start()
+    QTimer.singleShot(tope_ms, terminar)
     try:
-        for st_slot in slots:
-            iniciar_radicado(st_slot)
-        if not estado_global["listo"]:
-            app.exec()
+        if time.time() >= deadline_pared:
+            terminar()
+        else:
+            for st_slot in slots:
+                iniciar_radicado(st_slot)
+            if not estado_global["listo"]:
+                app.exec()
         res = dict(estado_global["res"])
     finally:
         estado_global["listo"] = True
+        try:
+            watchdog_pared.stop()
+        except Exception:
+            pass
         for st_slot in slots:
             liberar_semaforo_slot(st_slot)
         try:
@@ -3609,11 +3672,12 @@ def consultar_todos(
         _destruir_webengine(paginas_creadas, profile, app)
         paginas_creadas.clear()
         profile = None
-    if incluir_revision_despacho:
+    if incluir_revision_despacho and time.time() < deadline_pared:
         rev_desp = revisar_estados_por_despacho(
             procesos,
             url_inicio=url_inicio,
             cache_portal=cache_portal,
+            deadline_pared=deadline_pared,
         )
         fusionar_resultados_despacho(
             res,

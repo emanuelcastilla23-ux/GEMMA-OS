@@ -2667,16 +2667,32 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       ini.addEventListener('click', function () {
         if (ocupado) return;
         ocupado = true;
-        ini.textContent = 'Revisando…';
-        ini.disabled = true;
+        render();
         send({ a: 'revisar_formatos', m: elegidos });
-        setTimeout(function () { if (ocupado) { ocupado = false; render(); } }, 900000);
+        if (timerRev) clearTimeout(timerRev);
+        timerRev = setTimeout(function () { if (ocupado) { ocupado = false; timerRev = null; render(); } }, 900000);
       });
+      var accionesPie = mk('div', 'flex items-center gap-2', '', null);
+      if (ocupado) {
+        var cancel = mk('button', 'ctl-btn', 'color: var(--text-primary); border: 1px solid var(--border-hairline);', 'Cancelar revisión');
+        cancel.type = 'button';
+        cancel.id = 'cancelarRevisionBtn';
+        cancel.addEventListener('click', function () {
+          ocupado = false;
+          if (timerRev) { clearTimeout(timerRev); timerRev = null; }
+          send({ a: 'cancelar_revision' });
+          render();
+        });
+        accionesPie.appendChild(cancel);
+      }
+      accionesPie.appendChild(ini);
       pie.appendChild(limpiar);
-      pie.appendChild(ini);
+      pie.appendChild(accionesPie);
       caja.appendChild(pie);
       panel.appendChild(caja);
     }
+
+    var timerRev = null;
 
     btn.addEventListener('click', function () {
       abierto = !abierto;
@@ -2696,6 +2712,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         }
         var r = original.apply(this, arguments);
         ocupado = false;
+        if (timerRev) { clearTimeout(timerRev); timerRev = null; }
         render();
         return r;
       };

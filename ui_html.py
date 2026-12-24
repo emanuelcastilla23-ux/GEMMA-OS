@@ -8,7 +8,9 @@ Si algo falla al montar el HTML, se queda la ventana clásica.
 import json
 import os
 import re
+import signal
 import sys
+import time
 from datetime import date, datetime
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, QUrl, Signal
@@ -809,7 +811,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
 
     def cerrar_recursos_web(self):
         """Libera timers, procesos y QWebEnginePage en orden seguro al salir."""
-        for tname in ("_reloj", "_vig_timer"):
+        for tname in ("_reloj", "_vig_timer", "_vig_watchdog"):
             timer = getattr(self, tname, None)
             if timer is not None and hasattr(timer, "stop"):
                 try:
@@ -818,14 +820,9 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     pass
         proc = getattr(self, "_vig_proc", None)
         if proc is not None:
-            try:
-                if proc.state() != QProcess.ProcessState.NotRunning:
-                    proc.terminate()
-                    if not proc.waitForFinished(1200):
-                        proc.kill()
-            except Exception:
-                pass
+            self._terminar_vig_proc(proc)
             self._vig_proc = None
+            self._vig_inicio_pared = None
         self._web_ok = False
         self._web_listo = False
         pagina = getattr(self, "_pagina", None)
@@ -1104,6 +1101,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._guardar_formatos({str(d.get("r", "")): d.get("f", "auto")})
             elif accion == "revisar_formatos":
                 self._revisar_formatos(d.get("m") or {})
+            elif accion == "cancelar_revision":
+                self._cancelar_revision()
             elif accion == "eliminar":
                 self._eliminar_proceso(str(d.get("rad", "")))
             elif accion == "providencia":
@@ -1455,21 +1454,151 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         )
         return datos if ok and isinstance(datos, dict) else {}
 
+    VIGILANCIA_MAX_PARED_S = 900.0
+    VIGILANCIA_WATCHDOG_MS = 5000
+
+    def _limite_pared_vigilancia(self):
+        crudo = os.environ.get("GEMMA_VIGILANCIA_MAX_PARED_S")
+        if crudo:
+            try:
+                val = float(crudo)
+                if val > 0:
+                    return val
+            except (TypeError, ValueError):
+                pass
+        return float(getattr(self, "VIGILANCIA_MAX_PARED_S", 900.0))
+
+    def _detener_watchdog_vig(self):
+        wd = getattr(self, "_vig_watchdog", None)
+        if wd is not None and hasattr(wd, "stop"):
+            try:
+                wd.stop()
+            except Exception:
+                pass
+
+    def _terminar_vig_proc(self, proc):
+        if proc is None:
+            return
+        try:
+            corriendo = proc.state() != QProcess.ProcessState.NotRunning
+        except Exception:
+            corriendo = True
+        if not corriendo:
+            return
+        pid = 0
+        try:
+            if hasattr(proc, "processId"):
+                pid = int(proc.processId() or 0)
+        except Exception:
+            pid = 0
+        if os.name != "nt" and pid > 0:
+            try:
+                pgid = os.getpgid(pid)
+                os.killpg(pgid, signal.SIGTERM)
+            except OSError:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            terminado = False
+            try:
+                terminado = bool(proc.waitForFinished(2500))
+            except Exception:
+                terminado = False
+            if not terminado:
+                try:
+                    pgid = os.getpgid(pid)
+                    os.killpg(pgid, signal.SIGKILL)
+                except OSError:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            return
+        try:
+            proc.terminate()
+            if not proc.waitForFinished(2500):
+                proc.kill()
+        except Exception:
+            pass
+
     def _iniciar_vigilancia(self):
         from PySide6.QtCore import QTimer
         intervalo_min = 15
         self._vig_proc = None
+        self._vig_inicio_pared = None
+        self._vig_watchdog = QTimer(self)
+        self._vig_watchdog.setInterval(self.VIGILANCIA_WATCHDOG_MS)
+        self._vig_watchdog.timeout.connect(self._vigilancia_watchdog_tick)
         self._vig_timer = QTimer(self)
         self._vig_timer.setInterval(intervalo_min * 60 * 1000)
         self._vig_timer.timeout.connect(self._vigilancia_tick)
         self._vig_timer.start()
         QTimer.singleShot(120000, self._vigilancia_tick)
 
+    def _vigilancia_watchdog_tick(self):
+        proc = getattr(self, "_vig_proc", None)
+        inicio_pared = getattr(self, "_vig_inicio_pared", None)
+        if proc is None:
+            self._detener_watchdog_vig()
+            self._vig_inicio_pared = None
+            return
+        if inicio_pared is None:
+            return
+        try:
+            if proc.state() == QProcess.ProcessState.NotRunning:
+                self._detener_watchdog_vig()
+                self._vig_proc = None
+                self._vig_manual = False
+                self._vig_inicio_pared = None
+                return
+        except Exception:
+            pass
+        if (time.time() - float(inicio_pared)) >= self._limite_pared_vigilancia():
+            self._detener_watchdog_vig()
+            self._vig_proc = None
+            self._vig_manual = False
+            self._vig_inicio_pared = None
+            self._terminar_vig_proc(proc)
+            self._js("procesos", self._lista_procesos())
+            self._js(
+                "toast",
+                "⚠️ Revisión detenida: se superó el límite de tiempo o el equipo estuvo suspendido",
+                "accent",
+            )
+
+    def _vigilancia_error(self, proc, _err=None):
+        actual = getattr(self, "_vig_proc", None)
+        if actual is None or proc is not actual:
+            return
+        detener = getattr(self, "_detener_watchdog_vig", None)
+        if callable(detener):
+            detener()
+        self._vig_proc = None
+        self._vig_manual = False
+        self._vig_inicio_pared = None
+        self._js("procesos", self._lista_procesos())
+        self._js("toast", "⚠️ Error al ejecutar la revisión de procesos", "accent")
+
+    def _cancelar_revision(self):
+        proc = getattr(self, "_vig_proc", None)
+        detener = getattr(self, "_detener_watchdog_vig", None)
+        if callable(detener):
+            detener()
+        self._vig_proc = None
+        self._vig_manual = False
+        self._vig_inicio_pared = None
+        if proc is not None:
+            self._terminar_vig_proc(proc)
+        self._js("procesos", self._lista_procesos())
+        self._js("toast", "Revisión cancelada", "accent")
+
     def _vigilancia_tick(self):
         import sys
         from PySide6.QtCore import QProcess, QProcessEnvironment
         if self._vig_proc is not None and \
                 self._vig_proc.state() != QProcess.ProcessState.NotRunning:
+            self._vigilancia_watchdog_tick()
             return
         proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
@@ -1478,13 +1607,35 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         env.insert("AGENTMEMORY_NO_AUTOSTART", "1")
         proc.setProcessEnvironment(env)
         proc.setWorkingDirectory(BASE)
+        if os.name != "nt" and hasattr(proc, "setChildProcessModifier") and hasattr(os, "setsid"):
+            try:
+                proc.setChildProcessModifier(os.setsid)
+            except Exception:
+                pass
         proc.finished.connect(lambda *_: self._vigilancia_fin(proc))
+        if hasattr(proc, "errorOccurred"):
+            proc.errorOccurred.connect(lambda err: self._vigilancia_error(proc, err))
         self._vig_proc = proc
+        self._vig_inicio_pared = time.time()
+        wd = getattr(self, "_vig_watchdog", None)
+        if wd is not None and hasattr(wd, "start"):
+            try:
+                wd.start()
+            except Exception:
+                pass
         proc.start(sys.executable, [os.path.join(BASE, "vigilancia_fondo.py")])
 
     def _vigilancia_fin(self, proc):
         import json
         from datetime import date, datetime
+        actual = getattr(self, "_vig_proc", None)
+        if actual is None or proc is not actual:
+            return
+        detener = getattr(self, "_detener_watchdog_vig", None)
+        if callable(detener):
+            detener()
+        self._vig_proc = None
+        self._vig_inicio_pared = None
         salida = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
         err_txt = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip()
         ok_proc = (proc.exitStatus() == QProcess.ExitStatus.NormalExit and proc.exitCode() == 0)

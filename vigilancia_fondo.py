@@ -1,6 +1,7 @@
 from datetime import datetime
 import json
 import os
+import signal
 import sys
 import tempfile
 import vigilancia_rama as vr
@@ -176,7 +177,34 @@ def _notificar_atraso(aviso_atraso, ahora=None, cooldown_horas=COOLDOWN_NOTIF_AT
     return True
 
 
+def _asegurar_grupo_proceso():
+    if os.name != "nt" and hasattr(os, "setsid"):
+        try:
+            os.setsid()
+        except OSError:
+            pass
+
+
+def _manejador_sigterm(_signum, _frame):
+    try:
+        fn = getattr(vr, "terminar_proceso_activo", None)
+        if callable(fn):
+            fn()
+    except Exception:
+        pass
+    raise SystemExit(143)
+
+
+def _instalar_manejador_sigterm():
+    try:
+        signal.signal(signal.SIGTERM, _manejador_sigterm)
+    except Exception:
+        pass
+
+
 def main():
+    _asegurar_grupo_proceso()
+    _instalar_manejador_sigterm()
     try:
         est = vr.ciclo_vigilancia(notificar=False)
     except Exception as exc:
