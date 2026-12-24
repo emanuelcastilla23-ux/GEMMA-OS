@@ -1,9 +1,13 @@
+import json
 import os
 import signal
 import subprocess
+import sys
 import time
+import types
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from PySide6.QtCore import QProcess
@@ -636,4 +640,140 @@ def test_portal_caido_en_fase_largo_omite_revision_despacho(monkeypatch):
     assert "13001400300120240012300" in res
     assert res["13001400300120240012300"]["estado"] == "error_portal"
     assert llamadas_despacho == []
+
+
+class _FakeQProcessStateCierre:
+    NotRunning = 0
+    Running = 2
+
+
+class _FakeExitStatusCierre:
+    NormalExit = 0
+    CrashExit = 1
+
+
+class _FakeQProcessCierre:
+    ProcessState = _FakeQProcessStateCierre
+    ExitStatus = _FakeExitStatusCierre
+
+    def __init__(self, stdout="", stderr="", exit_code=0, exit_status=0, state=0):
+        self._stdout = stdout.encode("utf-8") if isinstance(stdout, str) else stdout
+        self._stderr = stderr.encode("utf-8") if isinstance(stderr, str) else stderr
+        self._exit_code = exit_code
+        self._exit_status = exit_status
+        self._state = state
+
+    def state(self):
+        return self._state
+
+    def readAllStandardOutput(self):
+        return self._stdout
+
+    def readAllStandardError(self):
+        return self._stderr
+
+    def exitCode(self):
+        return self._exit_code
+
+    def exitStatus(self):
+        return self._exit_status
+
+
+def _crear_win_cierre(proc, es_manual=False):
+    win = types.SimpleNamespace()
+    win._vig_proc = proc
+    win._vig_manual = es_manual
+    win._vig_inicio_pared = 1000.0
+    win._watchdog_detenido = False
+    win._js_eventos = []
+    win._notifs_escritorio = []
+
+    def _detener():
+        win._watchdog_detenido = True
+
+    def _js(tipo, *args):
+        win._js_eventos.append((tipo, args))
+
+    def _notif(titulo, cuerpo):
+        win._notifs_escritorio.append((titulo, cuerpo))
+        return None
+
+    win._detener_watchdog_vig = _detener
+    win._limite_pared_vigilancia = lambda: 600.0
+    win._lista_procesos = lambda: []
+    win._sincronizar_aviso_vigilancia = lambda info: None
+    win._iniciar_reproceso_ocr = lambda modo="auto": None
+    win._js = _js
+    win._notificar_escritorio_async = _notif
+    win._vigilancia_fin = lambda p: ui_html.HtmlAvatarWindow._vigilancia_fin(win, p)
+    win._vigilancia_watchdog_tick = lambda: ui_html.HtmlAvatarWindow._vigilancia_watchdog_tick(win)
+    return win
+
+
+def test_watchdog_not_running_delega_a_vigilancia_fin_sin_duplicar(monkeypatch):
+    monkeypatch.setattr(ui_html, "QProcess", _FakeQProcessCierre)
+    monkeypatch.setattr(ui_html, "evaluar_aviso_ocr_pendientes", lambda info: {"cantidad": 0})
+    monkeypatch.setattr(ui_html.time, "time", lambda: 1005.0)
+
+    info = {"ok": True, "errores_portal": 0, "total_revisados": 3, "hallazgos": []}
+    salida = "__VIGILANCIA__" + json.dumps(info) + "\n__HALLAZGOS__[]\n"
+    proc = _FakeQProcessCierre(stdout=salida, state=_FakeQProcessStateCierre.NotRunning)
+    win = _crear_win_cierre(proc, es_manual=False)
+
+    # El watchdog detecta NotRunning antes de que llegue la señal finished.
+    win._vigilancia_watchdog_tick()
+    assert win._vig_proc is None
+    assert win._watchdog_detenido is True
+
+    toasts = [args for tipo, args in win._js_eventos if tipo == "toast"]
+    assert len(toasts) == 1
+    assert "3 proceso(s)" in toasts[0][0]
+    assert len(win._notifs_escritorio) == 1
+
+    # Una señal finished tardía no debe duplicar ni toast ni notificación de escritorio.
+    win._vigilancia_fin(proc)
+    toasts_despues = [args for tipo, args in win._js_eventos if tipo == "toast"]
+    assert len(toasts_despues) == 1
+    assert len(win._notifs_escritorio) == 1
+
+
+@pytest.mark.parametrize("es_manual", [False, True])
+def test_cierre_limpio_cero_novedades_emite_toast_y_notificacion(monkeypatch, es_manual):
+    monkeypatch.setattr(ui_html, "QProcess", _FakeQProcessCierre)
+    monkeypatch.setattr(ui_html, "evaluar_aviso_ocr_pendientes", lambda info: {"cantidad": 0})
+
+    info = {"ok": True, "errores_portal": 0, "total_revisados": 5, "hallazgos": []}
+    salida = "__VIGILANCIA__" + json.dumps(info) + "\n__HALLAZGOS__[]\n"
+    proc = _FakeQProcessCierre(stdout=salida, state=_FakeQProcessStateCierre.NotRunning)
+    win = _crear_win_cierre(proc, es_manual=es_manual)
+
+    win._vigilancia_fin(proc)
+
+    toasts = [args for tipo, args in win._js_eventos if tipo == "toast"]
+    assert len(toasts) == 1
+    assert "5 proceso(s)" in toasts[0][0]
+    assert len(win._notifs_escritorio) == 1
+    assert "sin novedades nuevas" in win._notifs_escritorio[0][1]
+
+
+def test_cierre_con_hallazgos_no_duplica_notificacion_escritorio(monkeypatch):
+    monkeypatch.setattr(ui_html, "QProcess", _FakeQProcessCierre)
+    monkeypatch.setattr(ui_html, "evaluar_aviso_ocr_pendientes", lambda info: {"cantidad": 0})
+
+    fake_persistencia = types.SimpleNamespace(actualizar_json_atomico=MagicMock())
+    monkeypatch.setitem(sys.modules, "persistencia_json", fake_persistencia)
+
+    hallazgos = [{"radicado": "13001310300120260000100", "nombre": "Proceso Demo"}]
+    info = {"ok": True, "errores_portal": 0, "hallazgos": hallazgos}
+    salida = "__VIGILANCIA__" + json.dumps(info) + "\n__HALLAZGOS__" + json.dumps(hallazgos) + "\n"
+    proc = _FakeQProcessCierre(stdout=salida, state=_FakeQProcessStateCierre.NotRunning)
+    win = _crear_win_cierre(proc, es_manual=False)
+
+    win._vigilancia_fin(proc)
+
+    toasts = [args for tipo, args in win._js_eventos if tipo == "toast"]
+    assert len(toasts) == 1
+    assert "Novedad: Proceso Demo" in toasts[0][0]
+    # Con hallazgos_nuevos > 0 vigilancia_fondo ya notificó; ui_html no debe duplicar.
+    assert len(win._notifs_escritorio) == 0
 

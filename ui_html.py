@@ -1557,10 +1557,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             return
         try:
             if proc.state() == QProcess.ProcessState.NotRunning:
-                self._detener_watchdog_vig()
-                self._vig_proc = None
-                self._vig_manual = False
-                self._vig_inicio_pared = None
+                self._vigilancia_fin(proc)
                 return
         except Exception:
             pass
@@ -1639,6 +1636,24 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 pass
         proc.start(sys.executable, [os.path.join(BASE, "vigilancia_fondo.py")])
 
+    def _notificar_escritorio_async(self, titulo, cuerpo):
+        """Dispara notificación de escritorio sin bloquear el hilo de Qt."""
+        import threading
+
+        def _enviar():
+            try:
+                import vigilancia_rama as vr
+                vr._notificar_escritorio(titulo, cuerpo)
+            except Exception:
+                pass
+
+        try:
+            hilo = threading.Thread(target=_enviar, daemon=True)
+            hilo.start()
+            return hilo
+        except Exception:
+            return None
+
     def _vigilancia_fin(self, proc):
         import json
         from datetime import date, datetime
@@ -1696,8 +1711,18 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     else:
                         detalle = "⚠️ No se pudo confirmar la consulta con el portal de Rama Judicial"
                     self._js("toast", detalle, "accent")
-            elif es_manual:
-                self._js("toast", "Revisión terminada: portal verificado sin novedades nuevas", "active")
+            else:
+                revisados = (
+                    (info_vig or {}).get("total_revisados")
+                    or (info_vig or {}).get("revisados")
+                    or (info_vig or {}).get("procesos_revisados")
+                )
+                if isinstance(revisados, (int, float)) and int(revisados) > 0:
+                    msg_ok = f"Revisión terminada: {int(revisados)} proceso(s) verificado(s) sin novedades nuevas"
+                else:
+                    msg_ok = "Revisión terminada: portal verificado sin novedades nuevas"
+                self._js("toast", msg_ok, "active")
+                self._notificar_escritorio_async("Rama Judicial", msg_ok)
             return
         ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         claves_nov = [re.sub(r"\D", "", str(h.get("radicado", ""))) for h in hallazgos]
