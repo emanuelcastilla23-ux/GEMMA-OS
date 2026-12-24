@@ -777,3 +777,121 @@ def test_cierre_con_hallazgos_no_duplica_notificacion_escritorio(monkeypatch):
     # Con hallazgos_nuevos > 0 vigilancia_fondo ya notificó; ui_html no debe duplicar.
     assert len(win._notifs_escritorio) == 0
 
+
+def test_explicar_error_externo_clasifica_y_sanitiza():
+    # Timeout
+    t = vf.explicar_error_externo("HTTPSConnectionPool: Read timed out (read timeout=30)")
+    assert "tiempo de espera agotado" in t.lower()
+    assert "rama judicial" in t.lower()
+
+    # DNS / sin red / conexión rechazada
+    r = vf.explicar_error_externo("[Errno -2] Name or service not known: getaddrinfo failed")
+    assert "sin conexión" in r.lower() or "servidor inaccesible" in r.lower()
+
+    # HTTP 5xx
+    for code in ("500", "502", "503", "504"):
+        s = vf.explicar_error_externo(f"HTTP {code} Bad Gateway")
+        assert f"HTTP {code}" in s
+        assert "error temporal del servidor" in s.lower()
+
+    # HTTP 403 / 429
+    for code in ("403", "429"):
+        l = vf.explicar_error_externo(f"Respuesta HTTP {code}")
+        assert "rechazó o limitó" in l.lower()
+        assert code in l
+
+    # Error de formato / parseo HTML
+    h = vf.explicar_error_externo("BeautifulSoup parse error: html distinto sin selector")
+    assert "página distinta" in h.lower()
+    assert "actuaciones" in h.lower()
+
+    # Cancelación manual
+    c = vf.explicar_error_externo("", estado="cancelada")
+    assert "cancelada manualmente" in c.lower()
+
+    # Parcial sin causa específica
+    p = vf.explicar_error_externo("", estado="parcial")
+    assert "parcial" in p.lower()
+
+    # Fallback sanitizado: sin traceback, sin rutas /home/, nunca solo "Error externo"
+    fb = vf.explicar_error_externo(
+        'Traceback (most recent call last):\n  File "/home/usuario/app/x.py", line 42, in run\nRuntimeError: Error raro del gateway'
+    )
+    assert "Traceback" not in fb
+    assert "/home/" not in fb
+    assert fb.strip().lower() != "error externo"
+    assert "Error raro del gateway" in fb
+
+    fb_vacio = vf.explicar_error_externo("Error externo")
+    assert fb_vacio.strip().lower() != "error externo"
+    assert "rama judicial" in fb_vacio.lower()
+
+
+def test_obtener_revisiones_recientes_compatibilidad_y_orden(tmp_path):
+    ruta = tmp_path / "bitacora_ejecucion.jsonl"
+    entradas = [
+        # Línea no relacionada (debe ignorarse)
+        {"ts": "2026-12-24T10:00:00Z", "nivel": "INFO", "modulo": "otro", "evento": "info", "mensaje": "ruido"},
+        # 1. Antigua sin campos nuevos (ok)
+        {"ts": "2026-12-24T11:00:00Z", "nivel": "INFO", "modulo": "vigilancia_rama", "evento": "ciclo_vigilancia",
+         "mensaje": "Ciclo vigilancia completado: activos=5, novedades=0, no_confirmadas=0, parciales=0",
+         "contexto": {"revisar_ok": True, "degradado": False, "errores_portal": 0}},
+        # 2. Antigua sin campos nuevos (WARN -> parcial)
+        {"ts": "2026-12-24T12:00:00Z", "nivel": "WARN", "modulo": "vigilancia_rama", "evento": "ciclo_vigilancia",
+         "mensaje": "Ciclo vigilancia completado: activos=5, novedades=0, no_confirmadas=2, parciales=1",
+         "contexto": {"revisar_ok": True, "degradado": True, "errores_portal": 2, "causa_real": "Read timed out"}},
+        # 3. Antigua sin campos nuevos (ERROR -> error_externo)
+        {"ts": "2026-12-24T13:00:00Z", "nivel": "ERROR", "modulo": "vigilancia_rama", "evento": "ciclo_vigilancia",
+         "mensaje": "Ciclo vigilancia completado: activos=5, novedades=0, no_confirmadas=5, parciales=0",
+         "contexto": {"revisar_ok": False, "errores_portal": 5, "causa_real": "HTTP 503 Service Unavailable"}},
+        # 4. Nueva con campos nuevos (novedades)
+        {"ts": "2026-12-24T14:00:00Z", "nivel": "INFO", "modulo": "vigilancia_rama", "evento": "ciclo_vigilancia",
+         "mensaje": "Ciclo vigilancia completado: activos=5, novedades=1, no_confirmadas=0, parciales=0",
+         "contexto": {"estado_revision": "novedades", "activos": 5, "novedades": 1, "no_confirmadas": 0,
+                      "explicacion": "Revisión completada con 1 novedad(es) en 5 proceso(s)."}},
+        # 5. Nueva con campos nuevos (parcial)
+        {"ts": "2026-12-24T15:00:00Z", "nivel": "WARN", "modulo": "vigilancia_rama", "evento": "ciclo_vigilancia",
+         "mensaje": "Ciclo vigilancia completado: activos=5, novedades=0, no_confirmadas=2, parciales=1",
+         "contexto": {"estado_revision": "parcial", "activos": 5, "novedades": 0, "no_confirmadas": 2,
+                      "explicacion": "El portal de la Rama Judicial tardó demasiado en responder (tiempo de espera agotado)."}},
+        # 6. Más reciente (error_externo)
+        {"ts": "2026-12-24T16:00:00Z", "nivel": "ERROR", "modulo": "vigilancia_rama", "evento": "ciclo_vigilancia",
+         "mensaje": "Ciclo vigilancia completado: activos=5, novedades=0, no_confirmadas=5, parciales=0",
+         "contexto": {"estado_revision": "error_externo", "activos": 5, "novedades": 0, "no_confirmadas": 5,
+                      "explicacion": "No se pudo conectar con el portal de la Rama Judicial (sin conexión a internet o servidor inaccesible)."}},
+    ]
+    ruta.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in entradas) + "\n", encoding="utf-8")
+
+    res = ui_html.obtener_revisiones_recientes(ruta_bitacora=str(ruta), limite=5)
+    assert len(res) == 5
+    # Orden: más reciente primero (16:00 -> 15:00 -> 14:00 -> 13:00 -> 12:00)
+    assert [r["estado"] for r in res] == ["error_externo", "parcial", "novedades", "error_externo", "parcial"]
+    assert res[0]["ts"] == "2026-12-24T16:00:00Z"
+    assert "sin conexión" in res[0]["explicacion"].lower()
+    assert res[1]["verificados"] == 3
+    assert res[1]["no_confirmadas"] == 2
+    assert "tiempo de espera" in res[1]["explicacion"].lower()
+    assert res[3]["ts"] == "2026-12-24T13:00:00Z"
+    assert "HTTP 503" in res[3]["explicacion"]
+    assert res[4]["ts"] == "2026-12-24T12:00:00Z"
+    assert "tiempo de espera" in res[4]["explicacion"].lower()
+
+
+def test_sanitizar_y_explicar_error_externo_redacta_secretos():
+    muestra = (
+        "Fallo raro con Authorization: Bearer sk-secret-token-999 "
+        "api_key=MYSECRET123 token:abc123xyz password=\"clave_privada\" secret=topsecret"
+    )
+    secretos = ("sk-secret-token-999", "MYSECRET123", "abc123xyz", "clave_privada", "topsecret")
+
+    limpio = vf._sanitizar_error_externo(muestra)
+    explicacion = vf.explicar_error_externo(muestra)
+
+    for s in secretos:
+        assert s not in limpio
+        assert s not in explicacion
+    assert "[REDACTED]" in limpio
+    assert "[REDACTED]" in explicacion
+
+
+

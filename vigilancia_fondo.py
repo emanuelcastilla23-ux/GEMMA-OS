@@ -1,6 +1,7 @@
 from datetime import datetime
 import json
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -9,6 +10,90 @@ import vigilancia_rama as vr
 UMBRAL_ATRASO_HORAS = 24
 UMBRAL_FALLOS_FONDO = 3
 COOLDOWN_NOTIF_ATRASO_HORAS = 6
+
+
+def _sanitizar_error_externo(raw_msg):
+    """Limpia tracebacks, rutas internas y ruido técnico antes de mostrar al usuario."""
+    txt = str(raw_msg or "").strip()
+    if not txt:
+        return ""
+    if "Traceback (most recent call last):" in txt:
+        lineas = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+        ultima = next(
+            (ln for ln in reversed(lineas) if not ln.startswith("File ") and not ln.startswith("^")),
+            "",
+        )
+        txt = ultima or ""
+    txt = re.sub(r'File\s+"[^"]+",\s*line\s*\d+[^,\n]*,?', "", txt, flags=re.I)
+    txt = re.sub(r"(?:/home/[^\s'\",;:]+|[A-Za-z]:\\[^\s'\",;:]+|/(?:usr|var|tmp|opt|etc)/[^\s'\",;:]+)", "", txt)
+    txt = re.sub(r"(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)\S+", r"\1[REDACTED]", txt, flags=re.I)
+    txt = re.sub(r"(Bearer\s+)\S+", r"\1[REDACTED]", txt, flags=re.I)
+    txt = re.sub(
+        r"""(\b(?:api_key|apikey|access_token|refresh_token|client_secret|token|password|passwd|pwd|secret)\s*[:=]\s*)(["']?)[^\s"',;)]+\2""",
+        r"\1[REDACTED]",
+        txt,
+        flags=re.I,
+    )
+    txt = re.sub(r"[\x00-\x1f\x7f]+", " ", txt)
+    txt = re.sub(r"\s+", " ", txt).strip(" .,:;-")
+    return txt
+
+
+def explicar_error_externo(raw_msg, estado=""):
+    """Convierte errores técnicos/externos en explicación clara en español sin tracebacks ni rutas."""
+    est = str(estado or "").strip().lower()
+    crudo = str(raw_msg or "").strip()
+    limpio = _sanitizar_error_externo(crudo)
+    low = (crudo + " " + limpio).lower()
+
+    if est == "cancelada" or any(k in low for k in ("cancelad", "sigterm", "interrumpid")):
+        return "Revisión cancelada manualmente antes de terminar."
+
+    if any(k in low for k in (
+        "timeout", "timed out", "read timed out", "connect timeout",
+        "deadline", "tiempo de espera", "superó el límite de tiempo",
+    )):
+        return "El portal de la Rama Judicial tardó demasiado en responder (tiempo de espera agotado)."
+
+    m_5xx = re.search(r"\b(?:http[/\s\d.]*)?(500|502|503|504)\b", low)
+    if m_5xx or any(k in low for k in (
+        "internal server error", "bad gateway", "service unavailable", "gateway timeout",
+    )):
+        if m_5xx:
+            return f"El portal de la Rama Judicial devolvió un error temporal del servidor (HTTP {m_5xx.group(1)})."
+        return "El portal de la Rama Judicial devolvió un error temporal del servidor (HTTP 5xx)."
+
+    m_4xx = re.search(r"\b(?:http[/\s\d.]*)?(403|429)\b", low)
+    if m_4xx or any(k in low for k in ("forbidden", "too many requests", "rate limit")):
+        if m_4xx:
+            return f"El portal de la Rama Judicial rechazó o limitó temporalmente las consultas (HTTP {m_4xx.group(1)})."
+        return "El portal de la Rama Judicial rechazó o limitó temporalmente las consultas."
+
+    if any(k in low for k in (
+        "dns", "name or service", "nodename", "getaddrinfo",
+        "connection refused", "connection reset", "connection aborted",
+        "connectionerror", "connection error", "max retries",
+        "network is unreachable", "network unreachable", "no route to host",
+        "sin internet", "sin conexión", "sin conexion", "failed to establish",
+        "ssl", "socket", "urlopen error", "servidor inaccesible",
+        "error de red", "no se pudo conectar",
+    )):
+        return "No se pudo conectar con el portal de la Rama Judicial (sin conexión a internet o servidor inaccesible)."
+
+    if any(k in low for k in (
+        "html", "parseo", "parse error", "beautifulsoup", "bs4",
+        "selector", "formato", "jsondecodeerror", "expecting value",
+        "unexpected token", "markup", "lxml", "pagina distinta", "página distinta",
+    )):
+        return "El portal de la Rama Judicial respondió con una página distinta a la esperada y no se pudieron leer las actuaciones."
+
+    if limpio and limpio.lower() not in ("error externo", "error_externo", "error", "fallo"):
+        return f"Fallo al consultar el portal de la Rama Judicial: {limpio[:180]}."
+
+    if est == "parcial":
+        return "Revisión parcial: algunas consultas no pudieron confirmarse con el portal de la Rama Judicial."
+
+    return "No se pudo confirmar la consulta con el portal de la Rama Judicial (respuesta vacía o incompleta)."
 
 
 def _emitir(linea):

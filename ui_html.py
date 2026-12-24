@@ -597,6 +597,145 @@ def evaluar_aviso_atraso_vigilancia(info_vig, ultimo_ciclo_atraso="", umbral_hor
     }
 
 
+def _formatear_fecha_bitacora(ts_raw):
+    from datetime import datetime
+    txt = str(ts_raw or "").strip()
+    if not txt:
+        return "sin hora"
+    try:
+        dt = datetime.fromisoformat(txt.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone().replace(tzinfo=None)
+        return dt.strftime("%d/%m %H:%M")
+    except ValueError:
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})", txt)
+        if m:
+            return f"{m.group(3)}/{m.group(2)} {m.group(4)}"
+        return txt[:16]
+
+
+def _extraer_int_msg(mensaje, clave):
+    m = re.search(rf"\b{re.escape(clave)}\s*=\s*(\d+)", str(mensaje or ""))
+    return int(m.group(1)) if m else 0
+
+
+def obtener_revisiones_recientes(ruta_bitacora=None, limite=5):
+    """Lee las últimas `limite` revisiones desde bitacora_ejecucion.jsonl (más reciente primero)."""
+    from datetime import datetime
+    try:
+        lim = max(0, int(limite))
+    except (TypeError, ValueError):
+        lim = 5
+    if lim == 0:
+        return []
+    try:
+        import bitacora_ejecucion as _be
+        ruta = os.path.abspath(str(ruta_bitacora)) if ruta_bitacora else _be.resolver_ruta()
+    except Exception:
+        ruta = os.path.abspath(str(ruta_bitacora)) if ruta_bitacora else os.path.join(BASE, "runtime", "bitacora_ejecucion.jsonl")
+    if not os.path.isfile(ruta):
+        return []
+    try:
+        from vigilancia_fondo import explicar_error_externo
+    except Exception:
+        def explicar_error_externo(raw_msg, estado=""):
+            return str(raw_msg or "No se pudo confirmar la consulta con el portal de la Rama Judicial.")
+
+    parseadas = []
+    try:
+        with open(ruta, encoding="utf-8", errors="replace") as f:
+            for idx, ln in enumerate(f):
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    item = json.loads(ln)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(item, dict):
+                    continue
+                evento = str(item.get("evento") or "").strip().lower()
+                modulo = str(item.get("modulo") or "").strip().lower()
+                mensaje = str(item.get("mensaje") or "").strip()
+                if evento != "ciclo_vigilancia" and not (
+                    modulo == "vigilancia_rama" and "ciclo vigilancia" in mensaje.lower()
+                ):
+                    continue
+                ctx = item.get("contexto") if isinstance(item.get("contexto"), dict) else {}
+                nivel = str(item.get("nivel") or "INFO").strip().upper()
+
+                activos = ctx.get("activos")
+                if activos is None:
+                    activos = _extraer_int_msg(mensaje, "activos")
+                novedades = ctx.get("novedades")
+                if novedades is None:
+                    novedades = _extraer_int_msg(mensaje, "novedades")
+                no_conf = ctx.get("no_confirmadas")
+                if no_conf is None:
+                    no_conf = _extraer_int_msg(mensaje, "no_confirmadas")
+                if not no_conf:
+                    no_conf = int(ctx.get("errores_portal", 0) or 0) + int(ctx.get("reintentos_pendientes", 0) or 0)
+                parciales = int(ctx.get("revisiones_parciales", _extraer_int_msg(mensaje, "parciales")) or 0)
+                activos = int(activos or 0)
+                novedades = int(novedades or 0)
+                no_conf = int(no_conf or 0)
+                verificados = max(0, activos - no_conf) if activos > 0 else 0
+
+                estado_raw = str(ctx.get("estado_revision") or "").strip().lower()
+                if estado_raw in ("ok", "novedades", "parcial", "error_externo", "cancelada"):
+                    estado = estado_raw
+                elif "cancelad" in mensaje.lower():
+                    estado = "cancelada"
+                elif nivel == "ERROR" or (ctx.get("revisar_ok") is False and activos > 0 and no_conf >= activos):
+                    estado = "error_externo"
+                elif nivel == "WARN" or bool(ctx.get("degradado")) or no_conf > 0 or parciales > 0:
+                    estado = "parcial"
+                elif novedades > 0:
+                    estado = "novedades"
+                else:
+                    estado = "ok"
+
+                expl = str(ctx.get("explicacion") or "").strip()
+                if not expl:
+                    if estado in ("error_externo", "parcial", "cancelada"):
+                        crudo_err = str(ctx.get("causa_real") or ctx.get("detalle_error") or ctx.get("error") or mensaje).strip()
+                        if crudo_err.lower().startswith("ciclo vigilancia completado"):
+                            crudo_err = ""
+                        expl = explicar_error_externo(crudo_err, estado=estado)
+                    elif estado == "novedades":
+                        expl = f"Revisión completada con {novedades} novedad(es) en {activos} proceso(s)."
+                    else:
+                        expl = (
+                            f"Revisión completada: {activos} proceso(s) verificado(s) sin novedades."
+                            if activos > 0 else "Revisión completada sin novedades."
+                        )
+
+                ts_raw = str(item.get("ts") or "").strip()
+                try:
+                    dt_sort = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                    if dt_sort.tzinfo is not None:
+                        dt_sort = dt_sort.astimezone().replace(tzinfo=None)
+                    sort_key = (1, dt_sort.timestamp(), idx)
+                except ValueError:
+                    sort_key = (0, 0.0, idx)
+
+                parseadas.append((sort_key, {
+                    "ts": ts_raw,
+                    "fecha": _formatear_fecha_bitacora(ts_raw),
+                    "estado": estado,
+                    "verificados": verificados,
+                    "activos": activos,
+                    "no_confirmadas": no_conf,
+                    "novedades": novedades,
+                    "explicacion": expl,
+                }))
+    except OSError:
+        return []
+
+    parseadas.sort(key=lambda par: par[0], reverse=True)
+    return [par[1] for par in parseadas[:lim]]
+
+
 def evaluar_aviso_no_confirmadas(info_vig, ultimo_ciclo_avisado=""):
     """Construye aviso visible sin spam: solo avisa si pasa de 0 a >0 o cambia el conjunto no confirmado."""
     info = info_vig if isinstance(info_vig, dict) else {}
@@ -1705,11 +1844,17 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 detalle_err = str((info_vig or {}).get("detalle_error") or err_txt or "").strip()
                 if detalle_err:
                     print("[ui_html] vigilancia error:", detalle_err[:300], flush=True)
-                if not ok_portal and not (aviso_vig and aviso_vig.get("mostrar")):
-                    if causa_real:
-                        detalle = f"⚠️ Portal Rama Judicial ({errores} pendiente(s)): {causa_real[:140]}"
+                try:
+                    from vigilancia_fondo import explicar_error_externo
+                    est_err = "error_externo" if not ok_portal else "parcial"
+                    expl_err = explicar_error_externo(causa_real or detalle_err, estado=est_err)
+                except Exception:
+                    expl_err = causa_real[:140] if causa_real else "No se pudo confirmar la consulta con el portal de Rama Judicial."
+                if not (aviso_vig and aviso_vig.get("mostrar")):
+                    if not ok_portal:
+                        detalle = f"⚠️ {expl_err}"
                     else:
-                        detalle = "⚠️ No se pudo confirmar la consulta con el portal de Rama Judicial"
+                        detalle = f"⚠️ Revisión parcial ({errores} sin confirmar): {expl_err}"
                     self._js("toast", detalle, "accent")
             else:
                 revisados = (
@@ -2063,8 +2208,12 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
 
         out = {
             "portal_ok": 0, "portal_total": 0, "revision": "", "c7": 0, "c14": 0,
-            "motor": {}, "semaforo_terminos": {}, "alertas_terminos": [],
+            "motor": {}, "semaforo_terminos": {}, "alertas_terminos": [], "revisiones_recientes": [],
         }
+        try:
+            out["revisiones_recientes"] = obtener_revisiones_recientes(limite=5)
+        except Exception:
+            out["revisiones_recientes"] = []
         try:
             import casos as _c_res
             out["semaforo_terminos"] = _c_res.semaforo_proceso()

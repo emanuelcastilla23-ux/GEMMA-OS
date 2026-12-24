@@ -1105,17 +1105,20 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       toast.style.color = 'var(--text-primary)';
       toast.style.border = '1px solid var(--border-hairline)';
       toast.style.boxShadow = '0 14px 34px rgba(0,0,0,0.28)';
-      toast.innerHTML = `
-        <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: ${dotColor};"></span>
-        <span>${message}</span>
-      `;
+      const dot = document.createElement('span');
+      dot.className = 'w-1.5 h-1.5 rounded-full shrink-0';
+      dot.style.backgroundColor = dotColor;
+      const msgEl = document.createElement('span');
+      msgEl.textContent = String(message == null ? '' : message);
+      toast.appendChild(dot);
+      toast.appendChild(msgEl);
       container.appendChild(toast);
       setTimeout(() => {
         toast.style.opacity = '0';
         toast.style.transform = 'translateY(3px)';
         toast.style.transition = 'all 150ms ease';
         setTimeout(() => toast.remove(), 150);
-      }, 2600);
+      }, 5000);
     }
 
     // Estilos dinámicos de pestañas
@@ -2875,25 +2878,88 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       '~' + Number(m.tokens || 0).toLocaleString('es-CO') + ' tokens · ' + (m.peticiones || 0) + ' consultas en la sesión');
     var box = document.getElementById('actividadBox');
     if (box) {
+      function mkAct(tag, cls, css, txt) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (css) e.style.cssText = css;
+        if (txt != null) e.textContent = String(txt);
+        return e;
+      }
+      function estiloEstadoRev(est) {
+        var e = String(est || '').toLowerCase();
+        if (e === 'novedades') return { label: 'Novedad', bg: 'var(--active-soft, rgba(16,185,129,0.14))', fg: 'var(--active-state)', bd: 'var(--active-state)' };
+        if (e === 'ok') return { label: 'OK', bg: 'var(--bg-card)', fg: 'var(--active-state)', bd: 'var(--border-hairline)' };
+        if (e === 'parcial') return { label: 'Parcial', bg: 'var(--accent-soft)', fg: 'var(--accent)', bd: 'var(--accent-border)' };
+        if (e === 'error_externo') return { label: 'Error externo', bg: 'rgba(239,68,68,0.12)', fg: 'var(--danger)', bd: 'var(--danger)' };
+        if (e === 'cancelada') return { label: 'Cancelada', bg: 'var(--bg-card)', fg: 'var(--text-muted)', bd: 'var(--border-hairline)' };
+        return { label: e || 'Info', bg: 'var(--bg-card)', fg: 'var(--text-secondary)', bd: 'var(--border-hairline)' };
+      }
+      while (box.firstChild) box.removeChild(box.firstChild);
       var alertasR = Array.isArray(kpiR.alertas_terminos) ? kpiR.alertas_terminos : [];
-      var bloqueAlertas = alertasR.length ? (
-        '<p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Alertas de términos próximos</p>' +
-        alertasR.slice(0, 4).map(function (al) {
+      if (alertasR.length) {
+        box.appendChild(mkAct('p', 'text-[11.5px] font-medium', 'color: var(--text-secondary);', 'Alertas de términos próximos'));
+        alertasR.slice(0, 4).forEach(function (al) {
           var radAl = String(al.radicado || '');
-          return '<div data-act="' + esc(radAl) + '" class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
-            '<div class="min-w-0 flex-1"><div class="flex items-center gap-1.5 flex-wrap">' + badgeSemaforo(al.semaforo_detalle || al.semaforo) +
-            '<span class="text-[11.5px] truncate" style="color: var(--text-primary);">' + esc(al.proceso || formatRadicado(radAl)) + '</span></div>' +
-            '<p class="text-[11px] truncate" style="color: var(--text-muted);">' + esc(al.concepto || '') + ' · ' + esc(al.fecha_vencimiento || '') + '</p></div>' +
-            '<button type="button" data-carpeta="' + esc(radAl) + '" class="text-[10.5px] font-medium px-2 py-1 rounded-md shrink-0" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">Carpeta</button></div>';
-        }).join('')
-      ) : '';
-      box.innerHTML = bloqueAlertas + '<p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Actividad reciente</p>' +
-        (nov.length ? nov.slice(0, 4).map(function (p) {
-          return '<div data-act="' + esc(p.radicado) + '" class="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg cursor-pointer" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
-            '<div class="min-w-0"><p class="text-[12px] truncate" style="color: var(--text-primary);">' + esc(p.partes || formatRadicado(p.radicado)) + '</p>' +
-            '<p class="text-[11px] truncate" style="color: var(--text-muted);">' + esc(p.actuacion || '') + '</p></div>' +
-            '<span class="text-[10.5px] font-mono shrink-0" style="color: var(--active-state);">' + esc(p.fecha || '') + '</span></div>';
-        }).join('') : '<p class="text-[12px]" style="color: var(--text-muted);">Sin novedades en las últimas 24 horas.</p>');
+          var rowAl = mkAct('div', 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer', 'background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);');
+          rowAl.setAttribute('data-act', radAl);
+          var leftAl = mkAct('div', 'min-w-0 flex-1');
+          var topAl = mkAct('div', 'flex items-center gap-1.5 flex-wrap');
+          var semRaw = String(al.semaforo_detalle || al.semaforo || '').trim();
+          if (semRaw) {
+            var semLow = semRaw.toLowerCase();
+            var semColor = semLow.indexOf('vencid') !== -1 || semLow === 'rojo' ? 'var(--danger)' : (semLow === 'amarillo' ? 'var(--accent)' : 'var(--text-secondary)');
+            topAl.appendChild(mkAct('span', 'text-[10px] font-semibold px-1.5 py-0.5 rounded', 'color: ' + semColor + '; border: 1px solid var(--border-hairline); background-color: var(--bg-card);', semRaw));
+          }
+          topAl.appendChild(mkAct('span', 'text-[11.5px] truncate', 'color: var(--text-primary);', al.proceso || formatRadicado(radAl)));
+          leftAl.appendChild(topAl);
+          leftAl.appendChild(mkAct('p', 'text-[11px] truncate', 'color: var(--text-muted);', String(al.concepto || '') + ' · ' + String(al.fecha_vencimiento || '')));
+          var btnAl = mkAct('button', 'text-[10.5px] font-medium px-2 py-1 rounded-md shrink-0', 'background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);', 'Carpeta');
+          btnAl.type = 'button';
+          btnAl.setAttribute('data-carpeta', radAl);
+          rowAl.appendChild(leftAl);
+          rowAl.appendChild(btnAl);
+          box.appendChild(rowAl);
+        });
+      }
+      box.appendChild(mkAct('p', 'text-[11.5px] font-medium', 'color: var(--text-secondary);', 'Actividad reciente'));
+      if (nov.length) {
+        nov.slice(0, 4).forEach(function (p) {
+          var rowN = mkAct('div', 'flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg cursor-pointer', 'background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);');
+          rowN.setAttribute('data-act', String(p.radicado || ''));
+          var leftN = mkAct('div', 'min-w-0');
+          leftN.appendChild(mkAct('p', 'text-[12px] truncate', 'color: var(--text-primary);', p.partes || formatRadicado(p.radicado)));
+          leftN.appendChild(mkAct('p', 'text-[11px] truncate', 'color: var(--text-muted);', p.actuacion || ''));
+          rowN.appendChild(leftN);
+          rowN.appendChild(mkAct('span', 'text-[10.5px] font-mono shrink-0', 'color: var(--active-state);', p.fecha || ''));
+          box.appendChild(rowN);
+        });
+      } else {
+        box.appendChild(mkAct('p', 'text-[12px]', 'color: var(--text-muted);', 'Sin novedades en las últimas 24 horas.'));
+      }
+      var revsR = Array.isArray(kpiR.revisiones_recientes) ? kpiR.revisiones_recientes.slice(0, 5) : [];
+      if (revsR.length) {
+        box.appendChild(mkAct('p', 'text-[11px] font-medium pt-1', 'color: var(--text-secondary);', 'Últimas revisiones'));
+        revsR.forEach(function (rv) {
+          var st = estiloEstadoRev(rv && rv.estado);
+          var rowR = mkAct('div', 'px-2.5 py-1.5 rounded-lg space-y-0.5', 'background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);');
+          var hdrR = mkAct('div', 'flex items-center justify-between gap-2');
+          var leftH = mkAct('div', 'flex items-center gap-1.5 min-w-0');
+          leftH.appendChild(mkAct('span', 'text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0', 'background-color: ' + st.bg + '; color: ' + st.fg + '; border: 1px solid ' + st.bd + ';', st.label));
+          var activosN = Number((rv && rv.activos) || 0);
+          var verifN = Number((rv && rv.verificados) || 0);
+          var noConfN = Number((rv && rv.no_confirmadas) || 0);
+          var novN = Number((rv && rv.novedades) || 0);
+          var resumenN = activosN > 0 ? (verifN + '/' + activosN + ' verificados') : '0 verificados';
+          if (noConfN > 0) resumenN += ' · ' + noConfN + ' sin confirmar';
+          if (novN > 0) resumenN += ' · ' + novN + ' nov.';
+          leftH.appendChild(mkAct('span', 'text-[10.5px] truncate', 'color: var(--text-muted);', resumenN));
+          hdrR.appendChild(leftH);
+          hdrR.appendChild(mkAct('span', 'text-[10.5px] font-mono shrink-0', 'color: var(--text-muted);', String((rv && rv.fecha) || 'sin hora')));
+          rowR.appendChild(hdrR);
+          rowR.appendChild(mkAct('p', 'text-[11px] leading-snug', 'color: var(--text-primary);', String((rv && rv.explicacion) || '')));
+          box.appendChild(rowR);
+        });
+      }
     }
   }
   window.gemmaPy.resumen = function (d) { kpiR = d; kpiRender(); };

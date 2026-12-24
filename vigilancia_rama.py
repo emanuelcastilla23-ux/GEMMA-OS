@@ -1198,12 +1198,37 @@ def _ciclo_vigilancia_bloqueado(
         parc_meta = int(meta_resumen.get("revisiones_parciales", 0))
         no_conf_eff = err_meta + reintentos_pend_n
         niv_vig = "INFO" if (revisar_ok_ciclo and not degradado_ciclo and no_conf_eff == 0 and parc_meta == 0) else ("WARN" if ok_rev else "ERROR")
+        if not ok_rev or (not revisar_ok_ciclo and estado["procesos_activos"] > 0 and no_conf_eff >= estado["procesos_activos"]):
+            estado_rev = "error_externo"
+        elif degradado_ciclo or no_conf_eff > 0 or parc_meta > 0 or not revisar_ok_ciclo:
+            estado_rev = "parcial"
+        elif len(hallazgos) > 0:
+            estado_rev = "novedades"
+        else:
+            estado_rev = "ok"
+        explicacion_rev = ""
+        if estado_rev in ("error_externo", "parcial"):
+            try:
+                from vigilancia_fondo import explicar_error_externo
+                causa_raw = str(estado.get("causa_real") or estado.get("detalle_error") or meta_resumen.get("error") or "").strip()
+                explicacion_rev = explicar_error_externo(causa_raw, estado=estado_rev)
+            except Exception:
+                explicacion_rev = ""
+        elif estado_rev == "novedades":
+            explicacion_rev = f"Revisión completada con {len(hallazgos)} novedad(es) en {estado['procesos_activos']} proceso(s)."
+        else:
+            explicacion_rev = f"Revisión completada: {estado['procesos_activos']} proceso(s) verificado(s) sin novedades."
         bitacora_ejecucion.registrar(
             niv_vig,
             "vigilancia_rama",
             f"Ciclo vigilancia completado: activos={estado['procesos_activos']}, novedades={len(hallazgos)}, no_confirmadas={no_conf_eff}, parciales={parc_meta}",
             evento="ciclo_vigilancia",
             contexto={
+                "estado_revision": estado_rev,
+                "explicacion": explicacion_rev,
+                "activos": int(estado["procesos_activos"]),
+                "novedades": len(hallazgos),
+                "no_confirmadas": no_conf_eff,
                 "revisar_ok": revisar_ok_ciclo,
                 "descargar_ok": ok_desc,
                 "terminos_ok": ok_term,
