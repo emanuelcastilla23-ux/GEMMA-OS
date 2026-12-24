@@ -42,6 +42,13 @@ URL_BUSQUEDA = os.environ.get("RAMA_URL_TEST") or "https://publicacionesprocesal
 TIMEOUT_MAX_PORTAL_S = 90
 ESPERAS_REINTENTO_S = (2.0, 5.0, 10.0)
 MAX_REINTENTOS_PORTAL = len(ESPERAS_REINTENTO_S)
+TIMEOUT_FASE_PORTAL_S = 25
+MAX_REINTENTOS_FASE_PORTAL = 1
+ESPERAS_REINTENTO_FASE_S = (1.5,)
+PRESUPUESTO_PROCESO_S = 45
+ENV_PRESUPUESTO_PROCESO_S = "GEMMA_RAMA_PRESUPUESTO_PROCESO_S"
+MSG_PORTAL_CAIDO = "Portal de la Rama Judicial sin respuesta / timeout externo"
+TIMEOUT_BUSQUEDA_VIVA_MS = 25000
 MAX_CONSULTAS_SIMULTANEAS = 2
 UMBRAL_FALLOS_SIN_CONFIRMAR = 3
 ENV_TIMEOUT_BUSQUEDA_MS = "GEMMA_RAMA_TIMEOUT_BUSQUEDA_MS"
@@ -247,14 +254,32 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo, paginaActual) => {
   const out = [], seen = new Set(), rawSeen = new Set(), fechasPagina = [];
   const tk = Array.isArray(tokens) ? tokens : [];
 
-  document.querySelectorAll('.list-group-item, .asset-entry, .search-results-list li, li').forEach(el => {
-    if (el.closest('nav, .pagination, .lfr-pagination')) return;
+  const SELECTORES_RESULTADO = [
+    '.list-group-item',
+    '.asset-entry',
+    '.search-results-list li',
+    '.search-result-item',
+    '[class*="search-results"] .list-group-item',
+    '[class*="search-results"] li',
+    '[class*="search_results_portlet"] .sheet .autofit-row',
+    '[class*="search_results_portlet"] article',
+    '[class*="search_results_portlet"] .card',
+    'li'
+  ].join(', ');
+  const SELECTORES_VACIO = '.taglib-empty-result-message, .c-empty-state-animation, .c-empty-state';
+  const SELECTORES_EXCLUIR = 'nav, .pagination, .lfr-pagination, .portlet-header, .taglib-empty-result-message, .c-empty-state-animation, .c-empty-state';
+
+  document.querySelectorAll(SELECTORES_RESULTADO).forEach(el => {
+    if (el.closest(SELECTORES_EXCLUIR)) return;
+    if (el.querySelector && el.querySelector(SELECTORES_VACIO)) return;
     const txt = (el.innerText || '').trim();
+    if (!txt) return;
     const mf = txt.match(reFecha);
-    const esContenedorResultado = el.matches('.list-group-item, .asset-entry, .search-results-list li');
+    const esContenedorResultado = el.matches('.list-group-item, .asset-entry, .search-results-list li, .search-result-item, [class*="search_results_portlet"] article, [class*="search_results_portlet"] .card, [class*="search_results_portlet"] .sheet .autofit-row');
     if (txt.length > 1400 || (!mf && !esContenedorResultado)) return;
     const a = el.querySelector('a[href]');
     const titulo = a ? a.innerText.trim() : txt.split('\n')[0].trim();
+    if (!titulo && !a) return;
     const key = titulo + '|' + txt.slice(0, 80);
     if (!rawSeen.has(key)) {
       rawSeen.add(key);
@@ -322,15 +347,28 @@ JS_INSPECCIONAR = r"""((radicado, tokens, modo, paginaActual) => {
     }
   }
 
-  const bodyDig = body.replace(/\D/g, '');
-  const rawRadHit = (radicadoBuscado.length === 23 && bodyDig.includes(radicadoBuscado))
-    || (esSpoa21 && bodyDig.includes(radicadoBuscado))
-    || (!!altaCorteRe && altaCorteRe.test(body));
   const esError = /\b(500|502|503|504)\b(?!\s+result)|bad\s+gateway|service\s+unavailable|gateway\s+time-?out|error\s+del\s+servidor|no\s+se\s+puede\s+acceder/i.test(tituloPag + ' ' + body.slice(0, 1500));
-  const tieneUI = /publicaciones\s+procesales/i.test(body) && (!!document.querySelector('input[type="text"], input[type="search"]') || /b[uú]squeda|resultados?/i.test(body));
-  const matchResultados = body.match(/\b(\d+)\s+results?\s+for\b|\b(\d+)\s+resultados?\b|\bde\s+(\d+)\s+resultados?\b|\bof\s+(\d+)\s+results?\b/i);
-  const resultadosTotal = matchResultados ? Number(matchResultados[1] || matchResultados[2] || matchResultados[3] || matchResultados[4]) : null;
-  const ceroResultados = resultadosTotal === 0 || /no\s+se\s+encontraron\s+resultados|no\s+results\s+were\s+found/i.test(body);
+  const tieneUI = /publicaciones\s+procesales/i.test(body) && (!!document.querySelector('input[type="text"], input[type="search"], [class*="search_results_portlet"], ' + SELECTORES_VACIO) || /b[uú]squeda|resultados?/i.test(body));
+  const matchResultados = body.match(/\b(\d+)\s+results?\s+for\b|\b(\d+)\s+resultados?\b|\bde\s+(\d+)\s+resultados?\b|\bof\s+(\d+)\s+results?\b|\bmostrando\s+(\d+)\s+resultados?\b|\b(\d+)\s+publicaci[oó]n(?:es)?\b/i);
+  const resultadosTotal = matchResultados ? Number(matchResultados[1] || matchResultados[2] || matchResultados[3] || matchResultados[4] || matchResultados[5] || matchResultados[6]) : null;
+  const tieneNodoVacio = !!document.querySelector(SELECTORES_VACIO);
+  const regexVacio = /no\s+se\s+(?:encontraron|ha\s+encontrado|han\s+encontrado)\s+(?:resultados?|ning[uú]n\s+resultado)|no\s+results\s+(?:were\s+)?found|\b0\s+results?\b/i;
+  const ceroResultados = (out.length === 0 && rawSeen.size === 0) && (resultadosTotal === 0 || tieneNodoVacio || regexVacio.test(body));
+
+  // Evitar falso positivo cuando el mensaje de estado vacío repite el radicado buscado
+  let textoSinVacio = body;
+  if (tieneNodoVacio) {
+    document.querySelectorAll(SELECTORES_VACIO).forEach(v => {
+      const vt = (v.innerText || '').trim();
+      if (vt) textoSinVacio = textoSinVacio.split(vt).join(' ');
+    });
+  }
+  const bodyDig = textoSinVacio.replace(/\D/g, '');
+  const rawRadHit = !ceroResultados && (
+    (radicadoBuscado.length === 23 && bodyDig.includes(radicadoBuscado))
+    || (esSpoa21 && bodyDig.includes(radicadoBuscado))
+    || (!!altaCorteRe && altaCorteRe.test(textoSinVacio))
+  );
 
   return JSON.stringify({
     items: out,
@@ -1089,6 +1127,55 @@ def _crear_opener_portal():
     return opener
 
 
+def _presupuesto_proceso_s(valor=None):
+    if valor is not None:
+        try:
+            v = float(valor)
+            if v > 0:
+                return v
+        except (TypeError, ValueError):
+            pass
+    raw = os.environ.get(ENV_PRESUPUESTO_PROCESO_S, "").strip()
+    if raw:
+        try:
+            v = float(raw)
+            if v > 0:
+                return v
+        except ValueError:
+            pass
+    return float(PRESUPUESTO_PROCESO_S)
+
+
+def _timeout_restante_portal(timeout_base_s, deadline_pared=None, minimo_s=0.1):
+    t_base = resiliencia.validar_timeout(timeout_base_s, defecto=float(TIMEOUT_FASE_PORTAL_S))
+    if deadline_pared is None:
+        return t_base
+    restante = float(deadline_pared) - time.time()
+    if restante <= 0:
+        return 0.0
+    return max(min(float(minimo_s), t_base), min(t_base, restante))
+
+
+def _es_fallo_red_o_timeout(exc):
+    if exc is None:
+        return False
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return True
+    info = resiliencia.clasificar_error_externo(exc)
+    if info.get("es_timeout"):
+        return True
+    motivo = str(info.get("motivo") or exc).lower()
+    if any(k in motivo for k in (
+        "timeout", "timed out", "tiempo", "connection", "conexión", "conexion",
+        "urlopen error", "name or service", "temporary failure", "network",
+        "unreachable", "refused", "reset by peer", "dns", "nodename", "servname",
+    )):
+        return True
+    if info.get("codigo_http") in (502, 503, 504):
+        return True
+    return False
+
+
 def _http_get_bytes(
     opener,
     url,
@@ -1096,6 +1183,7 @@ def _http_get_bytes(
     reintentos=MAX_REINTENTOS_PORTAL,
     esperas_reintento=ESPERAS_REINTENTO_S,
     sleep_fn=time.sleep,
+    deadline_pared=None,
 ):
     t_eff = resiliencia.validar_timeout(timeout, defecto=float(TIMEOUT_MAX_PORTAL_S))
     n_reintentos = max(0, int(MAX_REINTENTOS_PORTAL if reintentos is None else reintentos))
@@ -1113,14 +1201,31 @@ def _http_get_bytes(
 
     max_intentos = n_reintentos + 1
     ultimo_exc = None
+    intento = 0
     t0 = time.monotonic()
     for intento in range(1, max_intentos + 1):
+        if deadline_pared is not None:
+            restante_s = float(deadline_pared) - time.time()
+            if restante_s <= 0:
+                raise resiliencia.ErrorServicioTimeout(
+                    f"[rama_portal] portal_publicaciones_get: {MSG_PORTAL_CAIDO}",
+                    servicio="rama_portal",
+                    operacion="portal_publicaciones_get",
+                    intentos=max(0, intento - 1),
+                    transitorio=True,
+                    es_timeout=True,
+                    causa=ultimo_exc,
+                    duracion_s=time.monotonic() - t0,
+                )
+            t_intento = min(t_eff, restante_s)
+        else:
+            t_intento = t_eff
         _SEMAFORO_CONSULTAS_RAMA.acquire()
         try:
             return resiliencia.http_get_bytes(
                 url,
                 opener=opener,
-                timeout=t_eff,
+                timeout=t_intento,
                 servicio="rama_portal",
                 operacion="portal_publicaciones_get",
                 max_intentos=1,
@@ -1129,6 +1234,8 @@ def _http_get_bytes(
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
             ultimo_exc = exc
+            if deadline_pared is not None and _es_fallo_red_o_timeout(exc):
+                break
             es_trans = resiliencia.es_error_transitorio(exc)
             if not es_trans or intento >= max_intentos:
                 break
@@ -1138,6 +1245,10 @@ def _http_get_bytes(
                 espera_s = max(espera_s, min(ra, max(esperas) if esperas else ra))
         finally:
             _SEMAFORO_CONSULTAS_RAMA.release()
+        if deadline_pared is not None:
+            restante_s = float(deadline_pared) - time.time()
+            if restante_s <= espera_s:
+                break
         if espera_s > 0:
             sleep_fn(espera_s)
 
@@ -1273,7 +1384,7 @@ def _detectar_portlet_inicio(html):
     return m.group(1) if m else PORTLET_INICIO_DEFAULT
 
 
-def resolver_filtros_inicio(proc, url_inicio, cache_portal, opener):
+def resolver_filtros_inicio(proc, url_inicio, cache_portal, opener, deadline_pared=None):
     """Determina filtros nativos (idDespacho o ubicación/especialidad) para /web/publicaciones-procesales/inicio."""
     rad_dig = re.sub(r"\D", "", str((proc or {}).get("radicado") or ""))
     perfil = perfil_despacho(proc or {})
@@ -1294,14 +1405,33 @@ def resolver_filtros_inicio(proc, url_inicio, cache_portal, opener):
     with _LOCK_CACHE_PORTAL:
         if cache_portal.get("inicio_no_soportado"):
             return {"soportado": False}
+        if cache_portal.get("portal_caido"):
+            return {"soportado": True, "portal_caido": True, "error": cache_portal["portal_caido"]}
         html_cat = cache_portal.get("inicio_html")
     if html_cat is None:
+        t_cat = _timeout_restante_portal(TIMEOUT_FASE_PORTAL_S, deadline_pared)
+        if t_cat <= 0:
+            with _LOCK_CACHE_PORTAL:
+                cache_portal["portal_caido"] = MSG_PORTAL_CAIDO
+                cache_portal["inicio_error_global"] = MSG_PORTAL_CAIDO
+            return {"soportado": True, "portal_caido": True, "error": MSG_PORTAL_CAIDO}
         try:
             html_cat = _http_get_bytes(
-                opener, url_inicio, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                opener,
+                url_inicio,
+                timeout=t_cat,
+                reintentos=MAX_REINTENTOS_FASE_PORTAL,
+                esperas_reintento=ESPERAS_REINTENTO_FASE_S,
+                deadline_pared=deadline_pared,
             ).decode("utf-8", "ignore")
         except Exception as exc:
-            return {"soportado": True, "error": f"Error cargando catálogo de despachos: {exc}"}
+            es_caido = _es_fallo_red_o_timeout(exc)
+            err_msg = f"{MSG_PORTAL_CAIDO} ({exc})" if es_caido else f"Error cargando catálogo de despachos: {exc}"
+            if es_caido:
+                with _LOCK_CACHE_PORTAL:
+                    cache_portal["portal_caido"] = err_msg
+                    cache_portal["inicio_error_global"] = err_msg
+            return {"soportado": True, "portal_caido": es_caido, "error": err_msg}
         with _LOCK_CACHE_PORTAL:
             if cache_portal.get("inicio_html") is None:
                 cache_portal["inicio_html"] = html_cat
@@ -1369,27 +1499,32 @@ def resolver_filtros_inicio(proc, url_inicio, cache_portal, opener):
     return {"soportado": False}
 
 
-def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
+def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadline_pared=None):
     """Consulta el buscador judicial nativo (/inicio) filtrado por despacho/ubicación y fecha desde, con corte seguro."""
     if not url_inicio:
         return {"soportado": False}
     with _LOCK_CACHE_PORTAL:
         if cache_portal.get("inicio_no_soportado"):
             return {"soportado": False}
+        if cache_portal.get("portal_caido"):
+            return {"soportado": True, "ok": False, "portal_caido": True, "error": cache_portal["portal_caido"]}
 
     rad = str(proc.get("radicado") or "").strip()
     nombre_proc = str(proc.get("nombre") or "").strip()
     proc_lbl = nombre_proc or rad or "proceso"
     inicio_ts = _ts_bitacora()
     t0_mono = time.monotonic()
+    tope_local = time.time() + _presupuesto_proceso_s()
+    deadline_eff = min(float(deadline_pared), tope_local) if deadline_pared is not None else tope_local
 
     opener = _crear_opener_portal()
-    filtros = resolver_filtros_inicio(proc, url_inicio, cache_portal, opener)
+    filtros = resolver_filtros_inicio(proc, url_inicio, cache_portal, opener, deadline_pared=deadline_eff)
     if not filtros.get("soportado"):
         return {"soportado": False}
     if filtros.get("error"):
         err_msg = filtros["error"]
-        es_to = "timeout" in err_msg.lower() or "tiempo" in err_msg.lower() or "timed out" in err_msg.lower()
+        es_caido = bool(filtros.get("portal_caido"))
+        es_to = es_caido or "timeout" in err_msg.lower() or "tiempo" in err_msg.lower() or "timed out" in err_msg.lower()
         registrar_consulta_bitacora(
             proc_lbl,
             "corto",
@@ -1400,7 +1535,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
             radicado=rad,
             nivel="ERROR",
         )
-        return {"soportado": True, "ok": False, "error": err_msg}
+        return {"soportado": True, "ok": False, "portal_caido": es_caido, "error": err_msg}
 
     perfil = perfil_despacho(proc)
     toks = tokens_partes(proc)
@@ -1445,15 +1580,39 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                 params[f"{ns}cur"] = str(cur)
 
             url_pag = url_inicio + ("&" if "?" in url_inicio else "?") + urlencode(params)
+            t_pag = _timeout_restante_portal(TIMEOUT_FASE_PORTAL_S, deadline_eff)
+            if t_pag <= 0:
+                with _LOCK_CACHE_PORTAL:
+                    cache_portal["portal_caido"] = MSG_PORTAL_CAIDO
+                    cache_portal["inicio_error_global"] = MSG_PORTAL_CAIDO
+                registrar_consulta_bitacora(
+                    proc_lbl,
+                    "corto",
+                    inicio_ts,
+                    _ts_bitacora(),
+                    time.monotonic() - t0_mono,
+                    "timeout",
+                    radicado=rad,
+                    nivel="ERROR",
+                )
+                return {"soportado": True, "ok": False, "portal_caido": True, "error": MSG_PORTAL_CAIDO}
             try:
                 html_pag = _http_get_bytes(
-                    opener, url_pag, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                    opener,
+                    url_pag,
+                    timeout=t_pag,
+                    reintentos=MAX_REINTENTOS_FASE_PORTAL,
+                    esperas_reintento=ESPERAS_REINTENTO_FASE_S,
+                    deadline_pared=deadline_eff,
                 ).decode("utf-8", "ignore")
             except Exception as exc:
-                err_txt = f"Error consultando /inicio (pág {cur}): {exc}"
+                es_caido = _es_fallo_red_o_timeout(exc)
+                err_txt = f"{MSG_PORTAL_CAIDO} ({exc})" if es_caido else f"Error consultando /inicio (pág {cur}): {exc}"
                 with _LOCK_CACHE_PORTAL:
                     cache_portal["inicio_error_global"] = err_txt
-                es_to = resiliencia._es_timeout_exc(exc)
+                    if es_caido:
+                        cache_portal["portal_caido"] = err_txt
+                es_to = es_caido or resiliencia._es_timeout_exc(exc)
                 registrar_consulta_bitacora(
                     proc_lbl,
                     "corto",
@@ -1464,7 +1623,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                     radicado=rad,
                     nivel="ERROR",
                 )
-                return {"soportado": True, "ok": False, "error": err_txt}
+                return {"soportado": True, "ok": False, "portal_caido": es_caido, "error": err_txt}
 
             if cur == 1:
                 if "PublicacionesEfectosProcesalesPortletV2" not in html_pag:
@@ -1532,12 +1691,31 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
         cache_pdfs = cache_portal.setdefault("pdfs", {})
 
     for tj in tarjetas_a_revisar:
+        t_det = _timeout_restante_portal(TIMEOUT_FASE_PORTAL_S, deadline_eff)
+        if t_det <= 0:
+            truncado = True
+            motivos_trunc.append(MSG_PORTAL_CAIDO)
+            with _LOCK_CACHE_PORTAL:
+                cache_portal["portal_caido"] = MSG_PORTAL_CAIDO
+            break
         try:
             html_det = _http_get_bytes(
-                opener, tj["detail_url"], timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                opener,
+                tj["detail_url"],
+                timeout=t_det,
+                reintentos=MAX_REINTENTOS_FASE_PORTAL,
+                esperas_reintento=ESPERAS_REINTENTO_FASE_S,
+                deadline_pared=deadline_eff,
             ).decode("utf-8", "ignore")
         except Exception as exc:
             truncado = True
+            if _es_fallo_red_o_timeout(exc):
+                err_det = f"{MSG_PORTAL_CAIDO} ({exc})"
+                motivos_trunc.append(err_det)
+                with _LOCK_CACHE_PORTAL:
+                    cache_portal["portal_caido"] = err_det
+                    cache_portal["inicio_error_global"] = err_det
+                break
             motivos_trunc.append(f"no se pudo abrir detalle {tj['titulo']}: {exc}")
             continue
 
@@ -1583,8 +1761,23 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal):
                     ocr_pendiente_doc = False
                     try:
                         import ocr_pdf_rama
+                        t_pdf = _timeout_restante_portal(TIMEOUT_FASE_PORTAL_S, deadline_eff)
+                        if t_pdf <= 0:
+                            raise resiliencia.ErrorServicioTimeout(
+                                MSG_PORTAL_CAIDO,
+                                servicio="rama_portal",
+                                operacion="portal_publicaciones_get",
+                                intentos=0,
+                                transitorio=True,
+                                es_timeout=True,
+                            )
                         raw_pdf = _http_get_bytes(
-                            opener, href_abs, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                            opener,
+                            href_abs,
+                            timeout=t_pdf,
+                            reintentos=MAX_REINTENTOS_FASE_PORTAL,
+                            esperas_reintento=ESPERAS_REINTENTO_FASE_S,
+                            deadline_pared=deadline_eff,
                         )
                         raw_pdf_valido = bool(raw_pdf) and bytes(raw_pdf)[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-")
                         pdf_invalido_o_cifrado = not raw_pdf_valido
@@ -2529,7 +2722,7 @@ def revisar_estados_por_despacho(
         cache_portal = {"inicio_html": None, "catalogo_despachos": None, "pdfs": {}}
 
     with _LOCK_CACHE_PORTAL:
-        if cache_portal.get("inicio_no_soportado") or cache_portal.get("inicio_error_global"):
+        if cache_portal.get("inicio_no_soportado") or cache_portal.get("inicio_error_global") or cache_portal.get("portal_caido"):
             return {"soportado": False, "consultas_despacho": 0, "pdfs_leidos": 0, "cache_hits": 0, "por_radicado": {}}
 
     hoy_test = next(
@@ -2614,14 +2807,25 @@ def revisar_estados_por_despacho(
                     params[f"{ns}cur"] = str(cur)
 
                 url_pag = url_ini + ("&" if "?" in url_ini else "?") + urlencode(params)
+                t_pag = _timeout_restante_portal(TIMEOUT_FASE_PORTAL_S, deadline_eff)
+                if t_pag <= 0:
+                    _marcar_grupo_parcial(grupo, "Tiempo máximo global agotado durante revisión por despacho.")
+                    break
                 try:
                     html_pag = _http_get_bytes(
-                        opener, url_pag, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                        opener,
+                        url_pag,
+                        timeout=t_pag,
+                        reintentos=MAX_REINTENTOS_FASE_PORTAL,
+                        esperas_reintento=ESPERAS_REINTENTO_FASE_S,
+                        deadline_pared=deadline_eff,
                     ).decode("utf-8", "ignore")
                 except Exception as exc:
                     _marcar_grupo_parcial(grupo, f"no se pudo descargar página {cur} del despacho: {exc}")
                     with _LOCK_CACHE_PORTAL:
                         cache_portal["inicio_error_global"] = str(exc)
+                        if _es_fallo_red_o_timeout(exc):
+                            cache_portal["portal_caido"] = f"{MSG_PORTAL_CAIDO} ({exc})"
                     break
 
                 if cur == 1:
@@ -2675,9 +2879,18 @@ def revisar_estados_por_despacho(
             with _LOCK_CACHE_PORTAL:
                 html_det = (cache_portal.get("detalles_html") or {}).get(tj["detail_url"])
             if html_det is None:
+                t_det = _timeout_restante_portal(TIMEOUT_FASE_PORTAL_S, deadline_eff)
+                if t_det <= 0:
+                    _marcar_grupo_parcial(grupo, "Tiempo máximo global agotado durante revisión por despacho.")
+                    break
                 try:
                     html_det = _http_get_bytes(
-                        opener, tj["detail_url"], timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                        opener,
+                        tj["detail_url"],
+                        timeout=t_det,
+                        reintentos=MAX_REINTENTOS_FASE_PORTAL,
+                        esperas_reintento=ESPERAS_REINTENTO_FASE_S,
+                        deadline_pared=deadline_eff,
                     ).decode("utf-8", "ignore")
                 except Exception as exc:
                     _marcar_grupo_parcial(grupo, f"no se pudo abrir detalle de estado en despacho: {exc}")
@@ -2692,6 +2905,10 @@ def revisar_estados_por_despacho(
                         )
                     except Exception:
                         pass
+                    if _es_fallo_red_o_timeout(exc):
+                        with _LOCK_CACHE_PORTAL:
+                            cache_portal["portal_caido"] = f"{MSG_PORTAL_CAIDO} ({exc})"
+                        break
                     continue
                 with _LOCK_CACHE_PORTAL:
                     cache_portal.setdefault("detalles_html", {})[tj["detail_url"]] = html_det
@@ -2714,9 +2931,18 @@ def revisar_estados_por_despacho(
                 with _LOCK_CACHE_PORTAL:
                     raw_pdf = (cache_portal.get("pdfs_bytes") or {}).get(href_abs)
                 if raw_pdf is None:
+                    t_pdf = _timeout_restante_portal(TIMEOUT_FASE_PORTAL_S, deadline_eff)
+                    if t_pdf <= 0:
+                        _marcar_grupo_parcial(grupo, "Tiempo máximo global agotado durante revisión por despacho.")
+                        break
                     try:
                         raw_pdf = _http_get_bytes(
-                            opener, href_abs, timeout=TIMEOUT_MAX_PORTAL_S, reintentos=MAX_REINTENTOS_PORTAL
+                            opener,
+                            href_abs,
+                            timeout=t_pdf,
+                            reintentos=MAX_REINTENTOS_FASE_PORTAL,
+                            esperas_reintento=ESPERAS_REINTENTO_FASE_S,
+                            deadline_pared=deadline_eff,
                         )
                     except Exception as exc:
                         _marcar_grupo_parcial(grupo, f"no se pudo descargar PDF de estado ({nombre_doc}): {exc}")
@@ -2731,6 +2957,10 @@ def revisar_estados_por_despacho(
                             )
                         except Exception:
                             pass
+                        if _es_fallo_red_o_timeout(exc):
+                            with _LOCK_CACHE_PORTAL:
+                                cache_portal["portal_caido"] = f"{MSG_PORTAL_CAIDO} ({exc})"
+                            break
                         continue
                     with _LOCK_CACHE_PORTAL:
                         cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
@@ -2872,14 +3102,20 @@ def consultar_todos(
     fecha_inicio_global="",
     max_simultaneas=MAX_CONSULTAS_SIMULTANEAS,
     incluir_revision_despacho=True,
+    presupuesto_proceso_s=None,
 ):
     if not procesos:
         return {}
     url_base = os.environ.get("RAMA_URL_TEST") or URL_BUSQUEDA
     url_inicio = _derivar_url_inicio(url_base)
     cache_portal = {"inicio_html": None, "catalogo_despachos": None, "pdfs": {}}
+    presupuesto_proc_eff = _presupuesto_proceso_s(presupuesto_proceso_s)
     cupo = max(1, min(int(max_simultaneas or MAX_CONSULTAS_SIMULTANEAS), MAX_CONSULTAS_SIMULTANEAS, len(procesos)))
-    timeout_carga_ms = _timeout_busqueda_ms()
+    timeout_carga_ms = (
+        _timeout_busqueda_ms()
+        if os.environ.get(ENV_TIMEOUT_BUSQUEDA_MS, "").strip()
+        else TIMEOUT_BUSQUEDA_VIVA_MS
+    )
     timeout_carga_s = max(1, int(round(timeout_carga_ms / 1000.0)))
 
     app = QApplication.instance() or QApplication(sys.argv)
@@ -2933,6 +3169,8 @@ def consultar_todos(
             "consulta_inicio_mono": 0.0,
             "consulta_inicio_ts": "",
             "consulta_registrada": False,
+            "deadline_proceso": None,
+            "portal_caido": False,
         }
 
     def liberar_semaforo_slot(st):
@@ -3117,8 +3355,11 @@ def consultar_todos(
         else:
             estado = "error_portal"
             motivo = fases_err[-1][1] if fases_err else "Sin respuesta confirmada del portal."
-            diag_err = degradacion_servicios.diagnosticar_fallo_externo(motivo, servicio="rama_portal")
-            detalle = f"{diag_err['causa_real']} ({motivo})"
+            if st.get("portal_caido") or MSG_PORTAL_CAIDO.lower() in str(motivo).lower():
+                detalle = f"{MSG_PORTAL_CAIDO} ({motivo})" if MSG_PORTAL_CAIDO.lower() not in str(motivo).lower() else str(motivo)
+            else:
+                diag_err = degradacion_servicios.diagnosticar_fallo_externo(motivo, servicio="rama_portal")
+                detalle = f"{diag_err['causa_real']} ({motivo})"
 
         estado_global["res"][rad] = {
             "estado": estado,
@@ -3151,17 +3392,37 @@ def consultar_todos(
         st["token"] += 1
         tok = st["token"]
 
+        def _marcar_portal_caido():
+            st["portal_caido"] = True
+            with _LOCK_CACHE_PORTAL:
+                if not cache_portal.get("portal_caido"):
+                    cache_portal["portal_caido"] = MSG_PORTAL_CAIDO
+
         def _intentar_adquirir_y_cargar():
             if estado_global["listo"] or st.get("token") != tok or not st.get("activo"):
+                return
+            dl_proc = st.get("deadline_proceso")
+            if dl_proc is not None and time.time() >= dl_proc:
+                _marcar_portal_caido()
+                manejar_fallo_intento(st, MSG_PORTAL_CAIDO)
                 return
             if not _SEMAFORO_CONSULTAS_RAMA.acquire(blocking=False):
                 QTimer.singleShot(50, _intentar_adquirir_y_cargar)
                 return
             st["slot_semaforo"] = True
+            timeout_eff_ms = timeout_carga_ms
+            if dl_proc is not None:
+                restante_ms = int(max(0.0, dl_proc - time.time()) * 1000)
+                if restante_ms <= 0:
+                    liberar_semaforo_slot(st)
+                    _marcar_portal_caido()
+                    manejar_fallo_intento(st, MSG_PORTAL_CAIDO)
+                    return
+                timeout_eff_ms = min(timeout_eff_ms, restante_ms)
             st["page"].load(QUrl(url))
             QTimer.singleShot(
-                timeout_carga_ms,
-                lambda: manejar_fallo_intento(st, f"Tiempo de carga excedido ({timeout_carga_s}s)")
+                timeout_eff_ms,
+                lambda: manejar_fallo_intento(st, f"Tiempo de carga excedido ({max(1, int(round(timeout_eff_ms / 1000.0)))}s)")
                 if st.get("token") == tok and not estado_global["listo"] and st.get("activo")
                 else None,
             )
@@ -3254,8 +3515,16 @@ def consultar_todos(
             isinstance(res_acotado, dict)
             and res_acotado.get("soportado")
             and not res_acotado.get("ok")
-            and any(f == "largo" for f, _ in st["fases_error"])
+            and (res_acotado.get("portal_caido") or any(f == "largo" for f, _ in st["fases_error"]))
         ):
+            if res_acotado.get("portal_caido"):
+                st["portal_caido"] = True
+                with _LOCK_CACHE_PORTAL:
+                    if not cache_portal.get("portal_caido"):
+                        cache_portal["portal_caido"] = MSG_PORTAL_CAIDO
+                st["fases_error"].append(("corto", res_acotado.get("error") or MSG_PORTAL_CAIDO))
+                cerrar_proceso(st)
+                return
             st["fases_error"].append(("corto", res_acotado.get("error") or "Fallo consultando /inicio."))
             avanzar_fase(st)
             return
@@ -3266,6 +3535,15 @@ def consultar_todos(
     def iniciar_fase(st):
         if estado_global["listo"] or not st.get("activo") or st.get("proc") is None:
             verificar_fin_global()
+            return
+        if st.get("portal_caido") or (st.get("deadline_proceso") is not None and time.time() >= st["deadline_proceso"]):
+            st["portal_caido"] = True
+            with _LOCK_CACHE_PORTAL:
+                if not cache_portal.get("portal_caido"):
+                    cache_portal["portal_caido"] = MSG_PORTAL_CAIDO
+            if not st["fases_error"]:
+                st["fases_error"].append((fase_actual(st) or "portal", MSG_PORTAL_CAIDO))
+            cerrar_proceso(st)
             return
         proc_actual = st["proc"]
         fase = fase_actual(st)
@@ -3281,14 +3559,22 @@ def consultar_todos(
             st["async_tok"] += 1
             tok_async = st["async_tok"]
             sid = st["slot_id"]
+            dl_proc = st.get("deadline_proceso")
 
             def _tarea_corto():
                 try:
-                    r = consultar_corto_portal_acotado(proc_actual, desde_proc, url_inicio, cache_portal)
+                    r = consultar_corto_portal_acotado(
+                        proc_actual, desde_proc, url_inicio, cache_portal, deadline_pared=dl_proc
+                    )
                     if isinstance(r, dict):
                         r["_desde_proc"] = desde_proc
                 except Exception as exc:
-                    r = {"soportado": True, "ok": False, "error": str(exc)}
+                    r = {
+                        "soportado": True,
+                        "ok": False,
+                        "portal_caido": _es_fallo_red_o_timeout(exc),
+                        "error": str(exc),
+                    }
                 puente_async.terminado.emit(sid, tok_async, r)
 
             executor.submit(_tarea_corto)
@@ -3318,6 +3604,8 @@ def consultar_todos(
         st["metricas_fases"] = {}
         st["consulta_inicio_ts"] = ""
         st["consulta_registrada"] = False
+        st["portal_caido"] = False
+        st["deadline_proceso"] = min(time.time() + presupuesto_proc_eff, deadline_pared)
         if not st["fases_plan"]:
             cerrar_proceso(st)
             return
@@ -3327,12 +3615,27 @@ def consultar_todos(
         liberar_semaforo_slot(st)
         if estado_global["listo"] or not st.get("activo") or st.get("proc") is None:
             return
-        total_intentos_max = MAX_REINTENTOS_PORTAL + 1
-        if st["intento"] < total_intentos_max:
+        dl_proc = st.get("deadline_proceso")
+        presupuesto_agotado = dl_proc is not None and time.time() >= dl_proc
+        if st.get("portal_caido") or presupuesto_agotado:
+            st["portal_caido"] = True
+            with _LOCK_CACHE_PORTAL:
+                if not cache_portal.get("portal_caido"):
+                    cache_portal["portal_caido"] = MSG_PORTAL_CAIDO
+            registrar_fin_consulta_slot(st, "timeout", nivel="ERROR")
+            st["items_query_actual"] = []
+            st["queries_pendientes"] = []
+            st["fases_error"].append((fase_actual(st) or "portal", MSG_PORTAL_CAIDO))
+            cerrar_proceso(st)
+            return
+        total_intentos_max = MAX_REINTENTOS_FASE_PORTAL + 1
+        espera_ms = _espera_reintento_ms(st["intento"]) if st["intento"] < total_intentos_max else 0
+        cabe_reintento = dl_proc is None or (time.time() + (espera_ms / 1000.0) + 0.5) < dl_proc
+        if st["intento"] < total_intentos_max and cabe_reintento:
             st["token"] += 1
             tok = st["token"]
             QTimer.singleShot(
-                _espera_reintento_ms(st["intento"]),
+                espera_ms,
                 lambda: lanzar_intento(st)
                 if st.get("token") == tok and not estado_global["listo"] and st.get("activo")
                 else None,
@@ -3586,6 +3889,9 @@ def consultar_todos(
             programar_chequeo(st, tok, 1200)
         else:
             liberar_semaforo_slot(st)
+            if cero:
+                cerrar_consulta_actual(st, next_url, total, cero)
+                return
             if fase == "largo" and info.get("raw_rad_hit"):
                 manejar_fallo_intento(st, "El radicado apareció en la página pero el formato HTML de resultados cambió")
                 return
@@ -3672,7 +3978,7 @@ def consultar_todos(
         _destruir_webengine(paginas_creadas, profile, app)
         paginas_creadas.clear()
         profile = None
-    if incluir_revision_despacho and time.time() < deadline_pared:
+    if incluir_revision_despacho and time.time() < deadline_pared and not cache_portal.get("portal_caido"):
         rev_desp = revisar_estados_por_despacho(
             procesos,
             url_inicio=url_inicio,

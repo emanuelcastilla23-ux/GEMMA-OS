@@ -77,6 +77,8 @@ class _FakeVentana:
         self.eventos_js = []
         self.ticks = 0
 
+    _revision_en_curso = ui_html.HtmlAvatarWindow._revision_en_curso
+
     def _js(self, fn, *args):
         self.eventos_js.append((fn, args))
 
@@ -357,3 +359,281 @@ def test_senales_tardias_tras_cancelar_o_watchdog_no_disparan_toasts():
     assert win._vig_proc is None
     assert win._vig_manual is True
     assert win._vig_inicio_pared == 123.0
+
+
+def test_js_inspeccionar_estado_vacio_clay_y_resultados_nuevos():
+    js_src = rr.JS_INSPECCIONAR
+    # Verifica selectores y detección de estado vacío Liferay Clay (sin red ni Qt)
+    assert "taglib-empty-result-message" in js_src
+    assert "c-empty-state-animation" in js_src
+    assert "ha\\s+encontrado" in js_src
+    assert "search-result-item" in js_src
+    assert "search_results_portlet" in js_src
+    assert "textoSinVacio" in js_src
+
+    # Simulación con node: DOM vacío Clay que repite el radicado buscado
+    node_script = r"""
+const rad = '13001400300120240012300';
+const emptyText = 'No se ha encontrado ningún resultado. No se ha encontrado ningún resultado para las palabras clave: ' + rad + '.';
+const emptyEl = { innerText: emptyText, querySelector: () => null, closest: () => null };
+global.window = { location: { href: 'https://portal.test/search?q=' + rad } };
+global.document = {
+  title: 'Búsqueda - Publicaciones Procesales',
+  body: { innerText: 'Publicaciones Procesales\nBúsqueda\n' + emptyText },
+  querySelectorAll: (sel) => {
+    if (sel.includes('taglib-empty-result-message') && !sel.includes('list-group-item')) return [emptyEl];
+    return [];
+  },
+  querySelector: (sel) => {
+    if (sel.includes('taglib-empty-result-message') || sel.includes('c-empty-state-animation')) return emptyEl;
+    return null;
+  },
+};
+const fn = """ + js_src + r""";
+const resVacio = JSON.parse(fn(rad, [], 'completo', 1));
+if (!resVacio.cero_resultados) { console.error('FAIL cero_resultados', resVacio); process.exit(1); }
+if (resVacio.raw_rad_hit) { console.error('FAIL raw_rad_hit should be false on empty state', resVacio); process.exit(1); }
+if (!resVacio.tiene_ui) { console.error('FAIL tiene_ui', resVacio); process.exit(1); }
+
+// Simulación de resultado con nuevo markup search_results_portlet .sheet .autofit-row
+const itemTxt = 'Estado electrónico 15 de diciembre de 2026 Radicado ' + rad;
+const linkEl = { innerText: 'Estado electrónico', href: 'https://portal.test/publicacion/1' };
+const itemEl = {
+  innerText: itemTxt,
+  closest: () => null,
+  matches: (s) => s.includes('autofit-row'),
+  querySelector: (s) => (s === 'a[href]' ? linkEl : null),
+};
+global.document = {
+  title: 'Búsqueda - Publicaciones Procesales',
+  body: { innerText: 'Publicaciones Procesales\n1 resultado\n' + itemTxt },
+  querySelectorAll: (sel) => (sel.includes('autofit-row') ? [itemEl] : []),
+  querySelector: (sel) => (sel.includes('search_results_portlet') ? {} : null),
+};
+const resItem = JSON.parse(fn(rad, [], 'completo', 1));
+if (resItem.cero_resultados) { console.error('FAIL should not be empty', resItem); process.exit(1); }
+if (resItem.items.length !== 1 || !resItem.items[0].largo) { console.error('FAIL item extract', resItem); process.exit(1); }
+console.log('OK_NODE_JS_INSPECCIONAR');
+"""
+    res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, timeout=15)
+    assert res.returncode == 0, f"stderr={res.stderr} stdout={res.stdout}"
+    assert "OK_NODE_JS_INSPECCIONAR" in res.stdout
+
+
+def test_topes_timeout_y_reintentos_fase_portal():
+    assert rr.TIMEOUT_FASE_PORTAL_S <= 30
+    assert rr.MAX_REINTENTOS_FASE_PORTAL <= 1
+    assert rr.TIMEOUT_BUSQUEDA_VIVA_MS <= 30000
+    assert rr.TIMEOUT_MAX_PORTAL_S == 90
+
+
+def test_revision_en_curso_desacoplado_de_procesos_y_boton_cancelar(monkeypatch):
+    proc = _FakeQProcess(pid=4444, corriendo=True, wait_ok=True)
+    win = _FakeVentana(proc=proc)
+    assert win._revision_en_curso() is True
+
+    # Si ya hay revisión activa, _revisar_formatos emite revision_en_curso(True)
+    win._revisar_formatos({"001": "auto"})
+    assert ("revision_en_curso", (True,)) in win.eventos_js
+
+    # Al cancelar emite revision_en_curso(False)
+    monkeypatch.setattr(os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(os, "killpg", lambda _pgid, _sig: None)
+    win._cancelar_revision()
+    assert win._revision_en_curso() is False
+    assert ("revision_en_curso", (False,)) in win.eventos_js
+
+    # Verificar que en gemma_ui.html g.procesos NO apaga ocupado ni elimina #cancelarRevisionBtn
+    html = (Path(ui_html.BASE) / "gemma_ui.html").read_text(encoding="utf-8")
+    assert "revision_en_curso" in html
+    assert "cancelarRevisionBtn" in html
+
+    bloque = html[html.index("// ---- ¿Cómo revisar proceso?"):html.index("document.getElementById('icsBtn')")]
+    idx_proc_hook = bloque.index("g.procesos = function")
+    idx_rev_hook = bloque.index("g.revision_en_curso = function")
+    sub_proc = bloque[idx_proc_hook:idx_rev_hook]
+    assert "ocupado = false" not in sub_proc
+    assert "clearTimeout(timerRev)" not in sub_proc
+    assert "ocupado = !!activo" in bloque[idx_rev_hook:]
+
+
+def test_cortocircuito_portal_caido_y_presupuesto_proceso(monkeypatch, tmp_path):
+    assert rr.PRESUPUESTO_PROCESO_S == 45
+    assert rr._presupuesto_proceso_s() == 45.0
+    monkeypatch.setenv(rr.ENV_PRESUPUESTO_PROCESO_S, "12")
+    assert rr._presupuesto_proceso_s() == 12.0
+    monkeypatch.delenv(rr.ENV_PRESUPUESTO_PROCESO_S, raising=False)
+
+    monkeypatch.setenv(
+        rr.bitacora_ejecucion.ENV_BITACORA_RUTA,
+        str(tmp_path / "bitacora_cortocircuito.jsonl"),
+    )
+
+    llamadas = []
+
+    def fake_http_get_bytes(url, opener=None, timeout=None, servicio="", operacion="", max_intentos=1):
+        llamadas.append((url, timeout, operacion))
+        raise TimeoutError("portal sin respuesta simulado")
+
+    monkeypatch.setattr(rr.resiliencia, "http_get_bytes", fake_http_get_bytes)
+
+    # 1) _http_get_bytes acota timeout al presupuesto restante y corta si se agota
+    ahora = time.time()
+    with pytest.raises(rr.resiliencia.ErrorServicioTimeout):
+        rr._http_get_bytes(
+            object(),
+            "https://portal.invalid/search?q=1",
+            timeout=25,
+            reintentos=2,
+            esperas_reintento=(1.0, 1.0),
+            sleep_fn=lambda _s: None,
+            deadline_pared=ahora + 3.0,
+        )
+    assert len(llamadas) == 1
+    assert llamadas[0][2] == "portal_publicaciones_get"
+    assert llamadas[0][1] <= 3.1
+
+    # Con presupuesto vencido, ni siquiera invoca opener/portal_publicaciones_get
+    llamadas.clear()
+    with pytest.raises(rr.resiliencia.ErrorServicioTimeout):
+        rr._http_get_bytes(
+            object(),
+            "https://portal.invalid/search?q=2",
+            timeout=25,
+            reintentos=1,
+            sleep_fn=lambda _s: None,
+            deadline_pared=ahora - 1.0,
+        )
+    assert llamadas == []
+
+    # 2) Cortocircuito en consultar_corto_portal_acotado: falla 1 vez en portal_publicaciones_get
+    #    y marca cache_portal["portal_caido"], bloqueando consultas secundarias y revisar_estados_por_despacho
+    llamadas.clear()
+    cache_portal = {"inicio_html": None, "catalogo_despachos": None, "pdfs": {}}
+    proc = {
+        "radicado": "13001400300120240012300",
+        "nombre": "CASO SINTETICO CORTOCIRCUITO",
+        "despacho": "JUZGADO 01 CIVIL MUNICIPAL DE CARTAGENA",
+        "activo": True,
+    }
+    res_corto = rr.consultar_corto_portal_acotado(
+        proc,
+        "2026-12-01",
+        "https://portal.invalid/web/publicaciones-procesales/inicio",
+        cache_portal,
+        deadline_pared=time.time() + 10.0,
+    )
+    assert res_corto["ok"] is False
+    assert res_corto["portal_caido"] is True
+    assert rr.MSG_PORTAL_CAIDO.lower() in res_corto["error"].lower()
+    assert "formato html" not in res_corto["error"].lower()
+    # Cortocircuito inmediato: solo 1 intento en portal_publicaciones_get (timeout acotado <= 10s), sin reintentos extra
+    assert len(llamadas) == 1
+    assert all(t <= 10.1 for _, t, _ in llamadas)
+    assert cache_portal.get("portal_caido")
+
+    # Segunda llamada con el mismo cache_portal no realiza ninguna petición HTTP adicional
+    llamadas_tras_caida = len(llamadas)
+    res_corto_2 = rr.consultar_corto_portal_acotado(
+        proc,
+        "2026-12-01",
+        "https://portal.invalid/web/publicaciones-procesales/inicio",
+        cache_portal,
+        deadline_pared=time.time() + 10.0,
+    )
+    assert res_corto_2["ok"] is False
+    assert res_corto_2["portal_caido"] is True
+    assert len(llamadas) == llamadas_tras_caida
+
+    # revisar_estados_por_despacho tampoco hace llamadas tras cortocircuito
+    res_desp = rr.revisar_estados_por_despacho(
+        [proc],
+        url_inicio="https://portal.invalid/web/publicaciones-procesales/inicio",
+        cache_portal=cache_portal,
+        deadline_pared=time.time() + 10.0,
+    )
+    assert res_desp["soportado"] is False
+    assert len(llamadas) == llamadas_tras_caida
+
+
+def test_portal_caido_en_fase_largo_omite_revision_despacho(monkeypatch):
+    class _FakeSignal:
+        def __init__(self):
+            self._cbs = []
+
+        def connect(self, cb):
+            self._cbs.append(cb)
+
+        def disconnect(self, cb):
+            if cb in self._cbs:
+                self._cbs.remove(cb)
+
+    class _FakeProfile:
+        class HttpCacheType:
+            MemoryHttpCache = 0
+
+        class PersistentCookiesPolicy:
+            NoPersistentCookies = 0
+
+        def setHttpCacheType(self, _t):
+            pass
+
+        def setPersistentCookiesPolicy(self, _p):
+            pass
+
+    class _FakePage:
+        def __init__(self, _profile):
+            self.loadFinished = _FakeSignal()
+
+        def load(self, _url):
+            raise AssertionError("No debe cargar URL cuando presupuesto ya venció en fase=largo")
+
+    class _FakeApp:
+        @staticmethod
+        def instance():
+            return _FakeApp()
+
+        def exec(self):
+            return 0
+
+        def quit(self):
+            pass
+
+    llamadas_despacho = []
+    monkeypatch.setenv("RAMA_URL_TEST", "https://portal.invalid/search")
+    monkeypatch.setattr(rr, "QApplication", _FakeApp)
+    monkeypatch.setattr(rr, "QWebEngineProfile", _FakeProfile)
+    monkeypatch.setattr(rr, "QWebEnginePage", _FakePage)
+    monkeypatch.setattr(rr, "_destruir_webengine", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        rr,
+        "revisar_estados_por_despacho",
+        lambda *a, **kw: llamadas_despacho.append((a, kw)) or {"por_radicado": {}, "errores_por_radicado": {}},
+    )
+    monkeypatch.setattr(rr, "_presupuesto_proceso_s", lambda *_a, **_kw: 0.0)
+    monkeypatch.setattr(rr, "QTimer", type("_FakeTimerCls", (), {
+        "singleShot": staticmethod(lambda ms, fn: fn() if (fn and ms < 60000) else None),
+        "__init__": lambda self: None,
+        "setInterval": lambda self, _ms: None,
+        "timeout": _FakeSignal(),
+        "start": lambda self: None,
+        "stop": lambda self: None,
+    }))
+
+    proc = {
+        "radicado": "13001400300120240012300",
+        "nombre": "CASO SINTETICO FASE LARGO",
+        "despacho": "JUZGADO 01 CIVIL MUNICIPAL DE CARTAGENA",
+        "activo": True,
+    }
+    res = rr.consultar_todos(
+        [proc],
+        max_simultaneas=1,
+        incluir_revision_despacho=True,
+        presupuesto_proceso_s=0.0,
+    )
+
+    assert "13001400300120240012300" in res
+    assert res["13001400300120240012300"]["estado"] == "error_portal"
+    assert llamadas_despacho == []
+

@@ -371,7 +371,7 @@ def test_tres_fallos_para_sin_confirmar_reintentos_2_y_5_min_y_alerta_con_desde(
     intentos_por_rad = {RAD_EXITO: 0, RAD_FALLOS: 0}
     horas_simuladas = iter(["2026-12-21 09:00", "2026-12-21 09:02", "2026-12-21 09:07"])
 
-    def fake_script_ciclo(nombre_script, args=None, timeout=240):
+    def fake_script_ciclo(nombre_script, args=None, timeout=240, deadline_pared=None):
         assert nombre_script == "revisar_rama.py"
         hora_actual = next(horas_simuladas)
         args = list(args or [])
@@ -481,7 +481,7 @@ def test_ciclo_no_empieza_si_el_anterior_sigue_corriendo(tmp_path, monkeypatch):
     liberar_ciclo = threading.Event()
     ejecuciones = {"n": 0}
 
-    def fake_script_lento(nombre_script, args=None, timeout=240):
+    def fake_script_lento(nombre_script, args=None, timeout=240, deadline_pared=None):
         ejecuciones["n"] += 1
         en_ejecucion.set()
         liberar_ciclo.wait(timeout=5)

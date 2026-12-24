@@ -1041,6 +1041,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     self.temas.set_modo(modo)
             elif accion == "procesos":
                 self._js("procesos", self._lista_procesos())
+                self._js("revision_en_curso", self._revision_en_curso())
             elif accion == "ocr_reprocesar":
                 self._iniciar_reproceso_ocr()
             elif accion == "terminos_listar":
@@ -1536,6 +1537,15 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         self._vig_timer.start()
         QTimer.singleShot(120000, self._vigilancia_tick)
 
+    def _revision_en_curso(self):
+        proc = getattr(self, "_vig_proc", None)
+        if proc is None:
+            return False
+        try:
+            return proc.state() != QProcess.ProcessState.NotRunning
+        except Exception:
+            return False
+
     def _vigilancia_watchdog_tick(self):
         proc = getattr(self, "_vig_proc", None)
         inicio_pared = getattr(self, "_vig_inicio_pared", None)
@@ -1560,6 +1570,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             self._vig_manual = False
             self._vig_inicio_pared = None
             self._terminar_vig_proc(proc)
+            self._js("revision_en_curso", False)
             self._js("procesos", self._lista_procesos())
             self._js(
                 "toast",
@@ -1577,6 +1588,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         self._vig_proc = None
         self._vig_manual = False
         self._vig_inicio_pared = None
+        self._js("revision_en_curso", False)
         self._js("procesos", self._lista_procesos())
         self._js("toast", "⚠️ Error al ejecutar la revisión de procesos", "accent")
 
@@ -1590,6 +1602,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         self._vig_inicio_pared = None
         if proc is not None:
             self._terminar_vig_proc(proc)
+        self._js("revision_en_curso", False)
         self._js("procesos", self._lista_procesos())
         self._js("toast", "Revisión cancelada", "accent")
 
@@ -1617,6 +1630,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             proc.errorOccurred.connect(lambda err: self._vigilancia_error(proc, err))
         self._vig_proc = proc
         self._vig_inicio_pared = time.time()
+        self._js("revision_en_curso", True)
         wd = getattr(self, "_vig_watchdog", None)
         if wd is not None and hasattr(wd, "start"):
             try:
@@ -1662,6 +1676,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             if evaluar_aviso_ocr_pendientes(info_vig or {}).get("cantidad", 0) > 0:
                 self._iniciar_reproceso_ocr(modo="auto")
         if not hallazgos:
+            self._js("revision_en_curso", False)
             self._js("procesos", self._lista_procesos())
             if info_vig and info_vig.get("en_curso"):
                 aviso = str(info_vig.get("aviso") or "Otra copia ya está vigilando").strip()
@@ -1704,6 +1719,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             )
         except Exception:
             pass
+        self._js("revision_en_curso", False)
         self._js("procesos", self._lista_procesos())
         self._js("toast", "Novedad: %s" % hallazgos[0].get("nombre", "proceso"), "active")
 
@@ -1717,10 +1733,12 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             self._iniciar_vigilancia()
         if getattr(self, "_vig_proc", None) is not None and \
                 self._vig_proc.state() != QProcess.ProcessState.NotRunning:
+            self._js("revision_en_curso", True)
             self._js("procesos", self._lista_procesos())
             self._js("toast", "Ya hay una revisión en curso; espera a que termine", "accent")
             return
         self._vig_manual = True
+        self._js("revision_en_curso", True)
         self._js("toast", "Revisión iniciada con los formatos elegidos", "accent")
         self._vigilancia_tick()
 

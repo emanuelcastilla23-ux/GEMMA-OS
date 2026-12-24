@@ -1963,6 +1963,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       pendingDeleteRadicado = null;
       renderProcesos();
     },
+    revision_en_curso: function () {},
     historial: function (lista, activeId) {
       renderSidebarHistorial(lista || [], activeId !== undefined ? String(activeId || '') : activeSessionId);
     },
@@ -2711,10 +2712,20 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           l.forEach(function (p) { elegidos[p.radicado] = p.formato || 'auto'; });
         }
         var r = original.apply(this, arguments);
-        ocupado = false;
-        if (timerRev) { clearTimeout(timerRev); timerRev = null; }
         render();
         return r;
+      };
+    }
+    if (g) {
+      var originalRev = typeof g.revision_en_curso === 'function' ? g.revision_en_curso : null;
+      g.revision_en_curso = function (activo) {
+        ocupado = !!activo;
+        if (!ocupado && timerRev) {
+          clearTimeout(timerRev);
+          timerRev = null;
+        }
+        if (originalRev) originalRev.apply(this, arguments);
+        render();
       };
     }
     render();
