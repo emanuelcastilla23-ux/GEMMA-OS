@@ -9,8 +9,8 @@ import enrutador_intenciones as enrutador
 
 
 CASOS = (
-    ("Redacta un impulso procesal para Rita Petrona", "generar_memorial"),
-    ("Genera memorial de impulso para Rita Petrona", "generar_memorial"),
+    ("Redacta un impulso procesal para Ejemplo Demandante", "generar_memorial"),
+    ("Genera memorial de impulso para Ejemplo Demandante", "generar_memorial"),
     ("Prepara una demanda de alimentos para Ana", "generar_memorial"),
     ("Redacta recurso de reposición para este proceso", "generar_memorial"),
     ("Elabora contestación de demanda", "generar_memorial"),
@@ -24,7 +24,7 @@ CASOS = (
     ("¿Qué términos procesales tengo pendientes?", "terminos_rama"),
     ("Revisa los vencimientos del proceso", "terminos_rama"),
     ("Consulta el estado de mis procesos en Rama Judicial", "vigilancia_rama"),
-    ("Busca novedades de Rama Judicial para Rita Petrona", "vigilancia_rama"),
+    ("Busca novedades de Rama Judicial para Ejemplo Demandante", "vigilancia_rama"),
     ("Revisa publicaciones procesales de mis expedientes", "vigilancia_rama"),
     ("Regla permanente: responde con frases breves", "reglas_permanentes"),
     ("Guarda esta regla: no preguntes el radicado si está en memoria", "reglas_permanentes"),

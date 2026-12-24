@@ -41,7 +41,7 @@ class InterceptorRevisionRamaTests(unittest.TestCase):
 
     def test_explicaciones_de_procesos_no_disparan_rama_ni_repiten_informe(self):
         frases_explicacion = (
-            "Explícame el proceso de Rita Petrona",
+            "Explícame el proceso de Ejemplo Demandante",
             "¿De qué trata el proceso de alimentos de Ana?",
             "Analiza el estado del proceso y dime qué sigue",
             "¿Cómo va el proceso de Jorge?",
@@ -62,7 +62,7 @@ class InterceptorRevisionRamaTests(unittest.TestCase):
         ordenes = (
             "Consulta el estado de mis procesos en Rama Judicial",
             "Consulta el estado de los procesos en rama judicial",
-            "Busca novedades de Rama Judicial para Rita Petrona",
+            "Busca novedades de Rama Judicial para Ejemplo Demandante",
             "Revisa publicaciones procesales de mis expedientes",
             "Verifica publicaciones procesales",
             "Verifica publicaciones en vivo",

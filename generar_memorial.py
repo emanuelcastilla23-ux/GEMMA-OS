@@ -867,5 +867,5 @@ def interceptar_chat(texto):
     return "\n".join(datos)
 
 if __name__ == "__main__":
-    q = " ".join(sys.argv[1:]).strip() or "impulso procesal para rita petrona"
+    q = " ".join(sys.argv[1:]).strip() or "impulso procesal para ejemplo demandante"
     print(json.dumps(ejecutar_solicitud(q), ensure_ascii=False, indent=2))

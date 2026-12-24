@@ -39,6 +39,6 @@ Notas:
 ## Gestión de casos
 
 - **Ficha** por proceso (resumen, archivos, tareas, agenda) y pestaña **Agenda** con eventos, términos y tareas; exporta `.ics`.
-- Chat: «agenda audiencia el 15 de enero a las 9 en el caso de Ana Milena» o «tarea: presentar memorial, caso Rita Petrona, viernes».
+- Chat: «agenda audiencia el 15 de enero a las 9 en el caso de Ana Milena» o «tarea: presentar memorial, caso Ejemplo Demandante, viernes».
 - Datos en `~/Documentos/Asistente/` (cambiable con la variable `GEMMA_CASOS_DIR`). Nunca se versionan.
 - Selector **Modelo** de Antigravity: lista obtenida de `agy models`, con lista fija de respaldo.

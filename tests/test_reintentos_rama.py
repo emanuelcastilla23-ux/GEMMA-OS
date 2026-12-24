@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 import revisar_rama
 
-RAD_23 = "13001311000720230041100"
+RAD_23 = "11001311000120230000300"
 
 
 def _aislar_qt(entorno, directorio):
@@ -66,7 +66,7 @@ class _MockRetryHandler(BaseHTTPRequestHandler):
         base = f"http://127.0.0.1:{self.server.server_port}/search"
 
         if self.modo == "nombre_falla_despues_radicado":
-            if "Quintana" in q or "Izquierdo" in q:
+            if "Ejemplo" in q or "Ejemplo" in q:
                 self.send_response(503)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
@@ -74,7 +74,7 @@ class _MockRetryHandler(BaseHTTPRequestHandler):
                 return
             items = ""
             if RAD_23 in q:
-                items = f'<li class="list-group-item"><a href="{base}#rad">AUTO RADICADO</a> Radicado {RAD_23} JORGE QUINTANA el día 09 Dic 2026</li>'
+                items = f'<li class="list-group-item"><a href="{base}#rad">AUTO RADICADO</a> Radicado {RAD_23} CARLOS EJEMPLO el día 09 Dic 2026</li>'
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
@@ -82,7 +82,7 @@ class _MockRetryHandler(BaseHTTPRequestHandler):
             return
 
         if self.modo == "fallo_mitad_luego_ok":
-            if "2023-00411" in q:
+            if "2023-00003" in q:
                 if cur == 2:
                     self.__class__.cur2_hits += 1
                     if self.__class__.cur2_hits == 1:
@@ -94,19 +94,19 @@ class _MockRetryHandler(BaseHTTPRequestHandler):
                 if cur == 1:
                     items = (
                         f'<li class="list-group-item"><a href="{base}#r1">ESTADO 001 BOGOTA</a>'
-                        f' Proceso 2023-00411 PEDRO PEREZ JUZGADO 01 CIVIL DE BOGOTA el día 09 Dic 2026</li>'
+                        f' Proceso 2023-00003 PEDRO PEREZ JUZGADO 01 CIVIL DE BOGOTA el día 09 Dic 2026</li>'
                     )
-                    html = _pagina_html("Publicaciones", items, 3, next_href=f"{base}?q=%222023-00411%22&cur=2")
+                    html = _pagina_html("Publicaciones", items, 3, next_href=f"{base}?q=%222023-00003%22&cur=2")
                 elif cur == 2:
                     items = (
                         f'<li class="list-group-item"><a href="{base}#r2">ESTADO 002 CALI</a>'
-                        f' Proceso 2023-00411 MARIA LOPEZ JUZGADO 02 LABORAL DE CALI el día 09 Dic 2026</li>'
+                        f' Proceso 2023-00003 MARIA LOPEZ JUZGADO 02 LABORAL DE CALI el día 09 Dic 2026</li>'
                     )
-                    html = _pagina_html("Publicaciones", items, 3, next_href=f"{base}?q=%222023-00411%22&cur=3")
+                    html = _pagina_html("Publicaciones", items, 3, next_href=f"{base}?q=%222023-00003%22&cur=3")
                 else:
                     items = (
                         f'<li class="list-group-item"><a href="{base}#r3">ESTADO 903 CARTAGENA</a>'
-                        f' Proceso 2023-00411 JORGE QUINTANA JUZGADO 07 DE FAMILIA DE CARTAGENA el día 09 Dic 2026</li>'
+                        f' Proceso 2023-00003 CARLOS EJEMPLO JUZGADO 07 DE FAMILIA DE CARTAGENA el día 09 Dic 2026</li>'
                     )
                     html = _pagina_html("Publicaciones", items, 3)
             else:
@@ -121,10 +121,10 @@ class _MockRetryHandler(BaseHTTPRequestHandler):
             if RAD_23 in q:
                 items = (
                     f'<li class="list-group-item"><a href="{base}#l1">AUTO ADMISORIO LARGO</a>'
-                    f' Radicado {RAD_23} JORGE QUINTANA el día 09 Dic 2026</li>'
+                    f' Radicado {RAD_23} CARLOS EJEMPLO el día 09 Dic 2026</li>'
                 )
                 html = _pagina_html("Publicaciones", items, 1)
-            elif "2023-00411" in q:
+            elif "2023-00003" in q:
                 if cur == 2:
                     self.send_response(503)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -133,9 +133,9 @@ class _MockRetryHandler(BaseHTTPRequestHandler):
                     return
                 items = (
                     f'<li class="list-group-item"><a href="{base}#c1">ESTADO 001 BOGOTA</a>'
-                    f' Proceso 2023-00411 PEDRO PEREZ BOGOTA el día 09 Dic 2026</li>'
+                    f' Proceso 2023-00003 PEDRO PEREZ BOGOTA el día 09 Dic 2026</li>'
                 )
-                html = _pagina_html("Publicaciones", items, 2, next_href=f"{base}?q=%222023-00411%22&cur=2")
+                html = _pagina_html("Publicaciones", items, 2, next_href=f"{base}?q=%222023-00003%22&cur=2")
             else:
                 html = _pagina_html("Publicaciones", "", 0)
             self.send_response(200)
@@ -212,7 +212,7 @@ class ReintentosRamaTests(unittest.TestCase):
 import json, revisar_rama
 proc = {{
     "radicado": "{RAD_23}",
-    "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
+    "nombre": "CARLOS EJEMPLO",
     "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
     "formato": "corto",
 }}
@@ -235,7 +235,7 @@ print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
 import json, revisar_rama
 proc = {{
     "radicado": "{RAD_23}",
-    "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
+    "nombre": "CARLOS EJEMPLO",
     "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
     "formato": "auto",
 }}
@@ -253,7 +253,7 @@ print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
     def test_timeout_aislado_nombre_no_invalida_fases_de_radicado_en_auto(self):
         codigo = f"""
 import json, revisar_rama
-proc = {{"radicado":"{RAD_23}", "nombre":"JORGE LUIS QUINTANA IZQUIERDO", "despacho":"JUZGADO 07 DE FAMILIA DE CARTAGENA", "formato":"auto"}}
+proc = {{"radicado":"{RAD_23}", "nombre":"CARLOS EJEMPLO", "despacho":"JUZGADO 07 DE FAMILIA DE CARTAGENA", "formato":"auto"}}
 res = revisar_rama.consultar_todos([proc])
 print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
 """

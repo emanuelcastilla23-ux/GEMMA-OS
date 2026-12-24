@@ -25,7 +25,7 @@ import terminos_rama
 import vigilancia_rama
 
 
-RAD_23 = "13001311000720230041100"
+RAD_23 = "11001311000120230000300"
 
 # Archivos con datos vivos del consultorio: ningún test debe leerlos ni escribirlos.
 ARCHIVOS_VIVOS = (
@@ -166,7 +166,7 @@ class _MockPortalHandler(BaseHTTPRequestHandler):
                 if art == "1001":
                     html = (
                         "<html><body>"
-                        f'<a href="{base_ini}/documents/0411-2023AUTOFIJAFECHA.pdf">0411-2023AUTOFIJAFECHA.pdf</a>'
+                        f'<a href="{base_ini}/documents/0003-2023AUTOFIJAFECHA.pdf">0003-2023AUTOFIJAFECHA.pdf</a>'
                         "</body></html>"
                     )
                 else:
@@ -177,7 +177,7 @@ class _MockPortalHandler(BaseHTTPRequestHandler):
                 if cur_ini == 1:
                     html = f"""<!DOCTYPE html><html><body>
                     <div id="PublicacionesEfectosProcesalesPortletV2_INSTANCE_BIyXQFHVaYaq">
-                      <div>Despacho: 130013110007 - JUZGADO 007 DE FAMILIA DEL CIRCUITO DE CARTAGENA
+                      <div>Despacho: 110013110001 - JUZGADO 007 DE FAMILIA DEL CIRCUITO DE CARTAGENA
                         <span>Fecha de Publicación:</span> 2026-12-10
                         <a href="{base_ini}?{ns}jspPage=%2FMETA-INF%2Fresources%2Fdetail.jsp&amp;{ns}articleId=1001" title="Ver ESTADO 214 DE DICIEMBRE 11 DE 2026">Ver detalle</a>
                       </div>
@@ -186,7 +186,7 @@ class _MockPortalHandler(BaseHTTPRequestHandler):
                 else:
                     html = f"""<!DOCTYPE html><html><body>
                     <div id="PublicacionesEfectosProcesalesPortletV2_INSTANCE_BIyXQFHVaYaq">
-                      <div>Despacho: 130013110007 - JUZGADO 007 DE FAMILIA DEL CIRCUITO DE CARTAGENA
+                      <div>Despacho: 110013110001 - JUZGADO 007 DE FAMILIA DEL CIRCUITO DE CARTAGENA
                         <span>Fecha de Publicación:</span> 2026-11-20
                         <a href="{base_ini}?{ns}jspPage=%2FMETA-INF%2Fresources%2Fdetail.jsp&amp;{ns}articleId=1002" title="Ver ESTADO 200 DE NOVIEMBRE 20 DE 2026">Ver detalle</a>
                       </div>
@@ -199,16 +199,16 @@ class _MockPortalHandler(BaseHTTPRequestHandler):
             return
 
         if self.modo == "truncado":
-            if "2026-00570" in q and "130013110007" not in q:
+            if "2026-00001" in q and "110013103001" not in q:
                 items = (
                     f'<li class="list-group-item"><a href="{base}#t{cur}a">ESTADO {cur}A BOGOTA</a>'
-                    f' Radicado 11001310300120260057000 2026-00570 PEDRO PEREZ BOGOTA el día 04 Dic 2026</li>'
+                    f' Radicado 11001310300120260000100 2026-00001 PEDRO PEREZ BOGOTA el día 04 Dic 2026</li>'
                     f'<li class="list-group-item"><a href="{base}#t{cur}b">ESTADO {cur}B CALI</a>'
-                    f' Proceso 2026-00570 MARIA LOPEZ JUZGADO 02 CIVIL DE CALI el día 10 May 2026</li>'
+                    f' Proceso 2026-00001 MARIA LOPEZ JUZGADO 02 CIVIL DE CALI el día 10 May 2026</li>'
                     f'<li class="list-group-item"><a href="{base}#t{cur}c">ESTADO {cur}C MEDELLIN</a>'
-                    f' Proceso 2026-00570 CARLOS RUIZ JUZGADO 04 LABORAL DE MEDELLIN el día 23 Oct 2026</li>'
+                    f' Proceso 2026-00001 CARLOS RUIZ JUZGADO 04 LABORAL DE MEDELLIN el día 23 Oct 2026</li>'
                 )
-                html = _pagina_html("Publicaciones", items, 1028, next_href=f"{base}?q=%222026-00570%22&cur={cur + 1}")
+                html = _pagina_html("Publicaciones", items, 1028, next_href=f"{base}?q=%222026-00001%22&cur={cur + 1}")
             else:
                 html = _pagina_html("Publicaciones", "", 0)
             self.send_response(200)
@@ -218,23 +218,23 @@ class _MockPortalHandler(BaseHTTPRequestHandler):
             return
 
         if self.modo == "search_corte_fecha":
-            if "2026-00570" in q:
+            if "2026-00001" in q:
                 if cur == 1:
                     items = (
                         f'<li class="list-group-item"><a href="{base}#sf1">ESTADO 01 BOGOTA</a>'
-                        f' Proceso 2026-00570 OTRO JUZGADO BOGOTA el día 08 Dic 2026</li>'
+                        f' Proceso 2026-00001 OTRO JUZGADO BOGOTA el día 08 Dic 2026</li>'
                         f'<li class="list-group-item"><a href="{base}#sf2">ESTADO 02 CALI</a>'
-                        f' Proceso 2026-00570 OTRO JUZGADO CALI el día 02 Dic 2026</li>'
+                        f' Proceso 2026-00001 OTRO JUZGADO CALI el día 02 Dic 2026</li>'
                     )
-                    html = _pagina_html("Publicaciones", items, 500, next_href=f"{base}?q=%222026-00570%22&cur=2")
+                    html = _pagina_html("Publicaciones", items, 500, next_href=f"{base}?q=%222026-00001%22&cur=2")
                 else:
                     items = (
                         f'<li class="list-group-item"><a href="{base}#sf3">ESTADO 03 MEDELLIN</a>'
-                        f' Proceso 2026-00570 OTRO JUZGADO MEDELLIN el día 25 Nov 2026</li>'
+                        f' Proceso 2026-00001 OTRO JUZGADO MEDELLIN el día 25 Nov 2026</li>'
                         f'<li class="list-group-item"><a href="{base}#sf4">ESTADO 04 BOGOTA</a>'
-                        f' Proceso 2026-00570 OTRO JUZGADO BOGOTA el día 20 Nov 2026</li>'
+                        f' Proceso 2026-00001 OTRO JUZGADO BOGOTA el día 20 Nov 2026</li>'
                     )
-                    html = _pagina_html("Publicaciones", items, 500, next_href=f"{base}?q=%222026-00570%22&cur=3")
+                    html = _pagina_html("Publicaciones", items, 500, next_href=f"{base}?q=%222026-00001%22&cur=3")
             else:
                 html = _pagina_html("Publicaciones", "", 0)
             self.send_response(200)
@@ -244,18 +244,18 @@ class _MockPortalHandler(BaseHTTPRequestHandler):
             return
 
         if self.modo == "corto_paginas":
-            if "2023-00411" in q:
-                nxt = f"{base}?q=%222023-00411%22&cur={cur + 1}"
+            if "2023-00003" in q:
+                nxt = f"{base}?q=%222023-00003%22&cur={cur + 1}"
                 if cur <= 11:
                     items = (
                         f'<li class="list-group-item"><a href="{base}#cp{cur}">ESTADO {cur:03d} BOGOTA</a>'
-                        f' Proceso 2023-00411 PEDRO PEREZ JUZGADO 01 CIVIL DE BOGOTA el día 09 Dic 2026</li>'
+                        f' Proceso 2023-00003 PEDRO PEREZ JUZGADO 01 CIVIL DE BOGOTA el día 09 Dic 2026</li>'
                     )
                     html = _pagina_html("Publicaciones", items, 12, next_href=nxt)
                 elif cur == 12:
                     items = (
                         f'<li class="list-group-item"><a href="{base}#cp{cur}">ESTADO 912 CARTAGENA</a>'
-                        f' Proceso 2023-00411 JORGE QUINTANA JUZGADO 07 DE FAMILIA DE CARTAGENA el día 09 Dic 2026</li>'
+                        f' Proceso 2023-00003 CARLOS EJEMPLO JUZGADO 07 DE FAMILIA DE CARTAGENA el día 09 Dic 2026</li>'
                     )
                     html = _pagina_html("Publicaciones", items, 12, next_href=nxt)
                 else:
@@ -271,34 +271,34 @@ class _MockPortalHandler(BaseHTTPRequestHandler):
         if RAD_23 in q:
             items = (
                 f'<li class="list-group-item"><a href="{base}#old">AUTO ADMISORIO</a>'
-                f' Radicado {RAD_23} JORGE LUIS QUINTANA IZQUIERDO el día 10 Feb 2026</li>'
+                f' Radicado {RAD_23} CARLOS EJEMPLO el día 10 Feb 2026</li>'
             )
             html = _pagina_html("Publicaciones", items, 1)
-        elif "2023-00411" in q:
+        elif "2023-00003" in q:
             if cur == 1:
                 items = (
                     f'<li class="list-group-item"><a href="{base}#fp1">ESTADO 015 BOGOTA</a>'
-                    f' Radicado 11001310300120230041100 2023-00411 PEDRO PEREZ BOGOTA el día 09 Dic 2026</li>'
+                    f' Radicado 11001310300120230000300 2023-00003 PEDRO PEREZ BOGOTA el día 09 Dic 2026</li>'
                     f'<li class="list-group-item"><a href="{base}#fp2">ESTADO 016 CALI</a>'
-                    f' Proceso 2023-00411 JORGE MARTINEZ JUZGADO 02 LABORAL DE CALI el día 09 Dic 2026</li>'
+                    f' Proceso 2023-00003 JORGE MARTINEZ JUZGADO 02 LABORAL DE CALI el día 09 Dic 2026</li>'
                 )
-                html = _pagina_html("Publicaciones", items, 4, next_href=f"{base}?q=%222023-00411%22&cur=2")
+                html = _pagina_html("Publicaciones", items, 4, next_href=f"{base}?q=%222023-00003%22&cur=2")
             elif cur == 2:
                 items = (
                     f'<li class="list-group-item"><a href="{base}#fp3">ESTADO 017 MEDELLIN</a>'
-                    f' Proceso 2023-00411 CARLOS GOMEZ JUZGADO 04 CIVIL DE MEDELLIN el día 08 Dic 2026</li>'
+                    f' Proceso 2023-00003 CARLOS GOMEZ JUZGADO 04 CIVIL DE MEDELLIN el día 08 Dic 2026</li>'
                 )
-                html = _pagina_html("Publicaciones", items, 4, next_href=f"{base}?q=%222023-00411%22&cur=3")
+                html = _pagina_html("Publicaciones", items, 4, next_href=f"{base}?q=%222023-00003%22&cur=3")
             else:
                 items = (
                     f'<li class="list-group-item"><a href="{base}#real_p3">ESTADO 091 CARTAGENA</a>'
-                    f' Proceso 2023-00411 JORGE QUINTANA JUZGADO 07 DE FAMILIA DE CARTAGENA el día 09 Dic 2026</li>'
+                    f' Proceso 2023-00003 CARLOS EJEMPLO JUZGADO 07 DE FAMILIA DE CARTAGENA el día 09 Dic 2026</li>'
                 )
                 html = _pagina_html("Publicaciones", items, 4)
-        elif "quintana" in q.lower():
+        elif "ejemplo" in q.lower():
             items = (
                 f'<li class="list-group-item"><a href="{base}#nom_ok">AUTO FIJA FECHA AUDIENCIA</a>'
-                f' QUINTANA IZQUIERDO JORGE LUIS 2023-00411 JUZGADO 07 DE FAMILIA DE CARTAGENA el día 10 Dic 2026</li>'
+                f' EJEMPLO CARLOS 2023-00003 JUZGADO 07 DE FAMILIA DE CARTAGENA el día 10 Dic 2026</li>'
             )
             html = _pagina_html("Publicaciones", items, 1)
         else:
@@ -351,7 +351,7 @@ class VigilanciaEstadosPaginacionTests(unittest.TestCase):
 import json, revisar_rama
 proc = {{
     "radicado": "{RAD_23}",
-    "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
+    "nombre": "CARLOS EJEMPLO",
     "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
     "formato": "auto",
 }}
@@ -375,7 +375,7 @@ print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
 import json, revisar_rama
 proc = {{
     "radicado": "{RAD_23}",
-    "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
+    "nombre": "CARLOS EJEMPLO",
     "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
     "formato": "corto",
 }}
@@ -431,7 +431,7 @@ print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
 import json, revisar_rama
 proc = {{
     "radicado": "{RAD_23}",
-    "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
+    "nombre": "CARLOS EJEMPLO",
     "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
     "formato": "auto",
 }}
@@ -446,49 +446,49 @@ print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
     def test_filtrado_inteligente_corto_y_descargar_rama(self):
         proc = {
             "radicado": RAD_23,
-            "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
+            "nombre": "CARLOS EJEMPLO",
             "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
             "formato": "corto",
         }
         candidatos = [
-            {"titulo": "ESTADO CALI", "texto": "2023-00411 JORGE MARTINEZ JUZGADO 02 LABORAL DE CALI", "largo": False, "hits": 1},
-            {"titulo": "ESTADO BOGOTA", "texto": "11001310300120230041100 2023-00411 JORGE QUINTANA BOGOTA", "largo": False, "hits": 2},
-            {"titulo": "ESTADO CARTAGENA", "texto": "2023-00411 JORGE QUINTANA JUZGADO 07 DE FAMILIA DE CARTAGENA", "largo": False, "hits": 2},
+            {"titulo": "ESTADO CALI", "texto": "2023-00003 JORGE MARTINEZ JUZGADO 02 LABORAL DE CALI", "largo": False, "hits": 1},
+            {"titulo": "ESTADO BOGOTA", "texto": "11001310300120230000300 2023-00003 CARLOS EJEMPLO BOGOTA", "largo": False, "hits": 2},
+            {"titulo": "ESTADO CARTAGENA", "texto": "2023-00003 CARLOS EJEMPLO JUZGADO 07 DE FAMILIA DE CARTAGENA", "largo": False, "hits": 2},
         ]
         elegidos = revisar_rama.elegir_por_corto(candidatos, 4, "corto", proc=proc)
         self.assertEqual(["ESTADO CARTAGENA"], [e["titulo"] for e in elegidos])
 
         f_largo = descargar_rama.derivar_filtros(proc)
         self.assertEqual("2023", f_largo["anio"])
-        self.assertEqual("00411", f_largo["consecutivo"])
-        self.assertEqual("130013110007", f_largo["cod_despacho"])
+        self.assertEqual("00003", f_largo["consecutivo"])
+        self.assertEqual("110013110001", f_largo["cod_despacho"])
 
         f_corto = descargar_rama.derivar_filtros({
-            "radicado": "2023-00411",
-            "nombre": "JORGE QUINTANA",
+            "radicado": "2023-00003",
+            "nombre": "CARLOS EJEMPLO",
             "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
         })
         self.assertEqual("2023", f_corto["anio"])
-        self.assertEqual("00411", f_corto["consecutivo"])
+        self.assertEqual("00003", f_corto["consecutivo"])
         self.assertEqual("", f_corto["cod_despacho"])
         self.assertEqual("CARTAGENA", f_corto["muni"])
         self.assertEqual("FAMILIA", f_corto["esp"])
 
         texto_estado = (
-            "2023-00411 PEDRO PEREZ AUTO RECHAZA\n"
-            "2023-00411 JORGE LUIS QUINTANA IZQUIERDO AUTO FIJA FECHA\n"
+            "2023-00003 PEDRO PEREZ AUTO RECHAZA\n"
+            "2023-00003 CARLOS EJEMPLO AUTO FIJA FECHA\n"
         )
-        anot, fila = descargar_rama.extraer_pista_desde_estado(texto_estado, "2023-00411", "JORGE LUIS QUINTANA IZQUIERDO")
+        anot, fila = descargar_rama.extraer_pista_desde_estado(texto_estado, "2023-00003", "CARLOS EJEMPLO")
         self.assertIn("AUTO FIJA FECHA", anot)
-        self.assertIn("QUINTANA", fila)
+        self.assertIn("EJEMPLO", fila)
 
     def test_truncamiento_parcial_nunca_reporta_sin_novedades_silencioso(self):
-        rad_prob = "13001311000720260057000"
+        rad_prob = "11001310300120260000100"
         codigo = f"""
 import json, revisar_rama
 proc = {{
     "radicado": "{rad_prob}",
-    "nombre": "RITA PETRONA PUERTA PUELLO",
+    "nombre": "EJEMPLO DEMANDANTE",
     "despacho": "Juzgado 007 de Familia del Circuito de Cartagena",
     "desde": "2026-11-23",
     "formato": "corto",
@@ -514,7 +514,7 @@ print(json.dumps(res["{rad_prob}"], ensure_ascii=False))
                 json.dump({
                     "fecha_inicio_global": "2026-11-23",
                     "procesos": [{
-                        "nombre": "RITA PETRONA PUERTA PUELLO",
+                        "nombre": "EJEMPLO DEMANDANTE",
                         "radicado": rad_prob,
                         "despacho": "Juzgado 007 de Familia del Circuito de Cartagena",
                         "desde": "2026-11-23",
@@ -539,7 +539,7 @@ print(json.dumps(res["{rad_prob}"], ensure_ascii=False))
 import json, revisar_rama
 proc = {{
     "radicado": "{RAD_23}",
-    "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
+    "nombre": "CARLOS EJEMPLO",
     "despacho": "Juzgado 007 de Familia del Circuito de Cartagena",
     "desde": "2026-11-23",
     "formato": "corto",
@@ -555,15 +555,15 @@ print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
         self.assertTrue(datos_ini["metricas_fases"]["corto"]["corte_fecha_seguro"])
         self.assertNotIn(3, handler_ini.inicio_curs_vistos)
         titulos_ini = [it["titulo"] for it in datos_ini["items"]]
-        self.assertIn("0411-2023AUTOFIJAFECHA.pdf", titulos_ini)
+        self.assertIn("0003-2023AUTOFIJAFECHA.pdf", titulos_ini)
 
         # Subcaso B: /search ordenado descendentemente por fecha aplica corte seguro en pág. 2
-        rad_prob = "13001311000720260057000"
+        rad_prob = "11001310300120260000100"
         codigo_s = f"""
 import json, revisar_rama
 proc = {{
     "radicado": "{rad_prob}",
-    "nombre": "RITA PETRONA PUERTA PUELLO",
+    "nombre": "EJEMPLO DEMANDANTE",
     "despacho": "Juzgado 007 de Familia del Circuito de Cartagena",
     "desde": "2026-11-23",
     "formato": "corto",
@@ -654,10 +654,10 @@ print(vigilancia_rama.CARPETA_INFORMES)
             antes = _huellas(arena)
             self._correr_con_portal("normal", """
 import json, revisar_rama
-proc = {"radicado": "13001311000720230041100", "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
+proc = {"radicado": "11001311000120230000300", "nombre": "CARLOS EJEMPLO",
         "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA", "formato": "auto"}
 res = revisar_rama.consultar_todos([proc])
-print(json.dumps(res["13001311000720230041100"], ensure_ascii=False))
+print(json.dumps(res["11001311000120230000300"], ensure_ascii=False))
 """, env_extra={"GEMMA_TEST_SANDBOX": str(arena)})
             self.assertEqual(antes, _huellas(arena))
 

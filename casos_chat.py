@@ -1,7 +1,7 @@
 """Chat: crea eventos y tareas de un caso desde frases naturales.
 
   "agenda audiencia el 15 de enero a las 9 en el caso de Ana Milena"
-  "tarea: presentar memorial, caso Rita Petrona, viernes"
+  "tarea: presentar memorial, caso Ejemplo Demandante, viernes"
 
 Solo actúa con frases que empiezan por agenda/agendar/programar o tarea.
 Si falta la fecha, la hora es ambigua o el caso no es único, pregunta; no adivina.
@@ -156,7 +156,7 @@ def interceptar_chat(texto):
             return "Agendado: %s, %s (caso %s). Revísalo en la pestaña Agenda." % (titulo, _fmt(f, h), rad)
         titulo = _titulo(original, n, mt.end())
         if not titulo:
-            return "¿Cuál es la tarea? Ejemplo: «tarea: presentar memorial, caso Rita Petrona, viernes»."
+            return "¿Cuál es la tarea? Ejemplo: «tarea: presentar memorial, caso Ejemplo Demandante, viernes»."
         if falta:
             return falta
         f, err = _fecha(n)

@@ -18,9 +18,9 @@ import gestion_radicados
 import motor
 
 
-RADICADO_1 = "13001400300920230041100"
-RADICADO_2 = "13001400300920230041200"
-RADICADO_3 = "13001400300920230041300"
+RADICADO_1 = "11001400300120230000200"
+RADICADO_2 = "11001400300120230001200"
+RADICADO_3 = "11001400300120230001300"
 
 
 def _aislar_qt(entorno, directorio):
@@ -291,8 +291,8 @@ with tempfile.TemporaryDirectory() as d:
         json.dump({{
             "fecha_inicio_global": "2026-01-01",
             "procesos": [{{
-                "nombre": "JORGE LUIS QUINTANA IZQUIERDO",
-                "alias": "JORGE QUINTANA",
+                "nombre": "CARLOS EJEMPLO",
+                "alias": "CARLOS EJEMPLO",
                 "radicado": "{RADICADO_1}",
                 "despacho": "JUZGADO CIVIL MUNICIPAL",
                 "activo": True,

@@ -435,5 +435,5 @@ def interceptar_chat(texto):
     return "\n".join(datos)
 
 if __name__ == "__main__":
-    q = " ".join(sys.argv[1:]).strip() or "guion de audiencia inicial para rita petrona"
+    q = " ".join(sys.argv[1:]).strip() or "guion de audiencia inicial para ejemplo demandante"
     print(json.dumps(construir_guion(q), ensure_ascii=False, indent=2))

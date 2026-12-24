@@ -70,7 +70,7 @@ def test_consulta_sin_resultados_conserva_publicaciones_como_historicas(tmp_path
     ruta = tmp_path / "radicados.json"
     ruta.write_text(json.dumps({
         "procesos": [{
-            "radicado": "13001400301320260093200",
+            "radicado": "11001400300120260000400",
             "ultimas_publicaciones_visibles": [{
                 "fecha": "2026-11-20",
                 "archivo": "publicacion.pdf",
@@ -80,7 +80,7 @@ def test_consulta_sin_resultados_conserva_publicaciones_como_historicas(tmp_path
     }), encoding="utf-8")
 
     revisar_rama.aplicar_resultados_a_radicados(
-        {"13001400301320260093200": {
+        {"11001400300120260000400": {
             "estado": "ok_sin_resultados",
             "detalle": "Sin publicaciones",
             "items": [],
@@ -105,13 +105,13 @@ def test_extraer_metadatos_estado_pdf_pie_y_fecha_auto_separada():
     texto_estado = (
         "SECRETARIA JUZGADO SEPTIMO DE FAMILIA DE CARTAGENA- ESTADO No. 215-2026\n"
         "RAD | PROCESO | DEMANDANTE | DEMANDADO | FECHA AUTO | CUAD. | AUTO PDF | No.\n"
-        "0570-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | DICIEMB 11/2026 | PPAL | | 6\n"
+        "0001-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | DICIEMB 11/2026 | PPAL | | 6\n"
         "SE FIJA EL PRESENTE ESTADO No 215-2026, HOY 14 DE DICIEMBRE DE 2026 A LAS 8:00 A.M.\n"
         "DESFIJADO EL PRESENTE ESTADO No 215-2026, HOY 14 DE DICIEMBRE DE 2026 A LAS 5:00 P.M.\n"
     )
     meta = revisar_rama.extraer_metadatos_estado_pdf(
         texto_estado,
-        rad="13001311000720260057000",
+        rad="11001310300120260000100",
         nombre_doc="ESTADO_215.pdf",
     )
     assert meta["fecha_iso"] == "2026-12-14"
@@ -123,10 +123,10 @@ def test_extraer_metadatos_estado_pdf_pie_y_fecha_auto_separada():
 def test_extraer_metadatos_estado_pdf_respaldo_desfijado_y_mes_truncado():
     texto_estado = (
         "SECRETARIA JUZGADO SEPTIMO DE FAMILIA DE CARTAGENA - ESTADO No. 218-2026\n"
-        "0570-2026 | VERBAL | NOMBRE A | NOMBRE B | SEPTIEMB 03/2026 | PPAL | | 2\n"
+        "0001-2026 | VERBAL | NOMBRE A | NOMBRE B | SEPTIEMB 03/2026 | PPAL | | 2\n"
         "DESFIJADO EL PRESENTE ESTADO No 218-2026, HOY 04 DE SEPTIEMBRE DE 2026 A LAS 5:00 P.M.\n"
     )
-    meta = revisar_rama.extraer_metadatos_estado_pdf(texto_estado, rad="13001311000720260057000")
+    meta = revisar_rama.extraer_metadatos_estado_pdf(texto_estado, rad="11001310300120260000100")
     assert meta["fecha_iso"] == "2026-09-04"
     assert meta["numero_estado"] == "218-2026"
     assert meta["fecha_auto"] == "2026-09-03"
@@ -135,18 +135,18 @@ def test_extraer_metadatos_estado_pdf_respaldo_desfijado_y_mes_truncado():
 def test_extraer_metadatos_estado_pdf_sin_fecha_parseable_ni_fecha_invalida():
     texto_sin_pie = (
         "JUZGADO SEPTIMO DE FAMILIA DE CARTAGENA - ESTADO No. 219-2026\n"
-        "0570-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | DICIEMB 11/2026 | PPAL | | 6\n"
+        "0001-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | DICIEMB 11/2026 | PPAL | | 6\n"
     )
-    meta_sin = revisar_rama.extraer_metadatos_estado_pdf(texto_sin_pie, rad="13001311000720260057000")
+    meta_sin = revisar_rama.extraer_metadatos_estado_pdf(texto_sin_pie, rad="11001310300120260000100")
     assert meta_sin["fecha_iso"] == ""
     assert meta_sin["fecha_publicacion_conocida"] is False
     assert meta_sin["fecha_auto"] == "2026-12-11"
 
     texto_invalida = (
         "SE FIJA EL PRESENTE ESTADO No 220-2026, HOY 31 DE FEBRERO DE 2026 A LAS 8:00 A.M.\n"
-        "0570-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | FEB 30/2026 | PPAL | | 6\n"
+        "0001-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | FEB 30/2026 | PPAL | | 6\n"
     )
-    meta_inv = revisar_rama.extraer_metadatos_estado_pdf(texto_invalida, rad="13001311000720260057000")
+    meta_inv = revisar_rama.extraer_metadatos_estado_pdf(texto_invalida, rad="11001310300120260000100")
     assert meta_inv["fecha_iso"] == ""
     assert meta_inv["fecha_publicacion_conocida"] is False
     assert meta_inv["fecha_auto"] == ""
@@ -157,14 +157,14 @@ def test_aplicar_resultados_sin_fecha_guarda_fecha_detectada_y_estado(tmp_path):
     ruta = tmp_path / "radicados.json"
     ruta.write_text(json.dumps({
         "procesos": [{
-            "radicado": "13001311000720260057000",
+            "radicado": "11001310300120260000100",
             "nombre": "NOMBRE A CONTRA NOMBRE B",
             "despacho": "JUZGADO 007 DE FAMILIA DE CARTAGENA",
         }],
     }), encoding="utf-8")
 
     revisar_rama.aplicar_resultados_a_radicados(
-        {"13001311000720260057000": {
+        {"11001310300120260000100": {
             "estado": "ok_con_resultados",
             "detalle": "1 publicación",
             "items": [{
@@ -266,9 +266,9 @@ def test_consultar_corto_portal_acotado_lee_fecha_en_pie_de_pdf(monkeypatch):
     html_inicio = """
     <html><body>
       <div id="PublicacionesEfectosProcesalesPortletV2_INSTANCE_BIyXQFHVaYaq">
-        <select><option value="130013110007">JUZGADO 007 DE FAMILIA DE CARTAGENA</option></select>
+        <select><option value="110013103001">JUZGADO 007 DE FAMILIA DE CARTAGENA</option></select>
         <div>
-          Despacho: 130013110007 - JUZGADO 007 DE FAMILIA DE CARTAGENA
+          Despacho: 110013103001 - JUZGADO 007 DE FAMILIA DE CARTAGENA
           <a href="/web/publicaciones-procesales/inicio?detail.jsp&amp;id=1" title="Ver ESTADO 215">Ver detalle</a>
         </div>
       </div>
@@ -277,7 +277,7 @@ def test_consultar_corto_portal_acotado_lee_fecha_en_pie_de_pdf(monkeypatch):
     html_det = '<html><body><a href="/documents/ESTADO_215.pdf">ESTADO_215.pdf</a></body></html>'
     texto_pdf = (
         "SECRETARIA JUZGADO SEPTIMO DE FAMILIA DE CARTAGENA- ESTADO No. 215-2026\n"
-        "0570-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | DICIEMB 11/2026 | PPAL | | 6\n"
+        "0001-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | DICIEMB 11/2026 | PPAL | | 6\n"
         "SE FIJA EL PRESENTE ESTADO No 215-2026, HOY 14 DE DICIEMBRE DE 2026 A LAS 8:00 A.M.\n"
     )
 
@@ -294,7 +294,7 @@ def test_consultar_corto_portal_acotado_lee_fecha_en_pie_de_pdf(monkeypatch):
 
     res = revisar_rama.consultar_corto_portal_acotado(
         {
-            "radicado": "13001311000720260057000",
+            "radicado": "11001310300120260000100",
             "nombre": "NOMBRE A CONTRA NOMBRE B",
             "despacho": "JUZGADO 007 DE FAMILIA DE CARTAGENA",
         },
@@ -315,7 +315,7 @@ def test_descarga_sin_fecha_usa_rango_hacia_atras_desde_fecha_detectada(tmp_path
     ruta = tmp_path / "radicados.json"
     ruta.write_text(json.dumps({
         "procesos": [{
-            "radicado": "13001311000720260057000",
+            "radicado": "11001310300120260000100",
             "nombre": "NOMBRE A CONTRA NOMBRE B",
             "despacho": "JUZGADO 007 DE FAMILIA DE CARTAGENA",
             "historial_portal": [{
@@ -337,7 +337,7 @@ def test_descarga_sin_fecha_usa_rango_hacia_atras_desde_fecha_detectada(tmp_path
         return {"ok": True}
 
     monkeypatch.setattr(descargar_rama, "navegar_y_descargar_auto", fake_navegar)
-    res = descargar_rama.ejecutar_solicitud("Descarga el auto del radicado 13001311000720260057000")
+    res = descargar_rama.ejecutar_solicitud("Descarga el auto del radicado 11001310300120260000100")
     assert res["ok"] is True
     assert capturado["fecha_obj"] == ""
     assert capturado["fecha_detectada"] == "2026-12-16"
@@ -359,13 +359,13 @@ def test_descarga_mensaje_nuevo_conserva_estado_previo():
 
 def test_descarga_verifica_despacho_en_encabezado_estado():
     proc = {
-        "radicado": "13001311000720260057000",
+        "radicado": "11001310300120260000100",
         "nombre": "NOMBRE A CONTRA NOMBRE B",
         "despacho": "JUZGADO 007 DE FAMILIA DE CARTAGENA",
     }
     estado_ok = (
         "SECRETARIA JUZGADO SEPTIMO DE FAMILIA DE CARTAGENA- ESTADO No. 215-2026\n"
-        "0570-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | DICIEMB 11/2026 | PPAL | | 6\n"
+        "0001-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | DICIEMB 11/2026 | PPAL | | 6\n"
     )
     res_ok = descargar_rama.verificar_despacho_estado(estado_ok, proc)
     assert res_ok["ok"] is True
@@ -373,7 +373,7 @@ def test_descarga_verifica_despacho_en_encabezado_estado():
 
     estado_otro = (
         "SECRETARIA JUZGADO OCTAVO DE FAMILIA DE CARTAGENA- ESTADO No. 215-2026\n"
-        "0570-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | DICIEMB 11/2026 | PPAL | | 6\n"
+        "0001-2026 | ADJ. APOYO | NOMBRE A | NOMBRE B | DICIEMB 11/2026 | PPAL | | 6\n"
     )
     res_otro = descargar_rama.verificar_despacho_estado(estado_otro, proc)
     assert res_otro["ok"] is False
@@ -386,7 +386,7 @@ def test_publicacion_sin_fecha_entra_a_novedades_y_genera_notificacion_vigilanci
     ruta_rad.write_text(json.dumps({
         "fecha_inicio_global": "2026-12-01",
         "procesos": [{
-            "radicado": "13001311000720260057000",
+            "radicado": "11001310300120260000100",
             "nombre": "NOMBRE A CONTRA NOMBRE B",
             "despacho": "JUZGADO 007 DE FAMILIA DE CARTAGENA",
             "desde": "2026-12-01",
@@ -423,7 +423,7 @@ def test_publicacion_sin_fecha_entra_a_novedades_y_genera_notificacion_vigilanci
     def fake_script(nombre_script, args=None, timeout=240):
         if nombre_script == "revisar_rama.py":
             revisar_rama.aplicar_resultados_a_radicados(
-                {"13001311000720260057000": {
+                {"11001310300120260000100": {
                     "estado": "ok_con_resultados",
                     "detalle": "1 publicación",
                     "items": [{

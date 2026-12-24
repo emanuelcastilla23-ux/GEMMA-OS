@@ -639,8 +639,8 @@ def _cargar_procesos_demo() -> list[dict]:
 
     return [
         {
-            "radicado": "13001400300920230041100",
-            "nombre": "Jorge Luis Quintana Izquierdo",
+            "radicado": "11001400300120230000200",
+            "nombre": "Carlos Ejemplo",
             "juzgado": "Juzgado 009 Civil Municipal de Cartagena",
             "activo": True,
         },

@@ -42,7 +42,7 @@ class CacheYErroresRamaTests(unittest.TestCase):
                     "JUZGADO 01 CIVIL DE PRUEBA\n"
                     "ESTADO No. 010\n"
                     "2026-12-10\n"
-                    "13001311000720230041100 AUTO ADMITE DEMANDA"
+                    "11001311000120230000300 AUTO ADMITE DEMANDA"
                 ),
                 "ocr_pendiente": False,
             }
@@ -87,7 +87,7 @@ class CacheYErroresRamaTests(unittest.TestCase):
             pdf_bytes,
             nombre_doc="ESTADO_011.pdf",
             ruta_cache=self.ruta_cache,
-            lector_pdf=lambda _raw: "JUZGADO 01 CIVIL DE PRUEBA\nESTADO No. 011\n2026-12-11\n13001311000720230041100 AUTO",
+            lector_pdf=lambda _raw: "JUZGADO 01 CIVIL DE PRUEBA\nESTADO No. 011\n2026-12-11\n11001311000120230000300 AUTO",
         )
         self.assertFalse(hit)
         self.assertFalse(r.get("ocr_pendiente"))
@@ -144,7 +144,7 @@ class CacheYErroresRamaTests(unittest.TestCase):
 
         cache_portal = {"pdfs": {}}
         proc = {
-            "radicado": "13001311000720230041100",
+            "radicado": "11001311000120230000300",
             "nombre": "Proceso prueba",
             "despacho": "JUZGADO 01 CIVIL DE PRUEBA",
         }

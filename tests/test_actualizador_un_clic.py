@@ -64,7 +64,7 @@ def _sembrar_app_sin_git(base: Path, version="1.2.8"):
     # Datos vivos privados del usuario
     (base / ".env").write_text("ANTHROPIC_API_KEY=secreto_real_123\n", encoding="utf-8")
     (base / "radicados.json").write_text(
-        json.dumps({"fecha_inicio_global": "2026-11-23", "procesos": [{"radicado": "13001311000720260057000"}]}, ensure_ascii=False),
+        json.dumps({"fecha_inicio_global": "2026-11-23", "procesos": [{"radicado": "11001310300120260000100"}]}, ensure_ascii=False),
         encoding="utf-8",
     )
     (base / "terminos.json").write_text('{"terminos": [{"id": "t1"}]}\n', encoding="utf-8")
@@ -369,7 +369,7 @@ with tempfile.TemporaryDirectory() as d:
                 self.assertEqual("1.2.9", manif["identidad"]["version"])
 
                 self.assertEqual("ANTHROPIC_API_KEY=secreto_real_123\n", (app_dir / ".env").read_text(encoding="utf-8"))
-                self.assertIn("13001311000720260057000", (app_dir / "radicados.json").read_text(encoding="utf-8"))
+                self.assertIn("11001310300120260000100", (app_dir / "radicados.json").read_text(encoding="utf-8"))
                 self.assertIn('"t1"', (app_dir / "terminos.json").read_text(encoding="utf-8"))
                 self.assertIn("usar formato USB", (app_dir / "reglas_permanentes.json").read_text(encoding="utf-8"))
                 self.assertIn("Emanuel", (app_dir / "perfil_abogado.json").read_text(encoding="utf-8"))

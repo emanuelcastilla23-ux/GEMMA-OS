@@ -519,7 +519,7 @@ def registrar_proceso(texto):
     if not radicado:
         return (
             "Para registrar el expediente necesito el número de radicado completo de 23 dígitos.\n"
-            "Ejemplo: «Registra el radicado 13001311000720260057000 de Rita Petrona en el Juzgado 007 de Familia del Circuito de Cartagena»."
+            "Ejemplo: «Registra el radicado 11001310300120260000100 de Ejemplo Demandante en el Juzgado 007 de Familia del Circuito de Cartagena»."
         )
 
     if not nombre:

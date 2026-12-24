@@ -530,7 +530,7 @@ return {
           latency: "1 ms · sin LLM",
           output:
             "Para registrar el expediente necesito el número de radicado completo de 23 dígitos.\n" +
-            "Ejemplo: «agrega el radicado 13001311000720260057000 de Rita Petrona en el Juzgado 007 de Familia de Cartagena»."
+            "Ejemplo: «agrega el radicado 11001310300120260000100 de Ejemplo Demandante en el Juzgado 007 de Familia de Cartagena»."
         };
       }
       const rad = radMatch[1];
