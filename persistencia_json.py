@@ -72,6 +72,35 @@ def bloqueo_json(ruta: str | os.PathLike[str]):
                 plataforma.desbloquear(f_lock)
 
 
+def _podar_respaldos_corruptos(objetivo: str, max_respaldos: int = 5) -> None:
+    """Conserva como máximo los `max_respaldos` archivos .corrupt.*.bak más recientes."""
+    if max_respaldos < 1:
+        return
+    try:
+        carpeta = os.path.dirname(objetivo) or "."
+        prefijo = f"{os.path.basename(objetivo)}.corrupt."
+        candidatos = []
+        for nombre in os.listdir(carpeta):
+            if not (nombre.startswith(prefijo) and nombre.endswith(".bak")):
+                continue
+            ruta = os.path.join(carpeta, nombre)
+            if not os.path.isfile(ruta):
+                continue
+            try:
+                mtime = os.path.getmtime(ruta)
+            except OSError:
+                mtime = 0.0
+            candidatos.append((mtime, nombre, ruta))
+        candidatos.sort(key=lambda it: (it[0], it[1]), reverse=True)
+        for _, _, ruta_vieja in candidatos[max_respaldos:]:
+            try:
+                os.remove(ruta_vieja)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def _respaldar_archivo_corrupto(objetivo: str) -> str:
     ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     destino = f"{objetivo}.corrupt.{ts}.bak"
@@ -81,11 +110,13 @@ def _respaldar_archivo_corrupto(objetivo: str) -> str:
         contador += 1
     try:
         shutil.copy2(objetivo, destino)
+        _podar_respaldos_corruptos(objetivo, max_respaldos=5)
         return destino
     except OSError:
         try:
             with open(objetivo, "rb") as src, open(destino, "wb") as dst:
                 dst.write(src.read())
+            _podar_respaldos_corruptos(objetivo, max_respaldos=5)
             return destino
         except OSError:
             return ""

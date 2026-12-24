@@ -1529,10 +1529,16 @@ def main():
         _py_vig = plataforma.python_app()
         _vig = os.path.join(BASE, "vigia_ajedrez.py")
         if os.path.exists(_py_vig) and os.path.exists(_vig):
+            _log_vig = os.path.join(BASE, "vigia_ajedrez.log")
+            try:
+                if os.path.isfile(_log_vig) and os.path.getsize(_log_vig) > 2 * 1024 * 1024:
+                    os.replace(_log_vig, _log_vig + ".1")
+            except OSError:
+                pass
             subprocess.Popen(
                 [_py_vig, _vig, str(os.getpid())],
                 stdin=subprocess.DEVNULL,
-                stdout=open(os.path.join(BASE, "vigia_ajedrez.log"), "a", encoding="utf-8"),
+                stdout=open(_log_vig, "a", encoding="utf-8"),
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )

@@ -3599,10 +3599,71 @@ def consultar_todos(
     return res
 
 
+_OCR_PENDIENTES_TTL_DIAS = 14
+_OCR_PENDIENTES_MAX_BYTES = 50 * 1024 * 1024
+
+
+def _podar_ocr_pendientes(
+    carpeta,
+    proteger="",
+    ttl_dias=None,
+    max_bytes=None,
+):
+    """Elimina PDFs de ocr_pendientes con > ttl_dias y luego los más antiguos si supera max_bytes."""
+    try:
+        if ttl_dias is None:
+            ttl_dias = _OCR_PENDIENTES_TTL_DIAS
+        if max_bytes is None:
+            max_bytes = _OCR_PENDIENTES_MAX_BYTES
+        protegido = os.path.abspath(proteger) if proteger else ""
+        ahora = time.time()
+        ttl_seg = max(0, ttl_dias) * 86400
+        archivos = []
+        for nombre in os.listdir(carpeta):
+            if not nombre.lower().endswith(".pdf"):
+                continue
+            ruta = os.path.join(carpeta, nombre)
+            if not os.path.isfile(ruta):
+                continue
+            try:
+                st = os.stat(ruta)
+            except OSError:
+                continue
+            archivos.append((st.st_mtime, st.st_size, os.path.abspath(ruta)))
+
+        restantes = []
+        total = 0
+        for mtime, tam, ruta_abs in archivos:
+            if ruta_abs != protegido and ttl_seg > 0 and (ahora - mtime) > ttl_seg:
+                try:
+                    os.remove(ruta_abs)
+                    continue
+                except OSError:
+                    pass
+            restantes.append((mtime, tam, ruta_abs))
+            total += tam
+
+        if max_bytes > 0 and total > max_bytes:
+            restantes.sort(key=lambda it: (it[0], it[2]))
+            for mtime, tam, ruta_abs in restantes:
+                if total <= max_bytes:
+                    break
+                if ruta_abs == protegido:
+                    continue
+                try:
+                    os.remove(ruta_abs)
+                    total -= tam
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
 def _guardar_pdf_ocr_pendiente(raw_pdf):
     """Guarda un PDF pendiente de OCR en runtime/ocr_pendientes/<sha256>.pdf (solo hash, sin nombres de partes)."""
     if not raw_pdf:
         return ""
+    tmp = ""
     try:
         datos = bytes(raw_pdf)
         if not datos:
@@ -3616,9 +3677,18 @@ def _guardar_pdf_ocr_pendiente(raw_pdf):
             with open(tmp, "wb") as f_out:
                 f_out.write(datos)
             os.replace(tmp, destino)
+            tmp = ""
+        _podar_ocr_pendientes(carpeta, proteger=destino)
         return destino
     except Exception:
         return ""
+    finally:
+        if tmp:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
 
 
 def _sanitizar_pdfs_ocr_pendientes(items):

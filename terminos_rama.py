@@ -293,6 +293,34 @@ def analizar_documento_juzgado(texto, ejecutar=None, hoy=None, archivo=""):
 _ULTIMA_LECTURA_FALLIDA = False
 
 
+def _podar_respaldos_corruptos(ruta, max_respaldos=5):
+    """Conserva como máximo los `max_respaldos` archivos .corrupt.*.bak más recientes."""
+    try:
+        objetivo = os.path.abspath(str(ruta))
+        carpeta = os.path.dirname(objetivo) or "."
+        prefijo = f"{os.path.basename(objetivo)}.corrupt."
+        candidatos = []
+        for nombre in os.listdir(carpeta):
+            if not (nombre.startswith(prefijo) and nombre.endswith(".bak")):
+                continue
+            ruta_bak = os.path.join(carpeta, nombre)
+            if not os.path.isfile(ruta_bak):
+                continue
+            try:
+                mtime = os.path.getmtime(ruta_bak)
+            except OSError:
+                mtime = 0.0
+            candidatos.append((mtime, nombre, ruta_bak))
+        candidatos.sort(key=lambda it: (it[0], it[1]), reverse=True)
+        for _, _, ruta_vieja in candidatos[max_respaldos:]:
+            try:
+                os.remove(ruta_vieja)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def _respaldar_terminos_corrupto(ruta, contenido_crudo=None):
     """Crea respaldo con timestamp si el archivo existe y tiene contenido."""
     ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -305,6 +333,7 @@ def _respaldar_terminos_corrupto(ruta, contenido_crudo=None):
             return ""
         with open(destino, "wb") as dst:
             dst.write(contenido_crudo)
+        _podar_respaldos_corruptos(ruta, max_respaldos=5)
         return destino
     except Exception:
         return ""

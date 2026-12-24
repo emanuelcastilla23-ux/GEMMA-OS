@@ -20,4 +20,8 @@ fi
 
 LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/GemmaOS"
 mkdir -p "$LOG_DIR"
-exec "$PY" "$RAIZ/vigilancia_rama.py" --daemon >> "$LOG_DIR/vigilancia_rama.log" 2>&1
+LOG_FILE="$LOG_DIR/vigilancia_rama.log"
+if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 2097152 ]; then
+    mv -f "$LOG_FILE" "${LOG_FILE}.1" 2>/dev/null || true
+fi
+exec "$PY" "$RAIZ/vigilancia_rama.py" --daemon >> "$LOG_FILE" 2>&1
