@@ -22,8 +22,8 @@ import correo_cola
 import correo_credenciales as cred
 import email_schema
 
-GEMMA_ROOT = Path("/home/emanuel23/GEMMA-OS")
-AVATAR_ROOT = Path("/home/emanuel23/avatar")
+GEMMA_ROOT = Path(__file__).resolve().parents[1]
+AVATAR_ROOT = Path.home() / "avatar"
 
 MODULOS_R4B = (
     "correo_credenciales.py",
@@ -275,12 +275,14 @@ class ParidadR4BTests(unittest.TestCase):
     def _par(self, rel):
         return GEMMA_ROOT / rel, AVATAR_ROOT / rel
 
+    @unittest.skipIf(not AVATAR_ROOT.is_dir(), "Se requiere ~/avatar")
     def test_ambos_repositorios_presentes(self):
         if not (GEMMA_ROOT.is_dir() and AVATAR_ROOT.is_dir()):
             self.skipTest("Se requieren ambos repositorios GEMMA-OS y avatar")
         self.assertTrue(GEMMA_ROOT.is_dir())
         self.assertTrue(AVATAR_ROOT.is_dir())
 
+    @unittest.skipIf(not AVATAR_ROOT.is_dir(), "Se requiere ~/avatar")
     def test_paridad_binaria_modulos_r4b(self):
         if not (GEMMA_ROOT.is_dir() and AVATAR_ROOT.is_dir()):
             self.skipTest("Se requieren ambos repositorios GEMMA-OS y avatar")
@@ -290,6 +292,7 @@ class ParidadR4BTests(unittest.TestCase):
             self.assertTrue(p_a.is_file(), f"Falta en avatar: {rel}")
             self.assertEqual(_sha256(p_g), _sha256(p_a), f"Desincronizado: {rel}")
 
+    @unittest.skipIf(not AVATAR_ROOT.is_dir(), "Se requiere ~/avatar")
     def test_paridad_binaria_tests_nuevos_0b_a_r4b(self):
         if not (GEMMA_ROOT.is_dir() and AVATAR_ROOT.is_dir()):
             self.skipTest("Se requieren ambos repositorios GEMMA-OS y avatar")

@@ -102,9 +102,10 @@ def test_outlook_acepta_tenant_id_y_common(tmp_path):
 
 def test_gitignore_excluye_archivo_de_cuentas():
     base = Path(__file__).resolve().parents[1]
-    avatar = Path("/home/emanuel23/avatar")
+    avatar = Path.home() / "avatar"
+    raices = [base] + ([avatar] if avatar.is_dir() else [])
 
-    for raiz in (base, avatar):
+    for raiz in raices:
         reglas = (raiz / ".gitignore").read_text(encoding="utf-8").splitlines()
         assert "correo_cuentas.json" in reglas
 

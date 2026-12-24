@@ -40,5 +40,5 @@ A diferencia de chats web genéricos en la nube, GEMMA OS ejecuta clasificación
 
 ## Evidence on Hand
 
-- Código fuente real en `/home/emanuel23/GEMMA-OS/`: `enrutador_intenciones.py`, `motor.py`, `adjuntos.py`, `descargar_rama.py`, `vigilancia_rama.py`, `gestion_radicados.py`, `ui_editorial/temas_ui.py`, `ui_editorial/editorial_hud.py`, `ui_editorial/command_deck.py`, `ui_editorial/ventana.py`, `requirements.txt`, `.gitignore`, `instalar_windows.bat`, `instalar_mac.command`, `abrir.sh`.
+- Código fuente real en `~/GEMMA-OS/`: `enrutador_intenciones.py`, `motor.py`, `adjuntos.py`, `descargar_rama.py`, `vigilancia_rama.py`, `gestion_radicados.py`, `ui_editorial/temas_ui.py`, `ui_editorial/editorial_hud.py`, `ui_editorial/command_deck.py`, `ui_editorial/ventana.py`, `requirements.txt`, `.gitignore`, `instalar_windows.bat`, `instalar_mac.command`, `abrir.sh`.
 - Datos de demostración en consola y vistas previas: los ejemplos de radicados y autos serán sintéticos pero con estructura real de 23 dígitos de la Rama Judicial colombiana, claramente marcados como demostración interactiva.

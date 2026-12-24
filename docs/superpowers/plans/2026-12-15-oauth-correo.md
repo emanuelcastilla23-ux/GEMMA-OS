@@ -18,7 +18,7 @@
 - The private legal `.docx` template belongs only to `~/avatar`; never copy, reference, import, or modify it in `~/GEMMA-OS`.
 - Never print, log, or expose `client_secret`, `refresh_token`, `access_token`, or Apps Script token in console, UI, errors, or logs.
 - Create account JSON atomically with file mode `0600`; set its parent directory to `0700`; keep `correo_cuentas.json` ignored by Git.
-- Use `/home/emanuel23/GEMMA-OS/venv/bin/python` for every validation in both repositories.
+- Use `~/GEMMA-OS/venv/bin/python` for every validation in both repositories.
 - Keep corresponding source and test files byte-identical across repositories.
 - Preserve unrelated existing worktree changes; do not stage or commit unrelated files.
 
@@ -65,12 +65,12 @@ Add `pytest>=8,<10` to `requirements-test.txt`. Add tests using `tmp_path` for a
 
 - [ ] **Step 2: Install the test dependency in the required venv**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python -m pip install -r /home/emanuel23/GEMMA-OS/requirements-test.txt`
+Run: `~/GEMMA-OS/venv/bin/python -m pip install -r ~/GEMMA-OS/requirements-test.txt`
 Expected: pytest is installed in the GEMMA-OS venv; no runtime dependencies change.
 
 - [ ] **Step 3: Run the focused tests and verify expected failures**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python -m pytest /home/emanuel23/GEMMA-OS/tests/test_correo_oauth_r4c.py -q`
+Run: `~/GEMMA-OS/venv/bin/python -m pytest ~/GEMMA-OS/tests/test_correo_oauth_r4c.py -q`
 Expected: new contract tests fail because secure summary and atomic directory handling are not implemented.
 
 - [ ] **Step 4: Implement atomic, private account persistence**
@@ -83,7 +83,7 @@ In `correo_gmail.py`, preserve immediate sending without Apps Script. Keep the e
 
 - [ ] **Step 6: Run store and connector contract tests**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python -m pytest /home/emanuel23/GEMMA-OS/tests/test_correo_oauth_r4c.py /home/emanuel23/GEMMA-OS/tests/test_correo_credenciales_r4b.py -q`
+Run: `~/GEMMA-OS/venv/bin/python -m pytest ~/GEMMA-OS/tests/test_correo_oauth_r4c.py ~/GEMMA-OS/tests/test_correo_credenciales_r4b.py -q`
 Expected: new persistence and summary tests pass; existing credential tests remain green.
 
 ### Task 2: Local OAuth survey and callbacks
@@ -106,7 +106,7 @@ Add `tmp_path`/mock tests named `test_callback_exitoso_guarda_email_y_tokens`, `
 
 - [ ] **Step 2: Run the new OAuth tests and verify expected failures**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python -m pytest /home/emanuel23/GEMMA-OS/tests/test_correo_oauth_r4c.py -q`
+Run: `~/GEMMA-OS/venv/bin/python -m pytest ~/GEMMA-OS/tests/test_correo_oauth_r4c.py -q`
 Expected: callback helpers and server error handling are missing.
 
 - [ ] **Step 3: Implement OAuth URL generation and callback validation**
@@ -123,7 +123,7 @@ Open the survey URL only after successful bind. Convert port `8765` bind failure
 
 - [ ] **Step 6: Run OAuth and account tests**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python -m pytest /home/emanuel23/GEMMA-OS/tests/test_correo_oauth_r4c.py -q`
+Run: `~/GEMMA-OS/venv/bin/python -m pytest ~/GEMMA-OS/tests/test_correo_oauth_r4c.py -q`
 Expected: callback success/failure, tenant, port, permission, and redaction cases pass.
 
 ### Task 3: UI account refresh and Gmail scheduling guard
@@ -146,7 +146,7 @@ Add `tmp_path`/mock tests `test_resumen_refleja_recarga_y_no_secretos`, `test_gm
 
 - [ ] **Step 2: Run UI and Gmail tests and verify expected failures**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python -m pytest /home/emanuel23/GEMMA-OS/tests/test_correo_oauth_r4c.py -q`
+Run: `~/GEMMA-OS/venv/bin/python -m pytest ~/GEMMA-OS/tests/test_correo_oauth_r4c.py -q`
 Expected: missing UI actions, status rendering, and schedule guard cause failures.
 
 - [ ] **Step 3: Add account controls and sanitized status bridge**
@@ -163,7 +163,7 @@ Show a clear warning with actions to switch to immediate sending or open the acc
 
 - [ ] **Step 6: Run UI and connector tests**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python -m pytest /home/emanuel23/GEMMA-OS/tests/test_correo_oauth_r4c.py /home/emanuel23/GEMMA-OS/tests/test_correo_gmail_r4b.py -q`
+Run: `~/GEMMA-OS/venv/bin/python -m pytest ~/GEMMA-OS/tests/test_correo_oauth_r4c.py ~/GEMMA-OS/tests/test_correo_gmail_r4b.py -q`
 Expected: immediate Gmail works without Apps Script; scheduled Gmail is blocked with a clear message; UI tests reveal no secret.
 
 ### Task 4: Mirror, parity, and final verification
@@ -188,7 +188,7 @@ Add `vincular_correo.py`, `requirements-test.txt`, and `tests/test_correo_oauth_
 Run from each repository using the GEMMA-OS venv:
 
 ```bash
-/home/emanuel23/GEMMA-OS/venv/bin/python -m pytest tests/test_correo_oauth_r4c.py tests/test_correo_intencion_r4a.py tests/test_correo_asistente_r4a.py tests/test_correo_cola_r4a.py tests/test_email_schema_r4a.py tests/test_correo_credenciales_r4b.py tests/test_correo_gmail_r4b.py tests/test_correo_outlook_r4b.py tests/test_correo_cola_r4b.py tests/test_paridad_r4b.py -q
+~/GEMMA-OS/venv/bin/python -m pytest tests/test_correo_oauth_r4c.py tests/test_correo_intencion_r4a.py tests/test_correo_asistente_r4a.py tests/test_correo_cola_r4a.py tests/test_email_schema_r4a.py tests/test_correo_credenciales_r4b.py tests/test_correo_gmail_r4b.py tests/test_correo_outlook_r4b.py tests/test_correo_cola_r4b.py tests/test_paridad_r4b.py -q
 ```
 
 Expected: all selected tests pass in `~/GEMMA-OS` and `~/avatar`; parity test reports no mismatches.
@@ -198,7 +198,7 @@ Expected: all selected tests pass in `~/GEMMA-OS` and `~/avatar`; parity test re
 Run from each repository:
 
 ```bash
-/home/emanuel23/GEMMA-OS/venv/bin/python -m py_compile correo_credenciales.py correo_gmail.py vincular_correo.py ui_correo.py tests/test_correo_oauth_r4c.py tests/test_paridad_r4b.py
+~/GEMMA-OS/venv/bin/python -m py_compile correo_credenciales.py correo_gmail.py vincular_correo.py ui_correo.py tests/test_correo_oauth_r4c.py tests/test_paridad_r4b.py
 ```
 
 Expected: exit code `0` in both repositories.

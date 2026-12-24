@@ -264,11 +264,17 @@ def test_vigilancia_fondo_notifica_terminos_con_cooldown_y_emite_json(tmp_path, 
 
 
 def test_gemma_ui_sin_sesgo_utc_en_render_terminos():
-    for ruta_str in ("/home/emanuel23/GEMMA-OS/gemma_ui.html", "/home/emanuel23/avatar/gemma_ui.html"):
-        contenido = Path(ruta_str).read_text(encoding="utf-8")
+    gemma_ui_path = Path(__file__).resolve().parents[1] / "gemma_ui.html"
+    avatar_ui_path = Path.home() / "avatar" / "gemma_ui.html"
+    rutas = [gemma_ui_path]
+    if avatar_ui_path.is_file():
+        rutas.append(avatar_ui_path)
+    for ruta in rutas:
+        contenido = ruta.read_text(encoding="utf-8")
         inicio = contenido.index("function renderTerminos()")
         bloque = contenido[inicio:inicio + 1800]
-        assert "toISOString()" not in bloque, f"Sesgo UTC detectado en {ruta_str}"
+        assert "toISOString()" not in bloque, f"Sesgo UTC detectado en {ruta}"
         assert "t.semaforo==='vencido'" in bloque
-    avatar_ui = Path("/home/emanuel23/avatar/gemma_ui.html").read_text(encoding="utf-8")
-    assert "OFICIAL" in avatar_ui
+    if avatar_ui_path.is_file():
+        avatar_ui = avatar_ui_path.read_text(encoding="utf-8")
+        assert "OFICIAL" in avatar_ui

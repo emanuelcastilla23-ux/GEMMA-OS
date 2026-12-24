@@ -7,8 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-GEMMA_ROOT = Path("/home/emanuel23/GEMMA-OS")
-AVATAR_ROOT = Path("/home/emanuel23/avatar")
+GEMMA_ROOT = Path(__file__).resolve().parents[1]
+AVATAR_ROOT = Path.home() / "avatar"
 
 MODULOS_PARIDAD_EXACTA = (
     # R3
@@ -79,6 +79,7 @@ def _sha256(path: Path) -> str:
 
 
 class ParidadR3Tests(unittest.TestCase):
+    @unittest.skipIf(not AVATAR_ROOT.is_dir(), "Se requiere ~/avatar")
     def test_paridad_binaria_modulos_core_0b_r1_r2_y_r3(self):
         if not (GEMMA_ROOT.is_dir() and AVATAR_ROOT.is_dir()):
             self.skipTest("Se requieren ambos repositorios GEMMA-OS y avatar")
@@ -89,6 +90,7 @@ class ParidadR3Tests(unittest.TestCase):
             self.assertTrue(p_a.is_file(), f"Falta en avatar: {rel}")
             self.assertEqual(_sha256(p_g), _sha256(p_a), f"Desincronizado: {rel}")
 
+    @unittest.skipIf(not AVATAR_ROOT.is_dir(), "Se requiere ~/avatar")
     def test_paridad_binaria_todos_los_tests_nuevos_0b_r1_r2_y_r3(self):
         if not (GEMMA_ROOT.is_dir() and AVATAR_ROOT.is_dir()):
             self.skipTest("Se requieren ambos repositorios GEMMA-OS y avatar")

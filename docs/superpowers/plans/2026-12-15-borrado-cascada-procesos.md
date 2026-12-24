@@ -18,7 +18,7 @@
 - Never print, log, or version `client_secret`, `refresh_token`, `access_token`, or `correo_cuentas.json`.
 - Preserve existing local edits in both repositories.
 - Keep behavior and regression tests in parity across `~/GEMMA-OS` and `~/avatar`.
-- Use `/home/emanuel23/GEMMA-OS/venv/bin/python` for every validation in both repositories.
+- Use `~/GEMMA-OS/venv/bin/python` for every validation in both repositories.
 - JSON writes use a temporary file and `os.replace`; SQLite deletions use one transaction; folder deletion happens only after commit.
 - Reject non-digit radicados after allowing spaces and hyphens for normalization; reject path separators, dot segments, and symlinks.
 - Reconciliation never deletes orphaned folders.
@@ -68,7 +68,7 @@ Change `test_json_oficial_tiene_estructura_y_registros_validos` in `test_estabil
 
 - [ ] **Step 3: Run the new tests and confirm they fail**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python -m unittest discover -s /home/emanuel23/GEMMA-OS/tests -p test_borrado_definitivo.py`
+Run: `~/GEMMA-OS/venv/bin/python -m unittest discover -s ~/GEMMA-OS/tests -p test_borrado_definitivo.py`
 
 Expected: FAIL because the cascade and strict empty-active filtering do not exist yet; no test accesses paths outside its temporary directory.
 
@@ -112,7 +112,7 @@ Implement `reconciliar_procesos_activos()` from active process IDs in `radicados
 
 - [ ] **Step 6: Run the cascade regressions**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python -m unittest discover -s /home/emanuel23/GEMMA-OS/tests -p test_borrado_definitivo.py`
+Run: `~/GEMMA-OS/venv/bin/python -m unittest discover -s ~/GEMMA-OS/tests -p test_borrado_definitivo.py`
 
 Expected: PASS with all synthetic layers removed, other process data preserved, unsafe paths rejected, partial results reported, and orphan folders retained.
 
@@ -137,7 +137,7 @@ Apply the active-radicado set to terms, events, and tasks. Remove the current fa
 
 - [ ] **Step 3: Run orphan-view regressions**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python /home/emanuel23/GEMMA-OS/tests/test_borrado_definitivo.py`
+Run: `~/GEMMA-OS/venv/bin/python ~/GEMMA-OS/tests/test_borrado_definitivo.py`
 
 Expected: PASS; zero active processes exposes no orphan alerts or agenda entries, and reconciliation leaves orphan folders untouched.
 
@@ -174,7 +174,7 @@ Update the selector confirmation copy to state the permanent scope. After confir
 
 - [ ] **Step 5: Run the focused UI and confirmation tests**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python /home/emanuel23/GEMMA-OS/tests/test_borrado_definitivo.py`
+Run: `~/GEMMA-OS/venv/bin/python ~/GEMMA-OS/tests/test_borrado_definitivo.py`
 
 Expected: PASS; request-only chat never deletes, confirmed UI/chat uses the cascade service, and counts/panels refresh from backend state.
 
@@ -213,7 +213,7 @@ Implement the Task 3–4 contracts in avatar's corresponding modules and `gemma_
 
 - [ ] **Step 4: Run avatar regressions with the GEMMA-OS interpreter**
 
-Run: `/home/emanuel23/GEMMA-OS/venv/bin/python -m unittest discover -s /home/emanuel23/avatar/tests -p test_borrado_definitivo.py`
+Run: `~/GEMMA-OS/venv/bin/python -m unittest discover -s ~/avatar/tests -p test_borrado_definitivo.py`
 
 Expected: PASS with the same assertions as GEMMA-OS; no avatar-specific interpreter or live path is used.
 
@@ -237,13 +237,13 @@ Expected: All pass; every test uses temporary files or synthetic fixtures, inclu
 
 - [ ] **Step 2: Run the same targeted regression modules in avatar**
 
-Use `/home/emanuel23/GEMMA-OS/venv/bin/python` and avatar's test directory; never use avatar's venv. Run the same listed modules, including avatar's converted `test_estabilidad_oficial.py`.
+Use `~/GEMMA-OS/venv/bin/python` and avatar's test directory; never use avatar's venv. Run the same listed modules, including avatar's converted `test_estabilidad_oficial.py`.
 
 Expected: All pass with matching behavior.
 
 - [ ] **Step 3: Compile every modified Python file in both repositories**
 
-Run `/home/emanuel23/GEMMA-OS/venv/bin/python -m py_compile` on `gestion_radicados.py`, `casos.py`, `terminos_rama.py`, `cpnu_cache.py`, `vigilancia_rama.py`, `ui_html.py`, the applicable selector file, `tests/test_borrado_definitivo.py`, `tests/test_estabilidad_oficial.py`, and `tests/test_paridad_borrado_definitivo.py` under each repository root.
+Run `~/GEMMA-OS/venv/bin/python -m py_compile` on `gestion_radicados.py`, `casos.py`, `terminos_rama.py`, `cpnu_cache.py`, `vigilancia_rama.py`, `ui_html.py`, the applicable selector file, `tests/test_borrado_definitivo.py`, `tests/test_estabilidad_oficial.py`, and `tests/test_paridad_borrado_definitivo.py` under each repository root.
 
 Expected: Exit code 0 for both sets.
 

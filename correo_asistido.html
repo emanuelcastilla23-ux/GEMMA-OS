@@ -854,7 +854,7 @@
           id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
           name: f.name,
           size: f.size,
-          path: `/home/emanuel23/Documentos/${f.name}`,
+          path: f.path || f.name,
         });
       });
       renderAttachments();
