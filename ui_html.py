@@ -904,6 +904,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
         ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
         ajustes.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+        try:
+            ajustes.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
+        except Exception:
+            pass
         pagina.setBackgroundColor(QColor("#0F1117"))
         web.setAcceptDrops(False)
         self._web = web
@@ -1786,6 +1790,19 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 pass
         proc.start(sys.executable, [os.path.join(BASE, "vigilancia_fondo.py")])
 
+    def _notificar_sonido_revision(self, con_novedades=False):
+        try:
+            if getattr(self, "_web_ok", False):
+                self._js("revision_terminada", bool(con_novedades))
+                return
+        except Exception:
+            pass
+        try:
+            from PySide6.QtWidgets import QApplication
+            QApplication.beep()
+        except Exception:
+            pass
+
     def _notificar_escritorio_async(self, titulo, cuerpo):
         """Dispara notificación de escritorio sin bloquear el hilo de Qt."""
         import threading
@@ -1878,6 +1895,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 else:
                     msg_ok = "Revisión terminada: portal verificado sin novedades nuevas"
                 self._js("toast", msg_ok, "active")
+                if callable(getattr(self, "_notificar_sonido_revision", None)):
+                    self._notificar_sonido_revision(False)
+                else:
+                    self._js("revision_terminada", False)
                 self._notificar_escritorio_async("Rama Judicial", msg_ok)
             return
         ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1903,6 +1924,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         self._js("revision_en_curso", False)
         self._js("procesos", self._lista_procesos())
         self._js("toast", "Novedad: %s" % hallazgos[0].get("nombre", "proceso"), "active")
+        if callable(getattr(self, "_notificar_sonido_revision", None)):
+            self._notificar_sonido_revision(True)
+        else:
+            self._js("revision_terminada", True)
 
     def _guardar_formatos(self, mapa):
         import gestion_radicados as g

@@ -1664,9 +1664,21 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadli
             for tj in tarjetas_pag:
                 if desde and tj["fecha"] and tj["fecha"] < desde:
                     continue
-                if not es_despacho_exacto and tj["despacho"]:
+                if tj.get("despacho"):
                     dn = _norm(tj["despacho"])
-                    if _tiene_conflicto_despacho(dn, re.sub(r"\D", "", dn), perfil):
+                    dd = re.sub(r"\D", "", dn)
+                    rad_dig_obj = re.sub(r"\D", "", str(rad or ""))
+                    cods_obj = [c for c in (filtros.get("cods_despacho") or []) if c]
+                    cod12_obj = rad_dig_obj[:12] if len(rad_dig_obj) >= 12 else (cods_obj[0] if len(cods_obj) == 1 else "")
+                    cods_en_tj = re.findall(r"(?<!\d)(?:\d[\s\-]?){12,23}(?!\d)", dn)
+                    conflicto_cod12 = False
+                    if cod12_obj:
+                        for mc in cods_en_tj:
+                            dc = re.sub(r"\D", "", mc)
+                            if len(dc) >= 12 and dc[:12] != cod12_obj:
+                                conflicto_cod12 = True
+                                break
+                    if conflicto_cod12 or _tiene_conflicto_despacho(dn, dd, perfil):
                         continue
                 if tj["detail_url"] not in vistas_det:
                     vistas_det.add(tj["detail_url"])
@@ -3112,7 +3124,7 @@ def fusionar_resultados_despacho(resultados, por_radicado, errores_por_radicado=
 
 
 class _PuenteCortoAsync(QObject):
-    terminado = Signal(int, int, object)
+    terminado = Signal(int, int, str, object)
 
 
 def consultar_todos(
@@ -3282,6 +3294,7 @@ def consultar_todos(
 
     def cerrar_proceso(st, avanzar_cola=True):
         liberar_semaforo_slot(st)
+        st["async_tok"] = int(st.get("async_tok", 0) or 0) + 1
         proc_actual = st["proc"]
         if proc_actual is None:
             st["activo"] = False
@@ -3484,11 +3497,18 @@ def consultar_todos(
             q = frase_apellidos(proc_actual)
         iniciar_consulta_search(st, q, es_rescate=False)
 
-    def _al_terminar_corto_async(slot_id, tok_async, res_acotado):
+    def _al_terminar_corto_async(slot_id, tok_async, rad_esperado, res_acotado):
         if estado_global["listo"] or slot_id < 0 or slot_id >= len(slots):
             return
         st = slots[slot_id]
-        if not st.get("activo") or st.get("async_tok") != tok_async or st.get("proc") is None:
+        if not st.get("activo") or st.get("proc") is None:
+            return
+        rad_actual = str(st["proc"].get("radicado") or "").strip()
+        if (
+            st.get("async_tok") != tok_async
+            or str(rad_esperado or "").strip() != rad_actual
+            or fase_actual(st) != "corto"
+        ):
             return
         if isinstance(res_acotado, dict) and res_acotado.get("soportado") and res_acotado.get("ok"):
             if "corto" not in st["fases_verificadas"]:
@@ -3577,6 +3597,7 @@ def consultar_todos(
             st["async_tok"] += 1
             tok_async = st["async_tok"]
             sid = st["slot_id"]
+            rad_esperado = str(proc_actual.get("radicado") or "").strip()
             dl_proc = st.get("deadline_proceso")
 
             def _tarea_corto():
@@ -3593,7 +3614,7 @@ def consultar_todos(
                         "portal_caido": _es_fallo_red_o_timeout(exc),
                         "error": str(exc),
                     }
-                puente_async.terminado.emit(sid, tok_async, r)
+                puente_async.terminado.emit(sid, tok_async, rad_esperado, r)
 
             executor.submit(_tarea_corto)
             return
@@ -3602,6 +3623,7 @@ def consultar_todos(
 
     def iniciar_radicado(st):
         liberar_semaforo_slot(st)
+        st["async_tok"] = int(st.get("async_tok", 0) or 0) + 1
         if estado_global["listo"] or estado_global["cola_idx"] >= len(procesos):
             st["activo"] = False
             st["proc"] = None
@@ -4222,8 +4244,31 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                 if isinstance(h, dict) and h.get("fecha_detectada")
             }
             hallados_norm = []
+            rad_dest_dig = re.sub(r"\D", "", str(rad or ""))
+            cod12_dest = rad_dest_dig[:12] if len(rad_dest_dig) >= 12 else ""
+            perfil_dest = perfil_despacho(p)
             for item in hallados[:8]:
                 item_copy = dict(item)
+                rad_item_dig = re.sub(r"\D", "", str(item_copy.get("radicado") or ""))
+                if rad_dest_dig and rad_item_dig:
+                    if len(rad_dest_dig) >= 23 and len(rad_item_dig) >= 23 and rad_item_dig[:23] != rad_dest_dig[:23]:
+                        continue
+                    if cod12_dest and len(rad_item_dig) >= 12 and rad_item_dig[:12] != cod12_dest:
+                        continue
+                if item_copy.get("despacho"):
+                    dn_item = _norm(item_copy["despacho"])
+                    dd_item = re.sub(r"\D", "", dn_item)
+                    if cod12_dest:
+                        conflicto_cod_item = False
+                        for mc in re.findall(r"(?<!\d)(?:\d[\s\-]?){12,23}(?!\d)", dn_item):
+                            dc = re.sub(r"\D", "", mc)
+                            if len(dc) >= 12 and dc[:12] != cod12_dest:
+                                conflicto_cod_item = True
+                                break
+                        if conflicto_cod_item:
+                            continue
+                    if _tiene_conflicto_despacho(dn_item, dd_item, perfil_dest):
+                        continue
                 fecha_val = _validar_fecha_iso(item_copy.get("fecha_iso") or "")
                 fecha_conocida = bool(fecha_val)
                 titulo_item = item_copy.get("titulo") or ""

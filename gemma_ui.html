@@ -1990,6 +1990,9 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       renderProcesos();
     },
     revision_en_curso: function () {},
+    revision_terminada: function (conNovedades) {
+      try { if (typeof SoundFX !== 'undefined' && SoundFX && typeof SoundFX.done === 'function') SoundFX.done(!!conNovedades); } catch (e) {}
+    },
     historial: function (lista, activeId) {
       renderSidebarHistorial(lista || [], activeId !== undefined ? String(activeId || '') : activeSessionId);
     },
@@ -2834,6 +2837,17 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     return {
       nav: function () { pop(240, 520, 0.036, 0.22); },
       send: function () { pop(340, 620, 0.032, 0.18, 0); pop(460, 820, 0.038, 0.15, 0.045); },
+      done: function (conNovedades) {
+        if (!on || vol <= 0.01) return;
+        if (conNovedades) {
+          pop(523.25, 523.25, 0.12, 0.13, 0);
+          pop(659.25, 659.25, 0.14, 0.12, 0.08);
+          pop(783.99, 783.99, 0.26, 0.11, 0.17);
+        } else {
+          pop(523.25, 523.25, 0.14, 0.10, 0);
+          pop(659.25, 659.25, 0.22, 0.09, 0.09);
+        }
+      },
       set: function (o, v) { on = o; vol = v; }
     };
   })();
@@ -2927,11 +2941,14 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           rowAl.setAttribute('data-act', radAl);
           var leftAl = mkAct('div', 'min-w-0 flex-1');
           var topAl = mkAct('div', 'flex items-center gap-1.5 flex-wrap');
-          var semRaw = String(al.semaforo_detalle || al.semaforo || '').trim();
+          var semObj = (al.semaforo_detalle && typeof al.semaforo_detalle === 'object') ? al.semaforo_detalle : null;
+          var semRaw = String(semObj ? (semObj.etiqueta || semObj.texto || '') : (al.semaforo_detalle || (typeof al.semaforo === 'string' ? al.semaforo : ''))).trim();
           if (semRaw) {
-            var semLow = semRaw.toLowerCase();
-            var semColor = semLow.indexOf('vencid') !== -1 || semLow === 'rojo' ? 'var(--danger)' : (semLow === 'amarillo' ? 'var(--accent)' : 'var(--text-secondary)');
-            topAl.appendChild(mkAct('span', 'text-[10px] font-semibold px-1.5 py-0.5 rounded', 'color: ' + semColor + '; border: 1px solid var(--border-hairline); background-color: var(--bg-card);', semRaw));
+            var semNivel = String((semObj && semObj.nivel) || semRaw).toLowerCase();
+            var semColor = semNivel.indexOf('vencid') !== -1 || semNivel === 'rojo' ? 'var(--danger)' : (semNivel === 'amarillo' ? 'var(--accent)' : 'var(--text-secondary)');
+            var semEl = mkAct('span', 'text-[10px] font-semibold px-1.5 py-0.5 rounded', 'color: ' + semColor + '; border: 1px solid var(--border-hairline); background-color: var(--bg-card);');
+            semEl.innerHTML = esc(semRaw);
+            topAl.appendChild(semEl);
           }
           topAl.appendChild(mkAct('span', 'text-[11.5px] truncate', 'color: var(--text-primary);', al.proceso || formatRadicado(radAl)));
           leftAl.appendChild(topAl);
