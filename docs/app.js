@@ -3,7 +3,7 @@
 
   const REPO_SLUG = "emanuelcastilla23-ux/GEMMA-OS";
   const DEFAULT_VERSION = "1.3.4";
-  // Notas v1.3.4: cero publicaciones sin verificar despacho; purga registros antiguos sin confirmación de juzgado y avisa si el radicado no aparece en el estado al descargar.
+  // Notas v1.3.4: las tarjetas de procesos muestran de forma consistente el número de estado publicado (formatos Estado N°, No. o numeración previa).
   const GITHUB_API_HEADERS = {
     Accept: "application/vnd.github+json"
   };

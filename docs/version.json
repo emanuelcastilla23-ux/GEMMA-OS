@@ -1,3 +1,4 @@
 {
-  "version": "1.3.4"
+  "version": "1.3.4",
+  "notas": "Las tarjetas de procesos ahora muestran de forma consistente el número de estado publicado (incluso cuando el despacho usa formatos como Estado N°, No. o numeración previa)."
 }
