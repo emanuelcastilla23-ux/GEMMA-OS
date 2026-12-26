@@ -35,7 +35,7 @@ UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Themis/1.0"}
 CATALOGO = [
     ("constitucion_politica_1991", "Constitución Política de Colombia de 1991"),
     ("codigo_sustantivo_trabajo", "Código Sustantivo del Trabajo (CST)"),
-    ("codigo_procedimiento_laboral", "Código Procesal del Trabajo y de la Seguridad Social (CPTSS)"),
+    ("codigo_procedimiento_laboral", "Código Procesal del Trabajo y de la Seguridad Social (CPTSS), Decreto-Ley 2158 de 1948"),
     ("codigo_civil", "Código Civil (CC)"),
     ("codigo_comercio", "Código de Comercio"),
     ("ley_1564_2012", "Código General del Proceso (CGP), Ley 1564 de 2012"),
@@ -44,6 +44,7 @@ CATALOGO = [
     ("ley_0906_2004", "Código de Procedimiento Penal, Ley 906 de 2004"),
     ("ley_1098_2006", "Código de la Infancia y la Adolescencia, Ley 1098 de 2006"),
     ("ley_2220_2022", "Estatuto de Conciliación, Ley 2220 de 2022"),
+    ("ley_2213_2022", "Ley 2213 de 2022 (vigencia permanente TIC en actuaciones judiciales)"),
     ("ley_0789_2002", "Ley 789 de 2002 (reforma laboral)"),
     ("ley_0050_1990", "Ley 50 de 1990 (reforma laboral y cesantías)"),
     ("ley_0100_1993", "Ley 100 de 1993 (seguridad social)"),

@@ -21,13 +21,15 @@ _RE_JUR = re.compile(
     r"constituci|demanda|contrato|laboral|\bpenal|\bcivil\b|familia|recurso|norma|jur[ií]dic|legal|"
     r"abogad|\bjuez|fiscal\b|notari|tributari|administrativ|cpaca|\bcgp\b|\bcpc\b|despido|herencia|divorcio|"
     r"themis|\bauto\b|providencia|\bestado\b|traslado|ejecutoria|notificaci|t[eé]rmino|vencimiento|"
-    r"apelaci|reposici|nulidad|excepci|embargo|medida\s+cautelar|audiencia|memorial|impulso|subsanaci|"
-    r"radicado|expediente|conciliaci|prescripci|caducidad|desistimiento|sucesi[oó]n|alimentos",
+    r"apelaci|reposici|s[uú]plica|recurso\s+de\s+queja|nulidad|excepci|embargo|medida\s+cautelar|audiencia|memorial|impulso|subsanaci|"
+    r"radicado|expediente|conciliaci|prescripci|caducidad|desistimiento|sucesi[oó]n|alimentos|\bcptss\b|\bsirna\b|poder\s+especial",
     re.I,
 )
 _CODIGOS_ARCHIVO = (
-    (re.compile(r"\bcgp\b|ley\s*1564|c[oó]digo\s+general\s+del\s+proceso", re.I), "ley_1564_2012"),
+    (re.compile(r"\bcgp\b|ley\s*1564|c[oó]digo\s+general\s+del\s+proceso|excepciones?\s+previas?|recurso\s+de\s+queja|apelaci[oó]n|reposici[oó]n|s[uú]plica|poder\s+especial|juramento\s+estimatorio", re.I), "ley_1564_2012"),
+    (re.compile(r"\bley\s*2213\b|decreto\s*806|mensaje\s+de\s+datos|canal\s+digital|\bsirna\b|env[ií]o\s+simult[aá]neo|poder\s+especial", re.I), "ley_2213_2022"),
     (re.compile(r"\bcpaca\b|ley\s*1437", re.I), "ley_1437_2011"),
+    (re.compile(r"\bcptss\b|c[oó]digo\s+procesal\s+del\s+trabajo|procedimiento\s+laboral|decreto[\s-]*ley\s*2158", re.I), "codigo_procedimiento_laboral"),
     (re.compile(r"\bcst\b|c[oó]digo\s+sustantivo\s+del\s+trabajo|laboral|despido|liquidaci", re.I), "codigo_sustantivo_trabajo"),
     (re.compile(r"c[oó]digo\s+civil|\bcc\b", re.I), "codigo_civil"),
     (re.compile(r"c[oó]digo\s+de\s+comercio", re.I), "codigo_comercio"),
@@ -35,6 +37,14 @@ _CODIGOS_ARCHIVO = (
     (re.compile(r"procedimiento\s+penal|ley\s*906", re.I), "ley_0906_2004"),
     (re.compile(r"conciliaci|ley\s*2220", re.I), "ley_2220_2022"),
     (re.compile(r"constituci|tutela", re.I), "constitucion_politica_1991"),
+)
+_PISTAS_ARTICULO = (
+    (re.compile(r"excepciones?\s+previas?", re.I), ("100",)),
+    (re.compile(r"recurso\s+de\s+queja|\bqueja\b", re.I), ("352", "353", "78")),
+    (re.compile(r"\bapelaci[oó]n\b|reparos\s+concretos", re.I), ("322", "320")),
+    (re.compile(r"\breposici[oó]n\b", re.I), ("318",)),
+    (re.compile(r"\bs[uú]plica\b", re.I), ("331",)),
+    (re.compile(r"poder\s+especial", re.I), ("74", "5")),
 )
 _RE_ART = re.compile(r"\bart(?:[ií]culo|\.)\s*(\d{1,4})\b", re.I)
 _cache = {"firma": None, "chunks": [], "df": {}}
@@ -148,6 +158,10 @@ def buscar(consulta, top=TOP):
     N = len(chunks)
     q = set(_tokens(consulta))
     arts = set(_RE_ART.findall(consulta or ""))
+    arts_pista = set()
+    for rx_p, nums in _PISTAS_ARTICULO:
+        if rx_p.search(consulta or ""):
+            arts_pista.update(nums)
     codigos_preferidos = {slug for rx, slug in _CODIGOS_ARCHIVO if rx.search(consulta or "")}
     res = []
     for c in chunks:
@@ -155,7 +169,7 @@ def buscar(consulta, top=TOP):
         for t in q:
             if t in c["tf"]:
                 s += (c["tf"][t] / (c["n"] ** 0.5)) * math.log(1 + N / (1 + df.get(t, 0)))
-        if s <= 0 and not arts:
+        if s <= 0 and not arts and not arts_pista:
             continue
         if codigos_preferidos and any(slug in c["fuente_norm"] for slug in codigos_preferidos):
             s = s * 1.45 + 0.4
@@ -163,6 +177,10 @@ def buscar(consulta, top=TOP):
             for num in arts:
                 if re.search(rf"\bart(?:iculo|\.)\s*{re.escape(num)}\b", c["texto_norm"]):
                     s += 6.0
+        if arts_pista and (not codigos_preferidos or any(slug in c["fuente_norm"] for slug in codigos_preferidos)):
+            for num in arts_pista:
+                if re.search(rf"\bart(?:iculo|\.)\s*{re.escape(num)}\b", c["texto_norm"]):
+                    s += 3.0
         if s > 0:
             res.append((s, c))
     res.sort(key=lambda x: x[0], reverse=True)
@@ -301,3 +319,17 @@ def contexto(texto, forzar=False):
     except Exception as exc:
         _log_error("contexto", exc)
         return ""
+
+
+def auditar_salida(texto, tipo_escrito=None, sentencias_verificadas=None):
+    """Adjunta alertas breves de rigor jurídico solo cuando se detectan riesgos."""
+    try:
+        import auditor_memorial
+        return auditor_memorial.adjuntar_alertas_rigor(
+            texto,
+            tipo_escrito=tipo_escrito,
+            sentencias_verificadas=sentencias_verificadas,
+        )
+    except Exception as exc:
+        _log_error("auditar_salida", exc)
+        return texto

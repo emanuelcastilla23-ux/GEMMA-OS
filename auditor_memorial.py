@@ -256,6 +256,303 @@ def _verificar_anexos_en_disco(items_anexos):
     return encontrados, faltantes
 
 
+_RE_CTX_HISTORICO = re.compile(
+    r"\b(derogad[oa]s?|antigu[oa]s?|anterior(?:es)?|antes|reemplazad[oa]s?|sustituid[oa]s?|"
+    r"abrogad[oa]s?|antecedente(?:s)?|extint[oa]s?|hoy\s+(?:cgp|cpaca|ley\s+1564|ley\s+1437)|"
+    r"bajo\s+el\s+imperio|vigencia\s+anterior|no\s+vigente|sin\s+vigencia)\b"
+)
+_RE_CTX_ADOPCION_806 = re.compile(
+    r"\b(ley\s*2213|adoptad[oa]|permanente|permanencia|incorporad[oa])\b"
+)
+_RE_CTX_VERIFICACION = re.compile(
+    r"\b(por\s+verificar|verificar\s+(?:numero|cita|sentencia|vigencia)|sin\s+verificar|"
+    r"no\s+verificad[oa]|pendiente\s+de\s+verificacion|revisar\s+cita|sujeta\s+a\s+verificacion)\b"
+)
+
+_RE_SENTENCIA_CONST = re.compile(
+    r"\b(SU|C|T)\s*[-–]?\s*(\d{1,4})\s*(?:[-/]|\s+de\s+)\s*(\d{2,4})\b",
+    re.I,
+)
+_RE_SENTENCIA_ALTAS = re.compile(
+    r"\b(?:(SC|SL|SP)\s*[-–]?\s*(\d{1,5})\s*[-/]\s*(\d{2,4})|"
+    r"CE\s*[-–]?\s*(?:SUJ\s*[-–]?\s*\d+|(?:S\d|SEC(?:CION)?\.?\s*[IVX1-5]+)\s*[-–]?\s*\d+|\d{4,6})(?:\s*[-/]\s*\d{2,4})?)\b",
+    re.I,
+)
+
+
+def _norm_id_sentencia(texto):
+    """Normaliza un identificador de sentencia para cruce determinista."""
+    s = _norm(texto).upper()
+    m = _RE_SENTENCIA_CONST.search(s)
+    if m:
+        tipo, num, anio = m.group(1).upper(), int(m.group(2)), int(m.group(3))
+        if anio < 100:
+            anio += 1900 if anio >= 90 else 2000
+        return f"{tipo}-{num:03d}-{anio % 100:02d}"
+    return re.sub(r"[^A-Z0-9]+", "", s)
+
+
+def _cargar_sentencias_verificadas():
+    """Lee identificadores de sentencias presentes en la base local de Themis (sin red)."""
+    ids = set()
+    try:
+        import themis
+        carpeta = os.path.join(themis.BASE_DIR, "sentencias")
+        if os.path.isdir(carpeta):
+            for fn in os.listdir(carpeta):
+                base = os.path.splitext(fn)[0]
+                if base:
+                    ids.add(_norm_id_sentencia(base))
+    except Exception:
+        pass
+    return ids
+
+
+def _detectar_tipo_escrito(t_norm, tipo_escrito=None):
+    if tipo_escrito:
+        tp = _norm(tipo_escrito)
+        if "poder" in tp:
+            return "poder"
+        if "queja" in tp:
+            return "queja"
+        if "apel" in tp:
+            return "apelacion"
+        if "suplic" in tp:
+            return "suplica"
+        if "repos" in tp:
+            return "reposicion"
+        if "excep" in tp or "contest" in tp:
+            return "excepciones"
+        if "demand" in tp:
+            return "demanda"
+        if "recurs" in tp:
+            return "recurso"
+        return tp
+
+    if re.search(r"\b(poder especial|confiero poder|otorgo poder|conferir poder|apoderado especial)\b", t_norm):
+        if not re.search(r"\b(demanda\s+(?:ejecutiva|verbal|declarativa|laboral)|recurso de (?:queja|apelacion|reposicion|suplica))\b", t_norm):
+            return "poder"
+    if re.search(r"\brecurso de queja\b", t_norm):
+        return "queja"
+    if re.search(r"\b(recurso de apelacion|reparos concretos)\b", t_norm):
+        return "apelacion"
+    if re.search(r"\brecurso de suplica\b", t_norm):
+        return "suplica"
+    if re.search(r"\brecurso de reposicion\b", t_norm):
+        return "reposicion"
+    if re.search(r"\b(excepciones previas|excepciones de merito|contestacion de la demanda|propongo excepciones)\b", t_norm):
+        return "excepciones"
+    if re.search(r"\b(demanda\s+(?:ejecutiva|verbal|declarativa|laboral|de alimentos|judicial|ordinaria|nulidad)|presento demanda|formulo demanda|pretensiones)\b", t_norm):
+        return "demanda"
+    return "general"
+
+
+def _en_ventana(t_norm, start, end, regex, izq=90, der=70):
+    ventana = t_norm[max(0, start - izq):min(len(t_norm), end + der)]
+    return bool(regex.search(ventana))
+
+
+def auditar_rigor_juridico(texto, tipo_escrito=None, sentencias_verificadas=None):
+    """Validador determinista de rigor normativo y checklist procesal colombiano."""
+    texto = texto or ""
+    t = _norm(texto)
+    tipo = _detectar_tipo_escrito(t, tipo_escrito)
+
+    verificadas = (
+        {_norm_id_sentencia(s) for s in sentencias_verificadas if s}
+        if sentencias_verificadas is not None
+        else _cargar_sentencias_verificadas()
+    )
+
+    normas_derogadas = []
+    sentencias_no_verificadas = []
+    checklist_faltantes = []
+    checklist_cumplidos = []
+
+    # a) Normas derogadas citadas como vigentes
+    for m in re.finditer(r"\b(?:codigo de procedimiento civil|c\.?\s*p\.?\s*c\.?|decreto\s*(?:ley\s*)?1400\s+de\s+1970)\b", t):
+        if not _en_ventana(t, m.start(), m.end(), _RE_CTX_HISTORICO):
+            msg = "Norma derogada: se cita el CPC / Decreto 1400 de 1970 como vigente; hoy rige el CGP (Ley 1564 de 2012)."
+            if msg not in normas_derogadas:
+                normas_derogadas.append(msg)
+            break
+
+    for m in re.finditer(r"\b(?:codigo contencioso administrativo|c\.?\s*c\.?\s*a\.?|decreto\s*(?:ley\s*)?0?1\s+de\s+1984)\b", t):
+        if not _en_ventana(t, m.start(), m.end(), _RE_CTX_HISTORICO):
+            msg = "Norma derogada: se cita el CCA / Decreto 01 de 1984 como vigente; hoy rige el CPACA (Ley 1437 de 2011)."
+            if msg not in normas_derogadas:
+                normas_derogadas.append(msg)
+            break
+
+    for m in re.finditer(r"\bdecreto\s*(?:legislativo\s*)?806\s+de\s+2020\b", t):
+        if not (
+            _en_ventana(t, m.start(), m.end(), _RE_CTX_HISTORICO)
+            or _en_ventana(t, m.start(), m.end(), _RE_CTX_ADOPCION_806, izq=120, der=120)
+        ):
+            msg = "Vigencia desactualizada: se cita el Decreto 806 de 2020 sin referir su adopción permanente en la Ley 2213 de 2022."
+            if msg not in normas_derogadas:
+                normas_derogadas.append(msg)
+            break
+
+    # b) Citas jurisprudenciales no verificadas
+    citas_vistas = set()
+    for rx in (_RE_SENTENCIA_CONST, _RE_SENTENCIA_ALTAS):
+        for m in rx.finditer(texto):
+            raw = m.group(0).strip()
+            clave = _norm_id_sentencia(raw)
+            if not clave or clave in citas_vistas:
+                continue
+            citas_vistas.add(clave)
+            if clave in verificadas:
+                checklist_cumplidos.append(f"Cita jurisprudencial verificada en base local: {raw}.")
+                continue
+            if _en_ventana(t, m.start(), m.end(), _RE_CTX_VERIFICACION, izq=70, der=90):
+                continue
+            sentencias_no_verificadas.append(
+                f"Cita jurisprudencial no verificada: '{raw}' no figura en la base local verificada; confirmar número, año y vigencia antes de radicar."
+            )
+
+    # c) Checklist por tipo de escrito procesal colombiano
+    if tipo == "demanda":
+        tiene_hechos = bool(re.search(r"\b(hechos|supuestos facticos)\b", t))
+        tiene_pret = bool(re.search(r"\b(pretensiones|peticiones|solicito)\b", t))
+        tiene_pruebas = bool(re.search(r"\b(pruebas|documentales|testimoniales)\b", t))
+        tiene_fund = bool(re.search(r"\b(fundamentos de derecho|razones de derecho|art\.?\s*82|articulo 82|art\.?\s*162|articulo 162)\b", t))
+        if tiene_hechos and tiene_pret and tiene_pruebas and tiene_fund:
+            checklist_cumplidos.append("Checklist demanda: estructura básica (art. 82 CGP / art. 162 CPACA) presente.")
+        else:
+            faltan = []
+            if not tiene_hechos:
+                faltan.append("hechos")
+            if not tiene_pret:
+                faltan.append("pretensiones")
+            if not tiene_pruebas:
+                faltan.append("pruebas")
+            if not tiene_fund:
+                faltan.append("fundamentos de derecho")
+            checklist_faltantes.append(
+                f"Checklist demanda (art. 82 CGP / art. 162 CPACA): falta {', '.join(faltan)}."
+            )
+
+        if re.search(r"\b(competencia|cuantia|minima cuantia|menor cuantia|mayor cuantia)\b", t):
+            checklist_cumplidos.append("Checklist demanda: competencia/cuantía determinada.")
+        else:
+            checklist_faltantes.append("Checklist demanda: falta determinar competencia y/o cuantía (art. 82 num. 9 CGP).")
+
+        reclama_perjuicios = bool(re.search(r"\b(indemnizacion|perjuicios|dano emergente|lucro cesante|frutos|mejoras|compensacion)\b", t))
+        if re.search(r"\b(juramento estimatorio|art\.?\s*206|articulo 206)\b", t):
+            checklist_cumplidos.append("Checklist demanda: juramento estimatorio (art. 206 CGP) incluido.")
+        elif reclama_perjuicios:
+            checklist_faltantes.append("Checklist demanda: se reclaman perjuicios/indemnización sin juramento estimatorio discriminado (art. 206 CGP).")
+
+        pide_cautelar = bool(re.search(r"\b(medida cautelar|embargo|secuestro|inscripcion de la demanda)\b", t))
+        if pide_cautelar or re.search(r"\b(envio simultaneo|simultaneamente|art\.?\s*6\b.*2213|constancia de envio)\b", t):
+            checklist_cumplidos.append("Checklist demanda: canal digital / envío simultáneo atendido (art. 6 Ley 2213/2022).")
+        else:
+            checklist_faltantes.append("Checklist demanda: falta acreditar canal digital y envío simultáneo al demandado (art. 6 Ley 2213/2022) o justificar medidas cautelares.")
+
+    elif tipo == "excepciones":
+        tiene_previas = bool(re.search(r"\bexcepcion(?:es)?\s+previa(?:s)?\b", t))
+        tiene_merito = bool(re.search(r"\bexcepcion(?:es)?\s+de\s+(?:merito|fondo)\b", t))
+        es_contestacion = bool(re.search(r"\bcontestacion\b", t))
+        escrito_separado = bool(re.search(r"\b(escrito separado|cuaderno separado|memorial separado|por separado)\b", t))
+
+        if es_contestacion:
+            if re.search(r"\b(hechos|pretensiones|me opongo|admito|niego|no me consta)\b", t):
+                checklist_cumplidos.append("Checklist contestación: pronunciamiento sobre hechos y/o pretensiones presente.")
+            else:
+                checklist_faltantes.append("Checklist contestación: falta pronunciamiento expreso sobre hechos y pretensiones.")
+
+        if tiene_previas and tiene_merito and not escrito_separado:
+            checklist_faltantes.append(
+                "Checklist excepciones (art. 100 CGP): se mezclan excepciones previas y de mérito en un mismo escrito; deben tramitarse en escrito separado."
+            )
+        elif tiene_previas and escrito_separado:
+            checklist_cumplidos.append("Checklist excepciones: trámite en escrito separado observado (art. 100 CGP).")
+
+        if tiene_previas and not re.search(r"\b(art\.?\s*100|articulo 100)\b", t):
+            checklist_faltantes.append("Checklist excepciones previas: conviene citar la causal taxativa del art. 100 CGP.")
+
+    elif tipo == "reposicion":
+        if re.search(r"\b(art\.?\s*318|articulo 318)\b", t) and re.search(r"\b(oportunidad|en termino|dentro del termino|sustentacion|reponer|revocar|razones)\b", t):
+            checklist_cumplidos.append("Checklist reposición: técnica y oportunidad (art. 318 CGP) presentes.")
+        else:
+            checklist_faltantes.append("Checklist reposición: verificar cita, oportunidad y sustentación conforme al art. 318 CGP.")
+
+    elif tipo == "apelacion":
+        tiene_322 = bool(re.search(r"\b(art\.?\s*322|articulo 322)\b", t))
+        tiene_reparos = bool(re.search(r"\b(reparo(?:s)?\s+concreto(?:s)?|sustentacion|inconformidad|cargo(?:s)?)\b", t))
+        if tiene_322 and tiene_reparos:
+            checklist_cumplidos.append("Checklist apelación: reparos concretos y técnica (art. 322 CGP) presentes.")
+        else:
+            checklist_faltantes.append("Checklist apelación: incluir reparos concretos y oportunidad conforme al art. 322 CGP.")
+
+    elif tipo == "queja":
+        tiene_norma_q = bool(re.search(r"\b(art(?:s|iculos?)?\.?\s*352\s*(?:y|a|-|–|,)\s*353|articulo\s*352|articulo\s*353|art\.?\s*78\s*(?:del\s*)?cpaca|articulo\s*78)\b", t))
+        tiene_sust_q = bool(re.search(r"\b(reposicion|deneg[oa]|neg[oa]|improcedencia|reproduccion|copia|providencia|oportunidad|termino|subsidio)\b", t))
+        if tiene_norma_q and tiene_sust_q:
+            checklist_cumplidos.append("Checklist recurso de queja: sustento y trámite (arts. 352–353 CGP / art. 78 CPACA) presentes.")
+        else:
+            checklist_faltantes.append("Checklist recurso de queja: citar y acreditar trámite de arts. 352–353 CGP (o art. 78 CPACA) y la denegación del recurso previo.")
+
+    elif tipo == "suplica":
+        if re.search(r"\b(art\.?\s*331|articulo 331)\b", t) and re.search(r"\b(oportunidad|termino|sustentacion|sala|razones|inconformidad)\b", t):
+            checklist_cumplidos.append("Checklist recurso de súplica: técnica y oportunidad (art. 331 CGP) presentes.")
+        else:
+            checklist_faltantes.append("Checklist recurso de súplica: verificar procedencia, oportunidad y sustentación conforme al art. 331 CGP.")
+
+    elif tipo == "poder":
+        tiene_asunto = bool(re.search(r"\b(asunto|proceso|para que|inicie|represente|demanda|radicado|juzgado|art\.?\s*74|articulo 74)\b", t))
+        tiene_facultades = bool(re.search(r"\b(facultad(?:es)?|recibir|conciliar|transigir|desistir|sustituir|renunciar|recurrir|art\.?\s*77)\b", t))
+        es_mensaje_datos = bool(re.search(r"\b(ley\s*2213|mensaje de datos|art\.?\s*5\b|sin presentacion personal|no requiere presentacion personal)\b", t))
+        tiene_correo = bool(re.search(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", texto))
+        tiene_sirna = bool(re.search(r"\b(sirna|registro nacional de abogados)\b", t))
+
+        if tiene_asunto:
+            checklist_cumplidos.append("Checklist poder especial: determinación del asunto (art. 74 CGP) presente.")
+        else:
+            checklist_faltantes.append("Checklist poder especial (art. 74 CGP): falta determinar claramente el asunto/proceso.")
+
+        if tiene_facultades:
+            checklist_cumplidos.append("Checklist poder especial: facultades expresas indicadas.")
+        else:
+            checklist_faltantes.append("Checklist poder especial (art. 74 CGP): falta indicar las facultades expresas conferidas.")
+
+        if es_mensaje_datos:
+            if tiene_correo and tiene_sirna:
+                checklist_cumplidos.append("Checklist poder especial: correo electrónico inscrito en SIRNA (art. 5 Ley 2213/2022) presente.")
+            else:
+                checklist_faltantes.append(
+                    "Checklist poder especial (art. 5 Ley 2213/2022): falta indicar el correo electrónico del apoderado inscrito en el SIRNA."
+                )
+
+    alertas = normas_derogadas + sentencias_no_verificadas + checklist_faltantes
+    resumen = ""
+    if alertas:
+        resumen = "Alertas de rigor jurídico:\n" + "\n".join(f"- {a}" for a in alertas)
+
+    return {
+        "ok": len(alertas) == 0,
+        "tipo_escrito": tipo,
+        "normas_derogadas": normas_derogadas,
+        "sentencias_no_verificadas": sentencias_no_verificadas,
+        "checklist_faltantes": checklist_faltantes,
+        "checklist_cumplidos": checklist_cumplidos,
+        "alertas": alertas,
+        "resumen": resumen,
+    }
+
+
+def adjuntar_alertas_rigor(respuesta, tipo_escrito=None, sentencias_verificadas=None):
+    """Adjunta de forma no destructiva alertas breves solo si existen hallazgos de rigor."""
+    if not respuesta:
+        return respuesta
+    rigor = auditar_rigor_juridico(respuesta, tipo_escrito=tipo_escrito, sentencias_verificadas=sentencias_verificadas)
+    if not rigor["alertas"]:
+        return respuesta
+    return f"{respuesta.rstrip()}\n\n{rigor['resumen']}"
+
+
 def auditar_documento(ruta_doc, guardar=True):
     texto = _leer_documento(ruta_doc)
     t = _norm(texto)
@@ -441,6 +738,12 @@ def auditar_documento(ruta_doc, guardar=True):
             else:
                 criticos.append("CAUSAL FRECUENTE DE INADMISIÓN: Si no pides medidas cautelares, debes acreditar el ENVÍO SIMULTÁNEO de la demanda y anexos al correo del demandado (Art. 6 inc. 5 Ley 2213/2022).")
 
+    # Validador determinista de rigor normativo y checklist procesal colombiano
+    rigor = auditar_rigor_juridico(texto)
+    for alerta in rigor["alertas"]:
+        if alerta not in advertencias:
+            advertencias.append(alerta)
+
     # Cruce físico de anexos en disco
     items_anexos = _extraer_lista_anexos(texto)
     anexos_ok, anexos_faltan = _verificar_anexos_en_disco(items_anexos)
@@ -507,6 +810,7 @@ def auditar_documento(ruta_doc, guardar=True):
         "tipo_doc": tipo_legible,
         "nombre_archivo": nombre_archivo,
         "contenido_md": contenido_md,
+        "rigor_juridico": rigor,
     }
 
 
