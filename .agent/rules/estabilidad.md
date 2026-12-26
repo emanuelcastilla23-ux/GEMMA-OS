@@ -12,3 +12,8 @@ Reglas obligatorias para todos los agentes:
    - Términos: respaldo anti-corrupción `terminos.json`, alertas vencidos+próximos con cooldown coordinado en fondo/UI y fecha local sin sesgo UTC (`tests/test_estabilizacion_terminos.py`).
    - Persistencia JSON (core + secundaria): `persistencia_json.py` en radicados, vigilancia, cache_ocr, novedades, agenda/casos, reglas, memoria, historial, config_ui, perfil y modos (`tests/test_estabilizacion_persistencia_core.py`, `tests/test_estabilizacion_persistencia_secundaria.py`).
 4. Antes de aprobar cualquier cambio futuro, ejecutar la batería de tests de estabilización acumulada para garantizar cero regresiones.
+
+## Doble Filtro QA obligatorio
+Todo cambio no trivial requiere pasar ambos filtros antes de cualquier commit/push:
+- **Filtro 1 — Pruebas de código:** sintaxis (`py_compile`, `json.tool`, `node --check`) + `pytest` con mocks/`tmp_path`.
+- **Filtro 2 — Prueba práctica real en vivo:** entorno aislado (`mktemp -d` borrado al salir, con `timeout`), 0 escrituras en JSON reales ni `Casos/`.
