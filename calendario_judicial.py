@@ -12,9 +12,26 @@ import calendar
 import copy
 import json
 import os
+import sys
 import tempfile
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
+
+try:
+    from zoneinfo import ZoneInfo
+    TZ_BOGOTA = ZoneInfo("America/Bogota")
+except Exception:
+    TZ_BOGOTA = timezone(timedelta(hours=-5))
+
+
+def ahora_bogota():
+    """Retorna datetime aware actual en zona horaria America/Bogota."""
+    return datetime.now(TZ_BOGOTA)
+
+
+def hoy_bogota():
+    """Retorna date actual en zona horaria America/Bogota."""
+    return ahora_bogota().date()
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA_CONFIG_VACANCIA = os.path.join(BASE, "vacancia_judicial.json")
@@ -148,8 +165,11 @@ def cargar_config_vacancia(ruta=None):
                 leido = json.load(f)
             if isinstance(leido, dict):
                 datos.update(leido)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(
+                f"[calendario_judicial] Error leyendo configuración de vacancia: {exc.__class__.__name__}: {exc}",
+                file=sys.stderr,
+            )
 
     raw_json = os.environ.get(ENV_VACANCIA_JSON, "").strip()
     if raw_json:
@@ -157,8 +177,11 @@ def cargar_config_vacancia(ruta=None):
             extra = json.loads(raw_json)
             if isinstance(extra, dict):
                 datos.update(extra)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(
+                f"[calendario_judicial] Error parseando {ENV_VACANCIA_JSON}: {exc.__class__.__name__}: {exc}",
+                file=sys.stderr,
+            )
 
     env_activa = _parsear_bool_env(os.environ.get(ENV_VACANCIA_ACTIVA))
     if env_activa is not None:
@@ -181,6 +204,8 @@ def guardar_config_vacancia(cfg, ruta=None):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(datos, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp_path, destino)
     except Exception:
         if os.path.exists(tmp_path):
@@ -403,11 +428,11 @@ def calcular_vencimiento_meses_anios(
         return f_efectiva.isoformat(), f_efectiva.isoformat()
 
     primer_dia = siguiente_dia_habil(f_efectiva, incluir_vacancia=incluir_vacancia, config=config)
-    mes_idx = (primer_dia.year * 12 + (primer_dia.month - 1)) + total_meses
+    mes_idx = (f_efectiva.year * 12 + (f_efectiva.month - 1)) + total_meses
     anio_dest, mes_dest = divmod(mes_idx, 12)
     mes_dest += 1
     ultimo_dia = calendar.monthrange(anio_dest, mes_dest)[1]
-    crudo = date(anio_dest, mes_dest, min(primer_dia.day, ultimo_dia))
+    crudo = date(anio_dest, mes_dest, min(f_efectiva.day, ultimo_dia))
     venc = ajustar_si_inhabil(crudo, incluir_vacancia=incluir_vacancia, config=config)
     return primer_dia.isoformat(), venc.isoformat()
 
@@ -419,7 +444,7 @@ def dias_habiles_restantes(fecha_vencimiento_iso, hoy=None, incluir_vacancia=Tru
     - Positivo si hoy < fecha_vencimiento.
     - Siempre negativo (< 0) si hoy > fecha_vencimiento (incluso en fin de semana/festivo/vacancia).
     """
-    hoy_d = a_fecha(hoy) if hoy is not None else date.today()
+    hoy_d = a_fecha(hoy) if hoy is not None else hoy_bogota()
     venc_d = a_fecha(fecha_vencimiento_iso)
     if hoy_d == venc_d:
         return 0
@@ -586,7 +611,11 @@ def resumir_semaforos(items, hoy=None, incluir_vacancia=True, config=None, umbra
                     config=config,
                     umbrales=umbrales,
                 )
-            except Exception:
+            except Exception as exc:
+                print(
+                    f"[calendario_judicial] Término omitido en resumir_semaforos: {exc.__class__.__name__}: {exc}",
+                    file=sys.stderr,
+                )
                 continue
         nivel = sem["nivel"]
         conteos["total"] += 1

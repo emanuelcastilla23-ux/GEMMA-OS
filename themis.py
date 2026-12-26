@@ -254,31 +254,35 @@ def contexto_expediente(texto, base_app=None):
         lineas.append("- Últimas publicaciones: " + " ; ".join(ult))
     try:
         import terminos_rama
-        ruta_term = os.path.join(base, "terminos.json")
-        if os.path.exists(ruta_term):
-            with open(ruta_term, encoding="utf-8") as ft:
-                terms = json.load(ft)
-            items_t = terms.get("terminos", []) if isinstance(terms, dict) else (terms if isinstance(terms, list) else [])
-            rel_t = [
-                x for x in items_t
-                if isinstance(x, dict)
-                and x.get("estado", "activo") == "activo"
-                and rad_d and rad_d in re.sub(r"\D", "", str(x.get("radicado", "")))
-            ]
-            for tm in rel_t[:3]:
-                conc = tm.get("concepto") or tm.get("actuacion") or "plazo"
-                f_venc = tm.get("fecha_vencimiento") or "?"
-                try:
-                    sem = terminos_rama.calcular_semaforo_urgencia(
-                        fecha_vencimiento_iso=f_venc,
-                        incluir_vacancia=tm.get("incluir_vacancia", True),
-                    )
-                    etq_sem = f"[{sem['etiqueta_corta']}] {sem['etiqueta']}"
-                except Exception:
-                    etq_sem = f"vence {f_venc}"
-                lineas.append(f"- Término: {str(conc)[:80]} ({tm.get('dias_habiles', '?')}d) — {etq_sem} ({f_venc})")
-    except Exception:
-        pass
+        terms = terminos_rama.cargar_terminos()
+        items_t = terms.get("terminos", []) if isinstance(terms, dict) else (terms if isinstance(terms, list) else [])
+        rel_t = [
+            x for x in items_t
+            if isinstance(x, dict)
+            and x.get("estado", "activo") == "activo"
+            and rad_d and rad_d in re.sub(r"\D", "", str(x.get("radicado", "")))
+        ]
+        for tm in rel_t[:3]:
+            conc = tm.get("concepto") or tm.get("actuacion") or "plazo"
+            f_venc = tm.get("fecha_vencimiento") or "?"
+            try:
+                sem = terminos_rama.calcular_semaforo_urgencia(
+                    fecha_vencimiento_iso=f_venc,
+                    incluir_vacancia=tm.get("incluir_vacancia", True),
+                )
+                etq_sem = f"[{sem['etiqueta_corta']}] {sem['etiqueta']}"
+            except Exception as exc:
+                print(
+                    f"[themis] Error calculando semáforo de término: {exc.__class__.__name__}: {exc}",
+                    file=sys.stderr,
+                )
+                etq_sem = f"vence {f_venc}"
+            lineas.append(f"- Término: {str(conc)[:80]} ({tm.get('dias_habiles', '?')}d) — {etq_sem} ({f_venc})")
+    except Exception as exc:
+        print(
+            f"[themis] Error leyendo términos vinculados: {exc.__class__.__name__}: {exc}",
+            file=sys.stderr,
+        )
     try:
         import carpeta_probatoria
         carp = carpeta_probatoria.resumen_carpeta_probatoria(rad, crear=False)

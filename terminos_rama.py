@@ -1,5 +1,5 @@
 import plataforma
-import json, math, os, re, sys, tempfile, unicodedata, zipfile
+import hashlib, json, math, os, re, sys, tempfile, unicodedata, zipfile
 from datetime import date, datetime, timedelta
 from xml.sax.saxutils import escape
 
@@ -10,7 +10,9 @@ from calendario_judicial import (
     DEFAULT_UMBRALES_SEMAFORO,
     NIVELES_SEMAFORO,
     PRIORIDAD_SEMAFORO,
+    TZ_BOGOTA,
     a_fecha,
+    ahora_bogota,
     ajustar_si_inhabil,
     calcular_semaforo_urgencia,
     calcular_vencimiento,
@@ -22,6 +24,7 @@ from calendario_judicial import (
     festivos_colombia,
     festivos_colombia_detallados,
     guardar_config_vacancia,
+    hoy_bogota,
     lunes_emiliani as _lunes_emiliani,
     motivo_inhabil,
     normalizar_config_vacancia,
@@ -57,24 +60,35 @@ def _norm(txt):
 
 def _parsear_fecha(txt):
     t = _norm(txt)
+    hoy = hoy_bogota()
     if "hoy" in t:
-        return date.today().isoformat()
+        return hoy.isoformat()
     if "ayer" in t:
-        return (date.today() - timedelta(days=1)).isoformat()
+        return (hoy - timedelta(days=1)).isoformat()
     if "manana" in t:
-        return (date.today() + timedelta(days=1)).isoformat()
+        return (hoy + timedelta(days=1)).isoformat()
     m = re.search(r"\b(20\d{2})-(\d{2})-(\d{2})\b", t)
     if m:
-        return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            return date(y, mo, d).isoformat()
+        except ValueError:
+            return None
     m = re.search(r"\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b", t)
     if m:
         d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        return f"{y:04d}-{mo:02d}-{d:02d}"
+        try:
+            return date(y, mo, d).isoformat()
+        except ValueError:
+            return None
     m = re.search(r"\b(\d{1,2})\s+de\s+([a-z]+)(?:\s+(?:de|del)\s+(20\d{2}))?\b", t)
     if m and m.group(2) in MESES:
         d, mo = int(m.group(1)), MESES[m.group(2)]
-        y = int(m.group(3)) if m.group(3) else date.today().year
-        return f"{y:04d}-{mo:02d}-{d:02d}"
+        y = int(m.group(3)) if m.group(3) else hoy.year
+        try:
+            return date(y, mo, d).isoformat()
+        except ValueError:
+            return None
     return ""
 
 def extraer_terminos_de_texto(texto):
@@ -323,7 +337,7 @@ def _podar_respaldos_corruptos(ruta, max_respaldos=5):
 
 def _respaldar_terminos_corrupto(ruta, contenido_crudo=None):
     """Crea respaldo con timestamp si el archivo existe y tiene contenido."""
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    ts = ahora_bogota().strftime("%Y%m%d_%H%M%S_%f")
     destino = f"{ruta}.corrupt.{ts}.bak"
     try:
         if contenido_crudo is None:
@@ -521,8 +535,8 @@ def exportar_excel_terminos(data=None, hoy=None):
     """Genera el cuadro de cómputo de términos procesales en Excel corporativo decorado."""
     os.makedirs(CARPETA_SALIDA, exist_ok=True)
     data = data or cargar_terminos()
-    hoy = a_fecha(hoy) if hoy is not None else date.today()
-    ahora_txt = datetime.now().strftime("%Y-%m-%d %H:%M")
+    hoy = a_fecha(hoy) if hoy is not None else hoy_bogota()
+    ahora_txt = ahora_bogota().strftime("%Y-%m-%d %H:%M")
 
     # Mapa de despachos desde radicados.json por si algún término antiguo no lo tiene
     despachos_rad = {}
@@ -845,8 +859,10 @@ def registrar_termino(
         config=config_vacancia,
     )
     sem = calcular_semaforo_urgencia(dias_restantes=rest)
+    concepto_norm = _norm(concepto)
+    concepto_hash = hashlib.sha256(concepto_norm.encode("utf-8")).hexdigest()[:8]
     nuevo = {
-        "id": f"{radicado}_{fecha_notif_iso}_{dias_habiles}_{abs(hash(concepto)) % 10000}",
+        "id": f"{radicado}_{fecha_notif_iso}_{dias_habiles}_{concepto_hash}",
         "proceso": proceso,
         "radicado": radicado,
         "despacho": despacho,
@@ -866,7 +882,12 @@ def registrar_termino(
     }
     lista = data.setdefault("terminos", [])
     for i, ex in enumerate(lista):
-        if ex.get("radicado") == radicado and ex.get("fecha_notificacion") == fecha_notif_iso and ex.get("dias_habiles") == dias_habiles:
+        if (
+            ex.get("radicado") == radicado
+            and ex.get("fecha_notificacion") == fecha_notif_iso
+            and ex.get("dias_habiles") == dias_habiles
+            and _norm(ex.get("concepto", "")) == concepto_norm
+        ):
             lista[i] = nuevo
             guardados = guardar_terminos(data)
             if not any(item.get("id") == nuevo["id"] for item in guardados.get("terminos", [])):
@@ -882,7 +903,7 @@ def registrar_desde_pdf(proceso, radicado, despacho, fecha_publicacion, texto_pd
     detectados = extraer_terminos_de_texto(texto_pdf)
     if not detectados:
         return []
-    f_base = fecha_publicacion or date.today().isoformat()
+    f_base = fecha_publicacion or hoy_bogota().isoformat()
     registrados = []
     for d in detectados[:2]:
         concepto = f"[{nombre_doc}] {d['contexto']}" if nombre_doc else d["contexto"]
@@ -893,7 +914,7 @@ def registrar_desde_pdf(proceso, radicado, despacho, fecha_publicacion, texto_pd
 def evaluar_alertas(umbral_dias=2, hoy=None, persistir=True):
     data = cargar_terminos()
     lectura_fallida = _ULTIMA_LECTURA_FALLIDA
-    hoy_d = a_fecha(hoy) if hoy is not None else date.today()
+    hoy_d = a_fecha(hoy) if hoy is not None else hoy_bogota()
     import gestion_radicados
     activos = gestion_radicados.radicados_activos()
     proximos, todos = [], []
@@ -938,7 +959,7 @@ def _resumen_carpeta_seguro(radicado, crear=False, raiz_casos=None):
 def alertas_terminos_radicado(radicado=None, hoy=None, incluir_amarillo=True, raiz_casos=None):
     """Retorna alertas activas de términos próximos/vencidos enriquecidas con vínculo a carpeta probatoria."""
     data = cargar_terminos()
-    hoy_d = a_fecha(hoy) if hoy is not None else date.today()
+    hoy_d = a_fecha(hoy) if hoy is not None else hoy_bogota()
     import gestion_radicados
     activos = gestion_radicados.radicados_activos()
     niveles = ("vencido", "rojo", "amarillo") if incluir_amarillo else ("vencido", "rojo")
@@ -976,7 +997,7 @@ def estado_alerta_y_carpeta_proceso(radicado, hoy=None, crear_carpeta=False, rai
             "carpeta_probatoria": None,
         }
     data = cargar_terminos()
-    hoy_d = a_fecha(hoy) if hoy is not None else date.today()
+    hoy_d = a_fecha(hoy) if hoy is not None else hoy_bogota()
     activos = []
     for t in data.get("terminos", []):
         if not isinstance(t, dict) or t.get("estado", "activo") != "activo":
@@ -1022,7 +1043,7 @@ def procesar_consulta_chat(texto):
                 break
 
     if m_dias and (f_iso or quiere_registrar):
-        f_base = f_iso or date.today().isoformat()
+        f_base = f_iso or hoy_bogota().isoformat()
         ini_iso, venc_iso = calcular_vencimiento(f_base, m_dias)
         rest = dias_habiles_restantes(venc_iso)
         if quiere_registrar and proc_match:
@@ -1048,7 +1069,7 @@ def procesar_consulta_chat(texto):
     alertas_prox = alertas_terminos_radicado(incluir_amarillo=True)
     return json.dumps({
         "accion": "estado_terminos",
-        "hoy": date.today().isoformat(),
+        "hoy": hoy_bogota().isoformat(),
         "resumen_semaforo": resumen_sem,
         "alertas_2_dias_o_menos": proximos,
         "alertas_proximas": alertas_prox,

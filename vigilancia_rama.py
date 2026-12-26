@@ -592,9 +592,12 @@ def _serializar_item_alerta_termino(item):
 
 def filtrar_alertas_terminos_nuevas(items, registro_previo=None, ahora=None, cooldown_horas=COOLDOWN_NOTIF_TERMINOS_HORAS):
     """Filtra alertas de términos nuevas o fuera de cooldown por (id, fecha_vencimiento, estado)."""
-    ref = ahora if isinstance(ahora, datetime) else datetime.now()
+    tz_bog = calendario_judicial.TZ_BOGOTA
+    ref = ahora if isinstance(ahora, datetime) else calendario_judicial.ahora_bogota()
     if ref.tzinfo is not None:
-        ref = ref.replace(tzinfo=None)
+        ref = ref.astimezone(tz_bog)
+    else:
+        ref = ref.replace(tzinfo=tz_bog)
     reg = dict(registro_previo) if isinstance(registro_previo, dict) else {}
     nuevas = []
     for item in items or []:
@@ -607,7 +610,9 @@ def filtrar_alertas_terminos_nuevas(items, registro_previo=None, ahora=None, coo
             try:
                 dt_prev = datetime.fromisoformat(str(ts_prev).replace("Z", "+00:00"))
                 if dt_prev.tzinfo is not None:
-                    dt_prev = dt_prev.replace(tzinfo=None)
+                    dt_prev = dt_prev.astimezone(tz_bog)
+                else:
+                    dt_prev = dt_prev.replace(tzinfo=tz_bog)
                 trans = (ref - dt_prev).total_seconds()
                 if 0 <= trans < float(cooldown_horas) * 3600.0:
                     en_cooldown = True
@@ -642,10 +647,13 @@ def notificar_alertas_terminos_con_cooldown(items, ahora=None, cooldown_horas=CO
     ]
     if not _notificar_escritorio("⏳ Términos Procesales", "\n".join(lineas)):
         return False, []
-    ref = ahora if isinstance(ahora, datetime) else datetime.now()
+    tz_bog = calendario_judicial.TZ_BOGOTA
+    ref = ahora if isinstance(ahora, datetime) else calendario_judicial.ahora_bogota()
     if ref.tzinfo is not None:
-        ref = ref.replace(tzinfo=None)
-    marca = ref.strftime("%Y-%m-%d %H:%M:%S")
+        ref = ref.astimezone(tz_bog)
+    else:
+        ref = ref.replace(tzinfo=tz_bog)
+    marca = ref.isoformat()
     marcas_nuevas = {}
     for x in pendientes:
         clave = _clave_alerta_termino(x) if isinstance(x, dict) else str(x or "").strip()
@@ -666,8 +674,11 @@ def notificar_alertas_terminos_con_cooldown(items, ahora=None, cooldown_horas=CO
                 tipo_esperado=dict,
                 respaldar_corrupto=True,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            print(
+                f"[vigilancia_rama] Error guardando cooldown de alertas de términos: {exc.__class__.__name__}: {exc}",
+                file=sys.stderr,
+            )
     return True, pendientes
 
 
@@ -1378,8 +1389,8 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
             est = {}
 
     hallazgos = hallazgos_recientes if hallazgos_recientes is not None else (est.get("hallazgos_nuevos") or [])
-    hoy_iso = date.today().isoformat()
-    ahora_txt = datetime.now().strftime("%Y-%m-%d %H:%M")
+    hoy_iso = calendario_judicial.hoy_bogota().isoformat()
+    ahora_txt = calendario_judicial.ahora_bogota().strftime("%Y-%m-%d %H:%M")
 
     terminos_rad, conteos_term = _mapa_terminos_por_radicado()
 

@@ -1,6 +1,7 @@
-import hashlib, json, os, re, shutil, tempfile, threading, unicodedata, uuid
+import hashlib, json, os, re, shutil, sys, tempfile, threading, unicodedata, uuid
 from datetime import date, datetime, timedelta, timezone
 
+import calendario_judicial
 import persistencia_json
 
 RAIZ = os.environ.get("GEMMA_CASOS_DIR") or os.path.expanduser("~/Documentos/Asistente")
@@ -365,7 +366,8 @@ def _rest(f):
     try:
         import terminos_rama
         return terminos_rama.dias_habiles_restantes(f)
-    except Exception:
+    except Exception as exc:
+        print(f"[casos] Error calculando días hábiles restantes: {exc.__class__.__name__}: {exc}", file=sys.stderr)
         return None
 
 
@@ -373,7 +375,8 @@ def _terminos(hoy=None):
     try:
         import terminos_rama
         d = terminos_rama.cargar_terminos()
-    except Exception:
+    except Exception as exc:
+        print(f"[casos] Error cargando términos: {exc.__class__.__name__}: {exc}", file=sys.stderr)
         return []
     lista = (d.get("terminos") or d.get("items") or []) if isinstance(d, dict) else (d or [])
     import gestion_radicados as g
@@ -393,7 +396,11 @@ def _terminos(hoy=None):
                     hoy=hoy,
                     incluir_vacancia=t.get("incluir_vacancia", True),
                 )
-            except Exception:
+            except Exception as exc:
+                print(
+                    f"[casos] Error calculando semáforo de término {t.get('id', '')}: {exc.__class__.__name__}: {exc}",
+                    file=sys.stderr,
+                )
                 sem = None
             item = {
                 "tipo": "termino",
@@ -442,7 +449,7 @@ def termino_del(tid):
 
 
 def agenda(dias=90, rad=None):
-    limite = (date.today() + timedelta(days=dias)).isoformat()
+    limite = (calendario_judicial.hoy_bogota() + timedelta(days=dias)).isoformat()
     import gestion_radicados as g
     vivos = g.radicados_activos()
     objetivo = _dig(rad) if rad else None
@@ -472,20 +479,43 @@ def _ics_txt(s):
 def _ics_fecha(f):
     f = f.strip()
     if len(f) >= 16:
-        return ";VALUE=DATE-TIME", f[:10].replace("-", "") + "T" + f[11:16].replace(":", "") + "00"
+        return ";TZID=America/Bogota", f[:10].replace("-", "") + "T" + f[11:16].replace(":", "") + "00"
     return ";VALUE=DATE", f[:10].replace("-", "")
 
 
 def exportar_ics(ruta=None, dias=365):
     ruta_salida = ruta or RUTA_ICS
     destino = os.path.abspath(ruta_salida)
-    lineas = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//GEMMA OS//Casos//ES"]
+    lineas = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//GEMMA OS//Casos//ES",
+        "X-WR-TIMEZONE:America/Bogota",
+        "BEGIN:VTIMEZONE",
+        "TZID:America/Bogota",
+        "BEGIN:STANDARD",
+        "DTSTART:19700101T000000",
+        "TZOFFSETFROM:-0500",
+        "TZOFFSETTO:-0500",
+        "TZNAME:COT",
+        "END:STANDARD",
+        "END:VTIMEZONE",
+    ]
     for i in agenda(dias=dias):
         tipo, ini = _ics_fecha(i["fecha"])
+        dt_end = ""
+        if tipo == ";TZID=America/Bogota":
+            try:
+                dt_obj = datetime.strptime(ini, "%Y%m%dT%H%M%S") + timedelta(hours=1)
+                dt_end = "DTEND;TZID=America/Bogota:%s" % dt_obj.strftime("%Y%m%dT%H%M%S")
+            except ValueError:
+                dt_end = ""
         lineas += ["BEGIN:VEVENT", "UID:%s-%s@gemma" % (i["tipo"], i["id"] or _dig(i["radicado"]) + i["fecha"][:10]),
                    "DTSTAMP:%s" % datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
-                   "DTSTART%s:%s" % (tipo, ini),
-                   "SUMMARY:%s" % _ics_txt("[%s] %s" % (i["tipo"], i["titulo"])),
+                   "DTSTART%s:%s" % (tipo, ini)]
+        if dt_end:
+            lineas.append(dt_end)
+        lineas += ["SUMMARY:%s" % _ics_txt("[%s] %s" % (i["tipo"], i["titulo"])),
                    "DESCRIPTION:%s" % _ics_txt("Radicado " + i["radicado"]), "END:VEVENT"]
     lineas.append("END:VCALENDAR")
     contenido = "\r\n".join(lineas) + "\r\n"
