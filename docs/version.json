@@ -1,4 +1,3 @@
 {
-  "version": "1.3.4",
-  "notas": "Las tarjetas superiores ahora reflejan con exactitud las consultas de los últimos 7 días, la ventana real de 24 horas en novedades y el reinicio limpio del contador por sesión al cambiar de motor."
+  "version": "1.3.4"
 }
