@@ -103,8 +103,18 @@ jobs:
                   version_file.write_text(expected_ver_txt, encoding="utf-8")
 
           vjson_path = Path("docs/version.json")
-          vjson_expected = json.dumps({"version": target}, indent=2) + "\n"
-          if not vjson_path.exists() or vjson_path.read_text(encoding="utf-8") != vjson_expected:
+          vjson_actual = vjson_path.read_text(encoding="utf-8") if vjson_path.exists() else None
+          vjson_data = {}
+          if vjson_actual is not None:
+              try:
+                  parsed = json.loads(vjson_actual)
+                  if isinstance(parsed, dict):
+                      vjson_data = parsed
+              except Exception:
+                  vjson_data = {}
+          vjson_data["version"] = target
+          vjson_expected = json.dumps(vjson_data, ensure_ascii=False, indent=2) + "\n"
+          if vjson_actual != vjson_expected:
               vjson_path.write_text(vjson_expected, encoding="utf-8")
 
           html_path = Path("docs/index.html")
