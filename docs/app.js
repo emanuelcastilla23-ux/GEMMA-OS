@@ -3,6 +3,7 @@
 
   const REPO_SLUG = "emanuelcastilla23-ux/GEMMA-OS";
   const DEFAULT_VERSION = "1.3.4";
+  // Notas v1.3.4: tarjetas superiores reflejan consultas 7d, ventana real 24h en novedades y reinicio limpio al cambiar de motor.
   const GITHUB_API_HEADERS = {
     Accept: "application/vnd.github+json"
   };
