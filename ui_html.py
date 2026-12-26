@@ -38,6 +38,17 @@ _COLORES = {
 _MESES = ("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
 
 
+_TIMEOUT_DESCARGA_PROVIDENCIA_MS = 120_000
+_ERRORES_QPROCESS_ES = {
+    QProcess.ProcessError.FailedToStart: "no se pudo iniciar el proceso de descarga",
+    QProcess.ProcessError.Crashed: "el proceso de descarga finalizó de forma inesperada",
+    QProcess.ProcessError.Timedout: "tiempo de espera del proceso agotado",
+    QProcess.ProcessError.WriteError: "error de escritura hacia el proceso de descarga",
+    QProcess.ProcessError.ReadError: "error de lectura desde el proceso de descarga",
+    QProcess.ProcessError.UnknownError: "error desconocido en el proceso de descarga",
+}
+
+
 class _Aviso(QObject):
     listo = Signal(str, str)
 
@@ -1933,6 +1944,17 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             self._js("toast", "No se pudo eliminar: " + detalle, "danger")
 
     def _descargar_providencia(self, digitos):
+        proc_prev = getattr(self, "_proc_descarga", None)
+        if proc_prev is not None and proc_prev.state() in (
+            QProcess.ProcessState.Running,
+            QProcess.ProcessState.Starting,
+        ):
+            self.append_assistant(
+                "Ya hay una descarga de providencia en curso. Espera a que termine antes de iniciar otra.",
+                source="Rama Judicial",
+            )
+            return
+
         crudo = self._rad_original.get(digitos, digitos)
         self.append_assistant(
             "Descargando la providencia de la última actuación de %s... (puede tardar unos minutos)" % crudo,
@@ -1945,7 +1967,25 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         proceso.setProcessEnvironment(entorno)
         proceso.setWorkingDirectory(BASE)
 
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        estado = {"cerrado": False}
+
+        def _limpiar():
+            try:
+                timer.stop()
+            except Exception:
+                pass
+            if getattr(self, "_proc_descarga", None) is proceso:
+                self._proc_descarga = None
+            if getattr(self, "_timer_descarga", None) is timer:
+                self._timer_descarga = None
+
         def _fin(_codigo, _estado):
+            if estado["cerrado"]:
+                return
+            estado["cerrado"] = True
+            _limpiar()
             salida = bytes(proceso.readAllStandardOutput()).decode("utf-8", "replace")
             res, dec = None, json.JSONDecoder()
             for i, car in enumerate(salida):
@@ -1968,13 +2008,52 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 motivo = (res or {}).get("mensaje_usuario") or (res or {}).get("mensaje") or "El descargador no devolvió respuesta."
                 self.append_assistant("No pude descargarla: " + str(motivo)[:500], source="Rama Judicial")
 
+        def _error(err):
+            if estado["cerrado"]:
+                return
+            estado["cerrado"] = True
+            _limpiar()
+            desc = _ERRORES_QPROCESS_ES.get(err, "error en el proceso de descarga")
+            detalle_sys = ""
+            try:
+                detalle_sys = str(proceso.errorString() or "").strip()
+            except Exception:
+                detalle_sys = ""
+            msg = f"{desc} ({detalle_sys})" if detalle_sys else desc
+            self.append_assistant("Error al descargar la providencia: " + msg[:500], source="Rama Judicial")
+
+        def _timeout():
+            if estado["cerrado"]:
+                return
+            estado["cerrado"] = True
+            try:
+                if proceso.state() != QProcess.ProcessState.NotRunning:
+                    proceso.terminate()
+                    if not proceso.waitForFinished(1500) and proceso.state() != QProcess.ProcessState.NotRunning:
+                        proceso.kill()
+            except Exception:
+                try:
+                    proceso.kill()
+                except Exception:
+                    pass
+            _limpiar()
+            segs = max(1, int(_TIMEOUT_DESCARGA_PROVIDENCIA_MS // 1000))
+            self.append_assistant(
+                "La descarga de la providencia excedió el tiempo máximo de espera (%ds) y fue detenida." % segs,
+                source="Rama Judicial",
+            )
+
         proceso.finished.connect(_fin)
+        proceso.errorOccurred.connect(_error)
+        timer.timeout.connect(_timeout)
+        self._proc_descarga = proceso
+        self._timer_descarga = timer
+        timer.start(int(_TIMEOUT_DESCARGA_PROVIDENCIA_MS))
         proceso.start(
             sys.executable,
             [os.path.join(BASE, "descargar_rama.py"),
              "Descarga el auto de la última actuación del radicado %s" % crudo],
         )
-        self._proc_descarga = proceso
 
     def _registrar(self, d):
         import gestion_radicados as g

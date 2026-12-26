@@ -1176,6 +1176,9 @@ def _es_fallo_red_o_timeout(exc):
     return False
 
 
+MAX_BYTES_DESCARGA_PORTAL = resiliencia.MAX_BYTES_DESCARGA_DEFECTO
+
+
 def _http_get_bytes(
     opener,
     url,
@@ -1184,6 +1187,8 @@ def _http_get_bytes(
     esperas_reintento=ESPERAS_REINTENTO_S,
     sleep_fn=time.sleep,
     deadline_pared=None,
+    max_bytes=MAX_BYTES_DESCARGA_PORTAL,
+    bloquear_downgrade_https=True,
 ):
     t_eff = resiliencia.validar_timeout(timeout, defecto=float(TIMEOUT_MAX_PORTAL_S))
     n_reintentos = max(0, int(MAX_REINTENTOS_PORTAL if reintentos is None else reintentos))
@@ -1222,14 +1227,27 @@ def _http_get_bytes(
             t_intento = t_eff
         _SEMAFORO_CONSULTAS_RAMA.acquire()
         try:
-            return resiliencia.http_get_bytes(
-                url,
-                opener=opener,
-                timeout=t_intento,
-                servicio="rama_portal",
-                operacion="portal_publicaciones_get",
-                max_intentos=1,
-            )
+            import inspect
+
+            fn_http = resiliencia.http_get_bytes
+            kwargs_http = {
+                "opener": opener,
+                "timeout": t_intento,
+                "servicio": "rama_portal",
+                "operacion": "portal_publicaciones_get",
+                "max_intentos": 1,
+            }
+            try:
+                params_http = inspect.signature(fn_http).parameters
+                tiene_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params_http.values())
+                if tiene_var_kw or "max_bytes" in params_http:
+                    kwargs_http["max_bytes"] = max_bytes
+                if tiene_var_kw or "bloquear_downgrade_https" in params_http:
+                    kwargs_http["bloquear_downgrade_https"] = bloquear_downgrade_https
+            except (TypeError, ValueError):
+                kwargs_http["max_bytes"] = max_bytes
+                kwargs_http["bloquear_downgrade_https"] = bloquear_downgrade_https
+            return fn_http(url, **kwargs_http)
         except BaseException as exc:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise

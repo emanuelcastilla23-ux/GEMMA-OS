@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import warnings
@@ -93,6 +94,23 @@ def _idioma_tesseract(bin_tesseract):
     return next(iter(sorted(idiomas)), None)
 
 
+def _registrar_traza_ocr(motivo, detalle=""):
+    """Registra una traza breve y sanitizada en stderr cuando el OCR se omite o falla."""
+    texto = f"{motivo}: {detalle}" if detalle else str(motivo)
+    texto = re.sub(r"[\r\n\t]+", " ", texto).strip()[:240]
+    try:
+        import bitacora_ejecucion
+
+        texto = bitacora_ejecucion.sanitizar_texto(texto)
+    except Exception:
+        pass
+    try:
+        sys.stderr.write(f"[ocr_pdf_rama] {texto}\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
 def _ocr_imagen(ruta_png, bin_tesseract, idioma, timeout=30):
     if not bin_tesseract or not idioma or not os.path.isfile(ruta_png):
         return ""
@@ -105,11 +123,15 @@ def _ocr_imagen(ruta_png, bin_tesseract, idioma, timeout=30):
         )
         if r.returncode == 0:
             return (r.stdout or "").strip()
+        raise RuntimeError(f"tesseract devolvió código {r.returncode}")
     except _EXCEPCIONES_TIMEOUT:
         raise
-    except Exception:
-        pass
-    return ""
+    except FileNotFoundError:
+        raise
+    except resiliencia.ErrorResiliencia as exc:
+        if isinstance(getattr(exc, "causa", None), FileNotFoundError):
+            raise exc.causa from exc
+        raise
 
 
 def _extraer_con_pymupdf(
@@ -159,7 +181,16 @@ def _extraer_con_pymupdf(
                     if max_segundos_ocr is not None
                     else None
                 )
-                if bin_tess and idioma:
+                if not bin_tess:
+                    ocr_pendiente = True
+                    ocr_omitido_motivo = "falta_tesseract"
+                    _registrar_traza_ocr(ocr_omitido_motivo, "Binario tesseract no encontrado en PATH.")
+                elif not idioma:
+                    ocr_pendiente = True
+                    ocr_omitido_motivo = "falta_idioma_tesseract"
+                    _registrar_traza_ocr(ocr_omitido_motivo, "Sin idiomas disponibles en tesseract.")
+                else:
+                    errores_ocr = 0
                     with tempfile.TemporaryDirectory(prefix="gemma_ocr_") as tmp_dir:
                         for idx in indices_ocr:
                             if pags_ocr >= max_paginas_ocr:
@@ -185,7 +216,14 @@ def _extraer_con_pymupdf(
                                 ocr_pendiente = True
                                 ocr_omitido_motivo = "tiempo"
                                 break
-                            except Exception:
+                            except FileNotFoundError:
+                                ocr_pendiente = True
+                                ocr_omitido_motivo = "falta_tesseract"
+                                _registrar_traza_ocr(ocr_omitido_motivo, f"página {idx + 1}: binario no encontrado")
+                                break
+                            except Exception as exc:
+                                errores_ocr += 1
+                                _registrar_traza_ocr("error_ocr_paginas", f"página {idx + 1}: {type(exc).__name__}")
                                 txt_ocr = ""
                             if txt_ocr:
                                 pags_ocr += 1
@@ -194,6 +232,9 @@ def _extraer_con_pymupdf(
                                 ocr_pendiente = True
                                 ocr_omitido_motivo = "tiempo"
                                 break
+                    if errores_ocr > 0 and pags_ocr == 0 and not ocr_omitido_motivo:
+                        ocr_pendiente = True
+                        ocr_omitido_motivo = "error_ocr_paginas"
 
         partes = [textos_por_pag[idx] for idx in range(total) if textos_por_pag.get(idx)]
     finally:
@@ -333,53 +374,101 @@ def _extraer_con_herramientas_cli(
             if max_segundos_ocr is not None
             else None
         )
-        if bin_tess and bin_ppm and idioma:
-            pref = os.path.join(tmp_dir, "pag")
-            try:
-                if deadline is not None and deadline - time.monotonic() <= 0:
-                    ocr_pendiente = True
-                    ocr_omitido_motivo = "tiempo"
-                else:
-                    t_ppm = min(45.0, deadline - time.monotonic()) if deadline is not None else 45.0
-                    resiliencia.ejecutar_proceso_auxiliar(
-                        ["pdftoppm", "-png", "-r", str(dpi), "-f", "1", "-l", str(max_paginas_ocr), ruta_pdf, pref],
-                        timeout=t_ppm,
-                        servicio="ocr_poppler",
-                        operacion="pdftoppm",
-                        text=False,
-                    )
-                    for fn in sorted(os.listdir(tmp_dir)):
-                        if not (fn.startswith("pag") and fn.endswith(".png")):
-                            continue
-                        if deadline is not None:
-                            restante = deadline - time.monotonic()
-                            if restante <= 0:
+        if habilitar_ocr:
+            if not bin_tess:
+                ocr_pendiente = True
+                ocr_omitido_motivo = "falta_tesseract"
+                _registrar_traza_ocr(ocr_omitido_motivo, "Binario tesseract no encontrado en PATH.")
+            elif not bin_ppm:
+                ocr_pendiente = True
+                ocr_omitido_motivo = "falta_pdftoppm"
+                _registrar_traza_ocr(ocr_omitido_motivo, "Binario pdftoppm no encontrado en PATH.")
+            elif not idioma:
+                ocr_pendiente = True
+                ocr_omitido_motivo = "falta_idioma_tesseract"
+                _registrar_traza_ocr(ocr_omitido_motivo, "Sin idiomas disponibles en tesseract.")
+            else:
+                pref = os.path.join(tmp_dir, "pag")
+                errores_ocr = 0
+                try:
+                    if deadline is not None and deadline - time.monotonic() <= 0:
+                        ocr_pendiente = True
+                        ocr_omitido_motivo = "tiempo"
+                    else:
+                        t_ppm = min(45.0, deadline - time.monotonic()) if deadline is not None else 45.0
+                        resiliencia.ejecutar_proceso_auxiliar(
+                            ["pdftoppm", "-png", "-r", str(dpi), "-f", "1", "-l", str(max_paginas_ocr), ruta_pdf, pref],
+                            timeout=t_ppm,
+                            servicio="ocr_poppler",
+                            operacion="pdftoppm",
+                            text=False,
+                        )
+                        for fn in sorted(os.listdir(tmp_dir)):
+                            if not (fn.startswith("pag") and fn.endswith(".png")):
+                                continue
+                            if deadline is not None:
+                                restante = deadline - time.monotonic()
+                                if restante <= 0:
+                                    ocr_pendiente = True
+                                    ocr_omitido_motivo = "tiempo"
+                                    break
+                                timeout_pg = min(30.0, restante)
+                            else:
+                                timeout_pg = 30.0
+                            try:
+                                t_pg = _ocr_imagen(os.path.join(tmp_dir, fn), bin_tess, idioma, timeout=timeout_pg)
+                            except _EXCEPCIONES_TIMEOUT:
                                 ocr_pendiente = True
                                 ocr_omitido_motivo = "tiempo"
                                 break
-                            timeout_pg = min(30.0, restante)
-                        else:
-                            timeout_pg = 30.0
-                        try:
-                            t_pg = _ocr_imagen(os.path.join(tmp_dir, fn), bin_tess, idioma, timeout=timeout_pg)
-                        except (TimeoutError, subprocess.TimeoutExpired):
-                            ocr_pendiente = True
-                            ocr_omitido_motivo = "tiempo"
-                            break
-                        if t_pg:
-                            pags_ocr += 1
-                            partes_ocr.append(t_pg)
-                        if deadline is not None and time.monotonic() >= deadline:
-                            ocr_pendiente = True
-                            ocr_omitido_motivo = "tiempo"
-                            break
-            except (TimeoutError, subprocess.TimeoutExpired):
-                ocr_pendiente = True
-                ocr_omitido_motivo = "tiempo"
-            except Exception:
-                if deadline is not None and time.monotonic() >= deadline:
+                            except FileNotFoundError:
+                                ocr_pendiente = True
+                                ocr_omitido_motivo = "falta_tesseract"
+                                _registrar_traza_ocr(ocr_omitido_motivo, f"{fn}: binario no encontrado")
+                                break
+                            except Exception as exc:
+                                errores_ocr += 1
+                                _registrar_traza_ocr("error_ocr_paginas", f"{fn}: {type(exc).__name__}")
+                                t_pg = ""
+                            if t_pg:
+                                pags_ocr += 1
+                                partes_ocr.append(t_pg)
+                            if deadline is not None and time.monotonic() >= deadline:
+                                ocr_pendiente = True
+                                ocr_omitido_motivo = "tiempo"
+                                break
+                except _EXCEPCIONES_TIMEOUT:
                     ocr_pendiente = True
                     ocr_omitido_motivo = "tiempo"
+                except FileNotFoundError as exc:
+                    ocr_pendiente = True
+                    ocr_omitido_motivo = "falta_pdftoppm" if "pdftoppm" in str(exc).lower() else "falta_tesseract"
+                    _registrar_traza_ocr(ocr_omitido_motivo, "Binario no encontrado al ejecutar OCR CLI.")
+                except resiliencia.ErrorResiliencia as exc:
+                    if isinstance(getattr(exc, "causa", None), FileNotFoundError):
+                        ocr_pendiente = True
+                        ocr_omitido_motivo = "falta_pdftoppm" if exc.operacion == "pdftoppm" else "falta_tesseract"
+                        _registrar_traza_ocr(ocr_omitido_motivo, f"{exc.operacion}: binario no encontrado")
+                    elif deadline is not None and time.monotonic() >= deadline:
+                        ocr_pendiente = True
+                        ocr_omitido_motivo = "tiempo"
+                    else:
+                        errores_ocr += 1
+                        ocr_pendiente = True
+                        ocr_omitido_motivo = "error_ocr_paginas"
+                        _registrar_traza_ocr(ocr_omitido_motivo, f"{exc.operacion}: {type(exc).__name__}")
+                except Exception as exc:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        ocr_pendiente = True
+                        ocr_omitido_motivo = "tiempo"
+                    else:
+                        errores_ocr += 1
+                        ocr_pendiente = True
+                        ocr_omitido_motivo = "error_ocr_paginas"
+                        _registrar_traza_ocr(ocr_omitido_motivo, type(exc).__name__)
+                if errores_ocr > 0 and pags_ocr == 0 and not ocr_omitido_motivo:
+                    ocr_pendiente = True
+                    ocr_omitido_motivo = "error_ocr_paginas"
 
         texto_final = re.sub(r"\n{3,}", "\n\n", "\n\n".join(partes_ocr) or texto).strip()
         return {

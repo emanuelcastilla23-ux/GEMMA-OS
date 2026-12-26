@@ -404,12 +404,17 @@ def extraer_contenido_adjunto(datos_o_ruta, nombre="", max_chars=30000, _profund
     }
 
 
-def _http_get_bytes(url, timeout=35):
+MAX_BYTES_ADJUNTO = resiliencia.MAX_BYTES_DESCARGA_DEFECTO
+
+
+def _http_get_bytes(url, timeout=35, max_bytes=MAX_BYTES_ADJUNTO, bloquear_downgrade_https=True):
     return resiliencia.http_get_bytes(
         url,
         timeout=resiliencia.validar_timeout(timeout, defecto=resiliencia.TIMEOUT_DEFECTO_DESCARGA),
         servicio="descarga",
         operacion="descargar_adjunto_actuacion",
+        max_bytes=max_bytes,
+        bloquear_downgrade_https=bloquear_downgrade_https,
     )
 
 

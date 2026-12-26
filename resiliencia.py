@@ -17,6 +17,7 @@ import socket
 import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -33,6 +34,7 @@ TIMEOUT_DEFECTO_CPNU = 25.0
 TIMEOUT_DEFECTO_PORTAL = 30.0
 TIMEOUT_DEFECTO_DESCARGA = 40.0
 TIMEOUT_DEFECTO_PROCESO = 30.0
+MAX_BYTES_DESCARGA_DEFECTO = 50 * 1024 * 1024
 
 HTTP_ESTADOS_REINTENTABLES = frozenset({408, 425, 429, 500, 502, 503, 504})
 
@@ -450,17 +452,71 @@ def ejecutar_con_reintentos(
     raise err_obj from ultimo_exc
 
 
+class _RedirectSinDowngradeHTTPS(urllib.request.HTTPRedirectHandler):
+    """Bloquea cualquier redirección que degrade https:// hacia http:// u otro esquema inseguro."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        esquema_orig = urllib.parse.urlsplit(req.full_url).scheme.lower()
+        esquema_dest = urllib.parse.urlsplit(newurl).scheme.lower()
+        if esquema_orig == "https" and esquema_dest != "https":
+            raise ErrorResiliencia(
+                f"Redirección insegura bloqueada: degradación de protocolo {esquema_orig}:// -> {esquema_dest or 'desconocido'}://.",
+                servicio="http",
+                operacion="http_redirect",
+                transitorio=False,
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _opener_sin_downgrade(opener: urllib.request.OpenerDirector | None):
+    if opener is None:
+        return urllib.request.build_opener(_RedirectSinDowngradeHTTPS())
+    if isinstance(opener, urllib.request.OpenerDirector):
+        nuevo = urllib.request.OpenerDirector()
+        for h in opener.handlers:
+            if isinstance(h, urllib.request.HTTPRedirectHandler) and not isinstance(h, _RedirectSinDowngradeHTTPS):
+                continue
+            nuevo.add_handler(h)
+        if not any(isinstance(h, _RedirectSinDowngradeHTTPS) for h in nuevo.handlers):
+            nuevo.add_handler(_RedirectSinDowngradeHTTPS())
+        return nuevo
+    return opener
+
+
 def _leer_respuesta_con_limite(resp, max_bytes: int | None = None) -> bytes:
+    if max_bytes is not None:
+        tope = int(max_bytes)
+        if tope <= 0:
+            raise ValueError(f"max_bytes debe ser > 0 (recibido: {max_bytes!r}).")
+        headers = getattr(resp, "headers", None)
+        if headers is not None and hasattr(headers, "get"):
+            raw_cl = headers.get("Content-Length")
+            if raw_cl is not None:
+                try:
+                    cl_val = int(str(raw_cl).strip())
+                except ValueError:
+                    cl_val = None
+                if cl_val is not None and cl_val > tope:
+                    raise ErrorResiliencia(
+                        f"La respuesta excedió el tamaño máximo permitido ({tope} bytes; Content-Length={cl_val}).",
+                        servicio="http",
+                        operacion="leer_respuesta",
+                        transitorio=False,
+                    )
+    else:
+        tope = None
+
     trozos = []
     total = 0
     while True:
-        bloque = resp.read(64 * 1024)
+        tam_lectura = 64 * 1024 if tope is None else min(64 * 1024, (tope - total) + 1)
+        bloque = resp.read(tam_lectura)
         if not bloque:
             break
         total += len(bloque)
-        if max_bytes is not None and total > max_bytes:
+        if tope is not None and total > tope:
             raise ErrorResiliencia(
-                f"Respuesta excedió el tamaño máximo permitido ({max_bytes} bytes).",
+                f"La respuesta excedió el tamaño máximo permitido ({tope} bytes).",
                 servicio="http",
                 operacion="leer_respuesta",
                 transitorio=False,
@@ -544,9 +600,10 @@ def http_get_bytes(
     max_delay: float | None = None,
     jitter: float | None = None,
     max_bytes: int | None = None,
+    bloquear_downgrade_https: bool = False,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> bytes:
-    """Descarga bytes por HTTP/HTTPS con timeout explícito en conexión y lectura + backoff exponencial."""
+    """Descarga bytes por HTTP/HTTPS con timeout explícito, límite max_bytes y bloqueo de downgrade HTTPS."""
     t_eff = validar_timeout(timeout if politica is None else politica.timeout, defecto=None)
     pol = politica or politica_servicio(
         servicio,
@@ -556,14 +613,48 @@ def http_get_bytes(
         max_delay=max_delay,
         jitter=jitter,
     )
+    if max_bytes is not None and int(max_bytes) <= 0:
+        raise ValueError(f"max_bytes debe ser > 0 (recibido: {max_bytes!r}).")
+
+    esquema_inicial = urllib.parse.urlsplit(str(url)).scheme.lower()
+    if bloquear_downgrade_https and esquema_inicial != "https":
+        raise ErrorResiliencia(
+            f"[{pol.servicio}] Descarga insegura bloqueada en {operacion}: se rechazó '{esquema_inicial or 'sin-esquema'}://' (se requiere https://).",
+            servicio=pol.servicio,
+            operacion=operacion,
+            transitorio=False,
+        )
+    proteger_redirect = bloquear_downgrade_https or (esquema_inicial == "https")
 
     def _intento() -> bytes:
         cab = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) GEMMA-OS/1.0"}
         if headers:
             cab.update(headers)
-        abrir = opener.open if opener is not None else urllib.request.urlopen
+        if proteger_redirect:
+            op_seguro = _opener_sin_downgrade(opener)
+            abrir = op_seguro.open
+        else:
+            abrir = opener.open if opener is not None else urllib.request.urlopen
         req = urllib.request.Request(str(url), headers=cab)
         with abrir(req, timeout=pol.timeout) as resp:
+            if proteger_redirect:
+                url_final = ""
+                if hasattr(resp, "geturl"):
+                    try:
+                        url_final = str(resp.geturl() or "")
+                    except Exception:
+                        url_final = ""
+                if not url_final:
+                    url_final = str(getattr(resp, "url", "") or "")
+                if url_final:
+                    esquema_final = urllib.parse.urlsplit(url_final).scheme.lower()
+                    if esquema_final and esquema_final != "https":
+                        raise ErrorResiliencia(
+                            f"[{pol.servicio}] Redirección insegura bloqueada en {operacion}: degradación https:// -> {esquema_final}://.",
+                            servicio=pol.servicio,
+                            operacion=operacion,
+                            transitorio=False,
+                        )
             status = getattr(resp, "status", None) or getattr(resp, "code", 200)
             if status and int(status) in HTTP_ESTADOS_REINTENTABLES:
                 raise urllib.error.HTTPError(

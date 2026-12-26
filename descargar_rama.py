@@ -5,7 +5,7 @@ import plataforma
 import radicado_flexible
 import resiliencia
 import terminos_rama
-import base64, json, os, re, sys, unicodedata
+import base64, json, os, re, sys, tempfile, unicodedata
 from datetime import datetime, timedelta
 
 if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
@@ -210,6 +210,90 @@ def validar_archivo_pdf(ruta_archivo):
     except OSError as exc:
         return False, f"No se pudo leer el archivo descargado: {exc}"
     return _validar_encabezado_pdf(head, tam_total=tam)
+
+
+FETCH_TIMEOUT_MS = 45000
+
+
+def _construir_js_fetch(url_doc, timeout_ms=FETCH_TIMEOUT_MS):
+    ms = max(1000, int(timeout_ms or FETCH_TIMEOUT_MS))
+    return (
+        "(async function(u,ms){"
+        "const ctrl=new AbortController();"
+        "const t=setTimeout(()=>ctrl.abort(),ms);"
+        "try{"
+        "const r=await fetch(u,{credentials:'include',signal:ctrl.signal});"
+        "if(!r.ok)return 'ERR:'+r.status;"
+        "const b=new Uint8Array(await r.arrayBuffer());"
+        "let s='';"
+        "for(let i=0;i<b.byteLength;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));"
+        "return 'B64:'+btoa(s);"
+        "}catch(e){"
+        "return (e&&e.name==='AbortError')?'ERR:TIMEOUT':'ERR:'+e;"
+        "}finally{clearTimeout(t);}"
+        "})(" + json.dumps(url_doc) + "," + str(ms) + ")"
+    )
+
+
+def guardar_pdf_atomico(ruta_dest, raw_bytes):
+    """Valida bytes PDF, escribe en temporal del mismo directorio y reemplaza atómicamente."""
+    valido_pdf, motivo_pdf = validar_bytes_pdf(raw_bytes)
+    if not valido_pdf:
+        return False, motivo_pdf
+    ruta_abs = os.path.abspath(ruta_dest)
+    dir_dest = os.path.dirname(ruta_abs) or "."
+    os.makedirs(dir_dest, exist_ok=True)
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix=".dl_", suffix=".tmp", dir=dir_dest)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw_bytes)
+                f.flush()
+                os.fsync(f.fileno())
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        valido_arch, motivo_arch = validar_archivo_pdf(tmp_path)
+        if not valido_arch:
+            return False, motivo_arch
+        os.replace(tmp_path, ruta_abs)
+        tmp_path = None
+        return True, ""
+    except OSError as exc:
+        return False, f"Error escribiendo PDF temporal: {exc}"
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def promover_tmp_pdf_atomico(tmp_path, ruta_dest):
+    """Valida un archivo temporal descargado y lo promueve atómicamente a ruta_dest."""
+    if not tmp_path:
+        return False, "No existe archivo temporal descargado."
+    ruta_abs = os.path.abspath(ruta_dest)
+    try:
+        valido_pdf, motivo_pdf = validar_archivo_pdf(tmp_path)
+        if not valido_pdf:
+            return False, motivo_pdf
+        os.makedirs(os.path.dirname(ruta_abs) or ".", exist_ok=True)
+        os.replace(tmp_path, ruta_abs)
+        tmp_path = None
+        return True, ""
+    except OSError as exc:
+        return False, f"Error promoviendo PDF temporal: {exc}"
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def leer_pdf_completo(ruta_pdf):
@@ -577,8 +661,9 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
         "profile": profile, "page": page, "fase": "inicio", "done": False, "err": "",
         "resultado": None, "descarga_dest": "", "descarga_ok": False, "recargado": False,
         "paso_filtro": 0, "reintentos_paso": 0, "docs_tabla": [], "busqueda_interna_hecha": False,
-        "cat_clicks": 0,
+        "cat_clicks": 0, "tmps_activos": set(),
     }
+    tmp_estado_dir = tempfile.TemporaryDirectory(prefix="gemma_estado_")
 
     def terminar(err=""):
         if not st["done"]:
@@ -608,54 +693,66 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
         if url_doc.startswith("/"):
             url_doc = "https://publicacionesprocesales.ramajudicial.gov.co" + url_doc
         log(f"Descargando: {url_doc} -> {ruta_dest}")
-        st["descarga_dest"] = ruta_dest
+        ruta_abs = os.path.abspath(ruta_dest)
+        dir_dest = os.path.dirname(ruta_abs) or "."
+        os.makedirs(dir_dest, exist_ok=True)
+        fd_tmp, tmp_dl = tempfile.mkstemp(prefix=".dl_", suffix=".tmp", dir=dir_dest)
+        os.close(fd_tmp)
+        try:
+            os.remove(tmp_dl)
+        except OSError:
+            pass
+        st["tmps_activos"].add(tmp_dl)
+        st["descarga_dest"] = tmp_dl
         st["descarga_ok"] = False
-        if os.path.exists(ruta_dest):
+
+        def _finalizar(ok_dl):
             try:
-                os.remove(ruta_dest)
-            except Exception:
+                if os.path.exists(tmp_dl):
+                    os.remove(tmp_dl)
+            except OSError:
                 pass
-        js_fetch = (
-            "(async function(u){try{const r=await fetch(u,{credentials:'include'});if(!r.ok)return 'ERR:'+r.status;"
-            "const b=new Uint8Array(await r.arrayBuffer());let s='';for(let i=0;i<b.byteLength;i+=8192)"
-            "s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return 'B64:'+btoa(s);}catch(e){return 'ERR:'+e;}})("
-            + json.dumps(url_doc) + ")"
-        )
+            st["tmps_activos"].discard(tmp_dl)
+            al_terminar(ok_dl)
+
+        js_fetch = _construir_js_fetch(url_doc, timeout_ms=FETCH_TIMEOUT_MS)
+
         def tras_fetch(res):
             if isinstance(res, str) and res.startswith("B64:"):
                 raw = base64.b64decode(res[4:])
-                valido_pdf, motivo_pdf = validar_bytes_pdf(raw)
-                if valido_pdf:
-                    with open(ruta_dest, "wb") as f:
-                        f.write(raw)
+                ok_pdf, motivo_pdf = guardar_pdf_atomico(ruta_abs, raw)
+                if ok_pdf:
                     log(f"Descarga fetch OK ({len(raw)} bytes)")
-                    al_terminar(True)
+                    _finalizar(True)
                     return
                 log(f"Descarga fetch rechazada ({len(raw)} bytes): {motivo_pdf}", nivel="WARN")
             log(f"Fetch devolvió {str(res)[:60]}; intentando descarga directa...")
             page.load(QUrl(url_doc))
+
             def esperar_dl(intentos=0):
-                existe = os.path.exists(ruta_dest)
-                tam = os.path.getsize(ruta_dest) if existe else 0
+                existe = os.path.exists(tmp_dl)
+                tam = os.path.getsize(tmp_dl) if existe else 0
                 if st["descarga_ok"] or tam > 500:
-                    valido_pdf, motivo_pdf = validar_archivo_pdf(ruta_dest)
+                    valido_pdf, motivo_pdf = validar_archivo_pdf(tmp_dl)
                     if valido_pdf:
-                        al_terminar(True)
+                        ok_prom, motivo_prom = promover_tmp_pdf_atomico(tmp_dl, ruta_abs)
+                        if ok_prom:
+                            _finalizar(True)
+                            return
+                        log(f"Error promoviendo descarga directa: {motivo_prom}", nivel="WARN")
+                        _finalizar(False)
                         return
                     if st["descarga_ok"] or intentos >= 24:
-                        try:
-                            if existe:
-                                os.remove(ruta_dest)
-                        except OSError:
-                            pass
                         log(f"Descarga directa rechazada ({tam} bytes): {motivo_pdf}", nivel="WARN")
-                        al_terminar(False)
+                        _finalizar(False)
                         return
                 if intentos < 24:
                     QTimer.singleShot(500, lambda: esperar_dl(intentos + 1))
                 else:
-                    al_terminar(False)
+                    _finalizar(False)
+
             QTimer.singleShot(600, esperar_dl)
+
         page.runJavaScript(js_fetch, tras_fetch)
 
     pasos_filtros = [
@@ -807,7 +904,7 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
             log(f"Documentos recolectados ({len(st['docs_tabla'])}): {[d['nombre'] for d in st['docs_tabla']]}")
             estado_doc = next((d for d in st["docs_tabla"] if es_documento_estado_general(d["nombre"])), None)
             if estado_doc:
-                tmp_est = plataforma.tmp("estado_rama_tmp.pdf")
+                tmp_est = os.path.join(tmp_estado_dir.name, "estado_rama.pdf")
                 bajar_archivo(estado_doc["href"], tmp_est, lambda ok: procesar_estado_y_elegir_auto(tmp_est if ok else ""))
             else:
                 procesar_estado_y_elegir_auto("")
@@ -990,6 +1087,16 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
             }
     finally:
         st["done"] = True
+        for ruta_tmp in list(st.get("tmps_activos") or ()):
+            try:
+                if ruta_tmp and os.path.exists(ruta_tmp):
+                    os.remove(ruta_tmp)
+            except OSError:
+                pass
+        try:
+            tmp_estado_dir.cleanup()
+        except Exception:
+            pass
         try:
             page.loadFinished.disconnect(on_load_inicio)
         except Exception:
