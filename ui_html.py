@@ -2375,12 +2375,29 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         py_ver = "%d.%d.%d" % sys.version_info[:3]
         disp = None
         pospuesta = False
+        bloqueada = False
+        msg_bloqueo = "Las actualizaciones remotas están deshabilitadas en esta instalación."
         try:
             import actualizacion as au
-            disp = au.ultima_disponible()
-            pospuesta = au.fue_pospuesta_en_sesion()
+            bloqueada = au.actualizacion_remota_bloqueada()
+            msg_bloqueo = getattr(au, "_MSG_BLOQUEO_REMOTO", msg_bloqueo)
+            if not bloqueada:
+                disp = au.ultima_disponible()
+                pospuesta = au.fue_pospuesta_en_sesion()
         except Exception:
             pass
+        if bloqueada:
+            self._js("updateInfo", {
+                "local": local,
+                "titulo": "GEMMA OS " + ("v" + local.lstrip("vV") if local else ""),
+                "estado": "Deshabilitada",
+                "remoto": "Bloqueado",
+                "runtime": "Python %s · PySide6" % py_ver,
+                "notas": [msg_bloqueo],
+                "nueva": False,
+                "boton": "Deshabilitada",
+            })
+            return
         if disp and disp.get("remota") and not pospuesta:
             rem = str(disp["remota"]).lstrip("vV")
             self._js("updateInfo", {
@@ -2408,10 +2425,17 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
 
     def _buscar_actualizacion(self):
         import actualizacion as au
+        if au.actualizacion_remota_bloqueada():
+            self._js("toast", au._MSG_BLOQUEO_REMOTO, "accent")
+            self._info_actualizacion()
+            return
         au.buscar_manual(self)
 
     def _instalar_actualizacion(self):
         import actualizacion as au
+        if au.actualizacion_remota_bloqueada():
+            self.error_actualizacion(au._MSG_BLOQUEO_REMOTO)
+            return
         au.iniciar_instalacion(self)
 
     def _posponer_actualizacion(self):

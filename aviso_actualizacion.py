@@ -289,10 +289,13 @@ class VentanaAvisoActualizacion(QtWidgets.QDialog):
         lay_ruta.setContentsMargins(16, 10, 16, 10)
         lay_ruta.setSpacing(4)
 
-        lbl_etq_ruta = QtWidgets.QLabel("CARPETA DE DESCARGA AISLADA")
+        lbl_etq_ruta = QtWidgets.QLabel("ACTUALIZACIÓN ATÓMICA EN SITIO")
         lbl_etq_ruta.setObjectName("EtiquetaCampo")
-        lbl_ruta = QtWidgets.QLabel(carpeta_visible)
+        lbl_ruta = QtWidgets.QLabel(
+            f"Instalación directa con respaldo de datos locales ({carpeta_visible})"
+        )
         lbl_ruta.setObjectName("RutaDestino")
+        lbl_ruta.setWordWrap(True)
         lay_ruta.addWidget(lbl_etq_ruta)
         lay_ruta.addWidget(lbl_ruta)
         layout.addWidget(tarjeta_ruta)

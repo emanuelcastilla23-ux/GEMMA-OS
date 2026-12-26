@@ -538,6 +538,7 @@ def http_abrir(
     base_delay: float | None = None,
     max_delay: float | None = None,
     jitter: float | None = None,
+    bloquear_downgrade: bool = True,
     sleep_fn: Callable[[float], None] = time.sleep,
 ):
     """Abre una petición HTTP con timeout explícito obligatorio y reintentos con backoff."""
@@ -564,8 +565,43 @@ def http_abrir(
 
     def _intento():
         req = _construir_req()
-        abrir = opener.open if opener is not None else urllib.request.urlopen
+        esquema_inicial = urllib.parse.urlsplit(str(req.full_url)).scheme.lower()
+        proteger_redirect = bloquear_downgrade or (esquema_inicial == "https")
+        if bloquear_downgrade and esquema_inicial != "https":
+            raise ErrorResiliencia(
+                f"[{pol.servicio}] Descarga insegura bloqueada en {operacion}: se rechazó '{esquema_inicial or 'sin-esquema'}://' (se requiere https://).",
+                servicio=pol.servicio,
+                operacion=operacion,
+                transitorio=False,
+            )
+        if proteger_redirect:
+            op_seguro = _opener_sin_downgrade(opener)
+            abrir = op_seguro.open
+        else:
+            abrir = opener.open if opener is not None else urllib.request.urlopen
         resp = abrir(req, timeout=pol.timeout)
+        if proteger_redirect:
+            url_final = ""
+            if hasattr(resp, "geturl"):
+                try:
+                    url_final = str(resp.geturl() or "")
+                except Exception:
+                    url_final = ""
+            if not url_final:
+                url_final = str(getattr(resp, "url", "") or "")
+            if url_final:
+                esquema_final = urllib.parse.urlsplit(url_final).scheme.lower()
+                if esquema_final and esquema_final != "https":
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+                    raise ErrorResiliencia(
+                        f"[{pol.servicio}] Redirección insegura bloqueada en {operacion}: degradación https:// -> {esquema_final}://.",
+                        servicio=pol.servicio,
+                        operacion=operacion,
+                        transitorio=False,
+                    )
         status = getattr(resp, "status", None) or getattr(resp, "code", 200)
         if status and int(status) in HTTP_ESTADOS_REINTENTABLES:
             try:
