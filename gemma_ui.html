@@ -1272,8 +1272,16 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     }
     function novedadReciente(p) {
       if (!p || p.tipoActuacion !== 'actuacion' || p.conNovedad === false || p.estadoActuacion === 'publicacion_estado' || p.estadoActuacion === 'sin_actuaciones') return false;
+      var tsRaw = p.fechaActuacionISO || p.timestamp || p.fechaHora || p.fechaISO || '';
+      if (/[T ]\d{2}:\d{2}/.test(String(tsRaw))) {
+        var tsMs = Date.parse(String(tsRaw).trim());
+        if (!isNaN(tsMs)) {
+          var diffMs = Date.now() - tsMs;
+          return diffMs >= 0 && diffMs <= 86400000;
+        }
+      }
       var d = diferenciaDiasProceso(p);
-      return d !== null && d >= 0 && d <= 3;
+      return d !== null && d >= 0 && d <= 1;
     }
     function publicacionReciente(p) {
       if (!p || p.tipoActuacion !== 'publicacion') return false;

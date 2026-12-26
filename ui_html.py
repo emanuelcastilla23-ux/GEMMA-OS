@@ -1153,6 +1153,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 indice = self.engine.findData(d.get("mode"))
                 if indice >= 0:
                     self.engine.setCurrentIndex(indice)
+                    self._resumen()
             elif accion == "razon":
                 self._ciclar_razonamiento()
             elif accion == "ctl":
@@ -1950,7 +1951,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
 
     def _refrescar_procesos_agenda(self):
         self._js("procesos", self._lista_procesos())
-        self._js("resumen", self._resumen())
+        self._resumen()
         import casos
         self._js("agenda", casos.agenda(dias=90))
 
@@ -2331,13 +2332,48 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         try:
             ps = [p for p in g.cargar_db().get("procesos", []) if p.get("activo", True) is not False]
             out["portal_total"] = len(ps)
-            out["portal_ok"] = sum(1 for p in ps if str(p.get("estado_consulta", "")).startswith("ok"))
+            out["portal_ok"] = sum(
+                1 for p in ps
+                if (
+                    str(p.get("estado_consulta", "")).strip().lower().startswith("ok")
+                    or str(p.get("estado_consulta", "")).strip().lower() == "posible_coincidencia"
+                )
+            )
+            rev_est = ""
+            ruta_est = os.path.join(BASE, "estado_vigilancia.json")
+            if os.path.exists(ruta_est):
+                try:
+                    with open(ruta_est, encoding="utf-8") as _f_est:
+                        _est_vig = json.load(_f_est)
+                    if isinstance(_est_vig, dict):
+                        rev_est = str(_est_vig.get("ultima_revision") or "").strip()
+                except Exception:
+                    rev_est = ""
             revs = [str(p.get("ultima_revision", "")) for p in ps if p.get("ultima_revision")]
-            out["revision"] = max(revs) if revs else ""
+            out["revision"] = rev_est or (max(revs) if revs else "")
         except Exception:
             pass
         try:
-            ahora = datetime.now()
+            from calendario_judicial import TZ_BOGOTA, ahora_bogota
+            ahora = ahora_bogota()
+
+            def _parsear_fecha_bogota(valor):
+                txt = str(valor or "").strip()
+                if not txt:
+                    return None
+                iso_txt = txt[:-1] + "+00:00" if txt.endswith("Z") else txt
+                try:
+                    dt = datetime.fromisoformat(iso_txt)
+                    return dt.astimezone(TZ_BOGOTA) if dt.tzinfo is not None else dt.replace(tzinfo=TZ_BOGOTA)
+                except Exception:
+                    pass
+                for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+                    try:
+                        return datetime.strptime(txt[:19], fmt).replace(tzinfo=TZ_BOGOTA)
+                    except Exception:
+                        continue
+                return None
+
             # Contar mensajes del usuario tanto en sesiones de historial/ como en historial_chat.json
             vistos_ts = set()
             carpeta_h = os.path.join(BASE, "historial")
@@ -2345,13 +2381,23 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 for fn in os.listdir(carpeta_h):
                     if not fn.endswith(".json"):
                         continue
+                    ruta_h = os.path.join(carpeta_h, fn)
                     try:
-                        s = json.load(open(os.path.join(carpeta_h, fn), encoding="utf-8"))
-                        f_str = str(s.get("actualizado") or s.get("creado") or "")[:19]
-                        if not f_str:
+                        with open(ruta_h, encoding="utf-8") as _fh:
+                            s = json.load(_fh)
+                        if not isinstance(s, dict):
                             continue
-                        fecha = datetime.fromisoformat(f_str)
-                        n_user = sum(1 for m in (s.get("mensajes") or []) if str(m.get("rol", "")).lower() in ("user", "usuario"))
+                        f_raw = s.get("actualizado") or s.get("creado") or s.get("fecha") or ""
+                        fecha = _parsear_fecha_bogota(f_raw)
+                        if fecha is None:
+                            if fn.lower() == "legado_historial_anterior.json":
+                                continue
+                            fecha = datetime.fromtimestamp(os.path.getmtime(ruta_h), tz=TZ_BOGOTA)
+                        n_user = sum(
+                            1 for m in (s.get("mensajes") or [])
+                            if isinstance(m, dict)
+                            and str(m.get("rol") or m.get("role") or "").lower() in ("user", "usuario")
+                        )
                         if n_user <= 0:
                             continue
                         dias = (ahora - fecha).total_seconds() / 86400
@@ -2368,9 +2414,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 for m in (data if isinstance(data, list) else []):
                     if not isinstance(m, dict) or str(m.get("role", "")).lower() not in ("user", "usuario"):
                         continue
-                    try:
-                        fecha = datetime.fromisoformat(str(m.get("iso", ""))[:19])
-                    except Exception:
+                    fecha = _parsear_fecha_bogota(m.get("iso") or m.get("fecha") or "")
+                    if fecha is None:
                         continue
                     dias = (ahora - fecha).total_seconds() / 86400
                     if 0 <= dias <= 7:
@@ -2556,6 +2601,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         if self._web_ok and modo != self._motor_enviado:
             self._motor_enviado = modo
             self._js("setEngine", modo, self._nivel_razonamiento(modo))
+            self._resumen()
 
     def set_control(self, name, active, label=None):
         super().set_control(name, active, label)

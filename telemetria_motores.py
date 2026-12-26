@@ -53,12 +53,37 @@ def _cargar():
             base[m].update(datos[m])
     return base
 
+_SESION_INICIADA = False
+
+def _fecha_hoy_bogota():
+    try:
+        from calendario_judicial import hoy_bogota
+        return hoy_bogota().isoformat()
+    except Exception:
+        from datetime import timedelta, timezone
+        return datetime.now(timezone(timedelta(hours=-5))).date().isoformat()
+
 def _hoy(datos):
-    hoy = date.today().isoformat()
+    global _SESION_INICIADA
+    hoy = _fecha_hoy_bogota()
+    cambio_dia = False
     for m in MOTORES:
         if datos[m].get("ultimo_dia") != hoy:
             datos[m]["peticiones_hoy"] = 0
+            datos[m]["peticiones_sesion"] = 0
             datos[m]["ultimo_dia"] = hoy
+            cambio_dia = True
+    if not _SESION_INICIADA:
+        hubo_reset = False
+        for m in MOTORES:
+            if int(datos[m].get("peticiones_sesion", 0) or 0) != 0:
+                datos[m]["peticiones_sesion"] = 0
+                hubo_reset = True
+        _SESION_INICIADA = True
+        if hubo_reset or cambio_dia:
+            _guardar(datos)
+    elif cambio_dia:
+        _guardar(datos)
     return datos
 
 def _segundos_hasta_fecha_o_hora(txt):
