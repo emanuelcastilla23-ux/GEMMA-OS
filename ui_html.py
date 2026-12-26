@@ -169,6 +169,13 @@ def _resumen_rama_proceso(proceso):
         )
         es_pub = es_pub_titulo or (fecha_valida is None)
         fecha_det = str(item_sel.get("fecha_detectada") or "").strip()[:10]
+        numero_estado = str(item_sel.get("numero_estado") or "").strip()
+        if not numero_estado:
+            from revisar_rama import _extraer_numero_estado
+            numero_estado = _extraer_numero_estado(
+                str(item_sel.get("archivo") or ""),
+                nombre_doc=str(item_sel.get("titulo") or titulo),
+            )
         return {
             "actuacion": titulo,
             "fechaISO": fecha if fecha_valida else "",
@@ -177,7 +184,7 @@ def _resumen_rama_proceso(proceso):
             "estadoActuacion": "consulta_actual",
             "conNovedad": (not es_pub) and _novedad_en_rango(fecha),
             "etiquetaEstado": "Publicación" if es_pub else "Última actuación",
-            "numeroEstado": str(item_sel.get("numero_estado") or "").strip(),
+            "numeroEstado": numero_estado,
             "fechaDetectada": fecha_det if _fecha_iso_valida(fecha_det) else "",
             "fechaPublicacionConocida": bool(fecha_valida),
             "sinVerificarDespacho": _es_publicacion_sin_verificar_despacho(item_sel),
@@ -202,8 +209,16 @@ def _resumen_rama_proceso(proceso):
         fecha_valida = _fecha_iso_valida(fecha)
         fecha_txt = _fecha_es(fecha) if fecha_valida else "fecha no disponible"
         fecha_det = str(visible.get("fecha_detectada") or "").strip()[:10]
+        titulo_vis = str(visible.get("archivo") or visible.get("descripcion") or "Publicación procesal").strip()
+        numero_estado_vis = str(visible.get("numero_estado") or "").strip()
+        if not numero_estado_vis:
+            from revisar_rama import _extraer_numero_estado
+            numero_estado_vis = _extraer_numero_estado(
+                str(visible.get("archivo") or ""),
+                nombre_doc=str(visible.get("titulo") or visible.get("descripcion") or ""),
+            )
         return {
-            "actuacion": str(visible.get("archivo") or visible.get("descripcion") or "Publicación procesal").strip(),
+            "actuacion": titulo_vis,
             "fechaISO": fecha if fecha_valida else "",
             "fecha": _fecha_es(fecha) if fecha_valida else "",
             "tipoActuacion": "publicacion",
@@ -214,7 +229,7 @@ def _resumen_rama_proceso(proceso):
                 if fecha_valida
                 else "Publicación sin fecha"
             ),
-            "numeroEstado": str(visible.get("numero_estado") or "").strip(),
+            "numeroEstado": numero_estado_vis,
             "fechaDetectada": fecha_det if _fecha_iso_valida(fecha_det) else "",
             "fechaPublicacionConocida": bool(fecha_valida),
             "sinVerificarDespacho": _es_publicacion_sin_verificar_despacho(visible),

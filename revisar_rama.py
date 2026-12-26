@@ -479,14 +479,18 @@ def _extraer_fecha_linea_estado(texto, patron):
 
 
 def _extraer_numero_estado(texto, nombre_doc=""):
+    patron = re.compile(
+        r"\bESTADOS?(?:\s+(?:N(?:RO|O)?\.?|N[°º]))?[\s\-.:]*(\d{1,5}(?:\s*-\s*(?:19|20)\d{2}(?!\d))?)(?!\d)",
+        re.I,
+    )
     for fuente in (texto or "", nombre_doc or ""):
-        m = re.search(
-            r"\bESTADO\s+(?:N[°ºo.]*\s*)?(\d{1,5}(?:\s*-\s*\d{4})?)\b",
-            fuente,
-            re.I,
-        )
-        if m:
-            return re.sub(r"\s*-\s*", "-", m.group(1).strip())
+        m = patron.search(fuente)
+        if not m:
+            continue
+        candidato = re.sub(r"\s*-\s*", "-", m.group(1).strip())
+        if re.fullmatch(r"(?:19|20)\d{2}", candidato):
+            continue
+        return candidato
     return ""
 
 
