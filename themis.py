@@ -3,6 +3,7 @@ import json
 import math
 import os
 import re
+import sys
 import unicodedata
 
 import plataforma
@@ -88,13 +89,33 @@ def _partir(texto):
     return chunks
 
 
+_RE_SECRETO = re.compile(
+    r"(?i)(?:bearer\s+[A-Za-z0-9._\-]+|"
+    r"(?:api[_-]?key|token|secret|password|clave)\s*[:=]\s*['\"]?[^\s'\",;]+|"
+    r"\b(?:sk|ghp|gho|github_pat|AIza)[A-Za-z0-9_\-]{10,})"
+)
+
+
+def _log_error(origen, exc):
+    msg = _RE_SECRETO.sub("[REDACTADO]", str(exc or "")).replace("\n", " ").strip()[:200]
+    print(f"[themis] error en {origen} ({type(exc).__name__}): {msg}", file=sys.stderr)
+
+
 def _indexar():
     archivos = _archivos()
-    firma = tuple((a, os.path.getmtime(a)) for a in archivos)
+    firma_lista = []
+    for a in archivos:
+        try:
+            st = os.stat(a)
+        except OSError as exc:
+            _log_error(f"_indexar(stat:{os.path.basename(a)})", exc)
+            continue
+        firma_lista.append((a, st.st_mtime_ns, st.st_size))
+    firma = tuple(firma_lista)
     if firma == _cache["firma"]:
         return
     chunks, df = [], {}
-    for a in archivos:
+    for a, _, _ in firma_lista:
         try:
             with open(a, encoding="utf-8", errors="replace") as f:
                 texto = f.read()
@@ -157,7 +178,8 @@ def contexto_expediente(texto, base_app=None):
     try:
         with open(ruta_rad, encoding="utf-8") as f:
             procesos = json.load(f).get("procesos", [])
-    except Exception:
+    except Exception as exc:
+        _log_error("contexto_expediente(radicados.json)", exc)
         return ""
     if not procesos:
         return ""
@@ -276,5 +298,6 @@ def contexto(texto, forzar=False):
         if calc:
             partes.append(calc)
         return "\n".join(partes) + "\n"
-    except Exception:
+    except Exception as exc:
+        _log_error("contexto", exc)
         return ""

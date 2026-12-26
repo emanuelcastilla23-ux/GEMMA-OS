@@ -65,15 +65,17 @@ def _slug(t):
 
 
 def _descargar(url):
-    ultimo = None
-    intentos = [url] + ([url.replace("https://", "http://", 1)] if url.startswith("https://") else [])
-    for u in intentos:
-        try:
-            with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=60) as r:
-                return r.read(), r.headers.get_content_charset(), r.headers.get("Content-Type", "")
-        except Exception as e:
-            ultimo = e
-    raise RuntimeError("no se pudo descargar %s (%s)" % (url, ultimo))
+    url = (url or "").strip()
+    if not url:
+        raise ValueError("URL vacía: no se puede descargar")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+            return r.read(), r.headers.get_content_charset(), r.headers.get("Content-Type", "")
+    except Exception as e:
+        detalle = "%s: %s" % (type(e).__name__, e)
+        msg = "no se pudo descargar de forma segura %s sin degradar a HTTP (%s)" % (url, detalle)
+        print("[themis_base] %s" % msg, file=sys.stderr)
+        raise RuntimeError(msg) from e
 
 
 def _decodificar(datos, charset):

@@ -487,7 +487,7 @@ def _persistir_debate(texto, motor_nombre, respuesta):
         print("[avatar] no pude persistir debate (" + str(e)[:180] + ")", file=sys.stderr)
 
 
-def _con_codex(texto, rutas, previo, solo_lectura=False):
+def _con_codex(texto, rutas, previo, solo_lectura=False, sandbox_restringido=False, registrar_telemetria=True):
     texto = temperatura.con_rigor(texto)
     estado_browser = "" if solo_lectura else _preparar_browser_skill(texto)
     es_browser = _es_tarea_browser(texto)
@@ -505,9 +505,10 @@ def _con_codex(texto, rutas, previo, solo_lectura=False):
     if not solo_lectura:
         os.makedirs(TRABAJO, exist_ok=True)
     carpeta_trabajo = DIRECTORIO_SOLO_LECTURA if solo_lectura else TRABAJO
+    modo_sandbox = "read-only" if (solo_lectura or sandbox_restringido) else "danger-full-access"
     cmd = [
         _codex_bin(), "exec", "--skip-git-repo-check", "--sandbox",
-        "read-only" if solo_lectura else "danger-full-access",
+        modo_sandbox,
         "--color", "never", "-C", carpeta_trabajo,
     ]
     if solo_lectura:
@@ -548,7 +549,7 @@ def _con_codex(texto, rutas, previo, solo_lectura=False):
             cwd=carpeta_trabajo,
         )
         _salida = (_r.stdout or "") + "\n" + (_r.stderr or "")
-        if _r.returncode != 0 or not (_r.stdout or "").strip():
+        if registrar_telemetria and (_r.returncode != 0 or not (_r.stdout or "").strip()):
             try:
                 telemetria_motores.registrar_resultado("Codex", ok=False, raw_error=_salida, returncode=_r.returncode)
             except Exception:
@@ -788,7 +789,7 @@ def _con_claude(texto, rutas, previo, solo_lectura=False):
     return _resultado("Claude no tiene clave de API configurada (.env) ni sesión de Claude CLI activa.")
 
 
-def _con_opencode(texto, rutas, previo, modelo=None, solo_lectura=False):
+def _con_opencode(texto, rutas, previo, modelo=None, solo_lectura=False, registrar_telemetria=True):
     texto = temperatura.con_rigor(texto)
     estado_browser = "" if solo_lectura else _preparar_browser_skill(texto)
     texto_final, args_f = (
@@ -835,7 +836,7 @@ def _con_opencode(texto, rutas, previo, modelo=None, solo_lectura=False):
             flush=True,
         )
     _crudo_oc = (r.stderr or "") + "\n" + (r.stdout or "")
-    if r.returncode != 0 or any(k in _crudo_oc for k in ('"type":"error"', '"type": "error"', "FreeUsageLimitError", "Insufficient balance", "retryAfterMs")):
+    if registrar_telemetria and (r.returncode != 0 or any(k in _crudo_oc for k in ('"type":"error"', '"type": "error"', "FreeUsageLimitError", "Insufficient balance", "retryAfterMs"))):
         try:
             telemetria_motores.registrar_resultado(nombre_motor, ok=False, raw_error=_crudo_oc, returncode=r.returncode or 1)
         except Exception:
@@ -1355,8 +1356,13 @@ def ejecutar(texto, rutas=None, previo="", *, modo_forzado=None, solo_lectura=Fa
     try:
         import themis
         previo += themis.contexto(texto, forzar=(modo_forzado or modo()) == "themis")
-    except Exception:
-        pass
+    except Exception as exc:
+        _msg = re.sub(
+            r"(?i)(?:bearer\s+[A-Za-z0-9._\-]+|(?:api[_-]?key|token|secret|password|clave)\s*[:=]\s*['\"]?[^\s'\",;]+|\b(?:sk|ghp|gho|github_pat|AIza)[A-Za-z0-9_\-]{10,})",
+            "[REDACTADO]",
+            str(exc or ""),
+        ).replace("\n", " ").strip()[:200]
+        print(f"[avatar] error cargando contexto themis ({type(exc).__name__}): {_msg}", file=sys.stderr)
     rutas_codex = (rutas or []) + fotos
     if modo_forzado is not None and modo_forzado not in MODOS:
         raise ValueError(f"Modo de motor no válido: {modo_forzado}")
@@ -1430,13 +1436,27 @@ def ejecutar(texto, rutas=None, previo="", *, modo_forzado=None, solo_lectura=Fa
         return _r
 
     aviso = ""
+    motor_auto = "Themis" if es_themis else "Auto"
+    if es_themis:
+        try:
+            telemetria_motores.marcar_procesando("Themis", True)
+        except Exception:
+            pass
     if not _pausado():
         try:
-            r = _medir("Codex", lambda: _con_codex(texto, rutas_codex, previo, solo_lectura))
+            if es_themis:
+                r = _con_codex(
+                    texto, rutas_codex, previo, solo_lectura,
+                    sandbox_restringido=True, registrar_telemetria=False,
+                )
+            else:
+                r = _medir("Codex", lambda: _con_codex(texto, rutas_codex, previo, solo_lectura))
             if r.returncode == 0 and (r.stdout or "").strip():
                 print("[avatar] respondio Codex", file=sys.stderr)
-                try: telemetria_motores.registrar_consumo("Themis" if es_themis else "Auto", texto, r.stdout or "")
-                except Exception: pass
+                try:
+                    telemetria_motores.registrar_consumo(motor_auto, texto, r.stdout or "")
+                except Exception:
+                    pass
                 return r
             error = ((r.stderr or "") + (r.stdout or "")).lower()
             if any(x in error for x in MARCAS_LIMITE):
@@ -1451,19 +1471,26 @@ def ejecutar(texto, rutas=None, previo="", *, modo_forzado=None, solo_lectura=Fa
     else:
         print("[avatar] Codex en pausa, uso opencode", file=sys.stderr)
     try:
-        r = _medir("OpenCode", lambda: _con_opencode(texto, rutas, previo, solo_lectura=solo_lectura))
+        if es_themis:
+            r = _con_opencode(texto, rutas, previo, solo_lectura=solo_lectura, registrar_telemetria=False)
+        else:
+            r = _medir("OpenCode", lambda: _con_opencode(texto, rutas, previo, solo_lectura=solo_lectura))
     except Exception as e:
         print(f"[avatar] opencode de respaldo no disponible ({type(e).__name__})", file=sys.stderr, flush=True)
-        try: telemetria_motores.registrar_error("Auto", str(e), returncode=1)
-        except Exception: pass
+        try:
+            telemetria_motores.registrar_error(motor_auto, str(e), returncode=1)
+        except Exception:
+            pass
         return _resultado("Los motores automáticos no están disponibles ahora. Inténtalo de nuevo en un momento.")
     if r.returncode != 0 or not (r.stdout or "").strip():
-        try: telemetria_motores.registrar_error("Auto", (r.stderr or "") + "\n" + (r.stdout or ""), returncode=r.returncode)
-        except Exception: pass
+        try:
+            telemetria_motores.registrar_error(motor_auto, (r.stderr or "") + "\n" + (r.stdout or ""), returncode=r.returncode)
+        except Exception:
+            pass
         return _resultado("Los motores automáticos no pudieron generar una respuesta. Inténtalo de nuevo en un momento.")
     try:
         _persistir_debate(texto, "opencode", getattr(r, "stdout", "") or "")
-        telemetria_motores.registrar_consumo("Themis" if es_themis else "Auto", texto, r.stdout or "")
+        telemetria_motores.registrar_consumo(motor_auto, texto, r.stdout or "")
     except Exception:
         pass
     if aviso and (r.stdout or "").strip():
