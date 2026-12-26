@@ -41,8 +41,20 @@ _TRIVIALES = {
 
 _PATRONES_CORRECCION = (
     r"\b(?:eso\s+est[aá]\s+mal|as[ií]\s+no\s+es|te\s+equivocaste|corrige\s+eso)\b",
-    r"\bno\s+uses\s+(?:(?:ese|este|el|un)\s+)?formato\b",
     r"\bte\s+dije\s+que\b",
+)
+
+_PATRONES_EXCEPCION_PUNTUAL = (
+    r"\bno\s+uses\s+(?:(?:ese|este|el|un)\s+)?formato\b",
+    r"\bsin\s+(?:(?:ese|este|el|un)\s+)?formato\b",
+    r"\bformato\s+(?:minimalista|libre)\b",
+    r"\bsolo\s+(?:por\s+)?esta\s+vez\b",
+    r"\bpor\s+esta\s+vez\b",
+)
+
+_RE_HISTORIAL_MEMORIA = re.compile(
+    r"\[Contexto:\s*conversaci[oó]n reciente\..*?\[Mensaje actual\]\s*",
+    re.S | re.I,
 )
 
 
@@ -52,8 +64,15 @@ def _norm(txt):
     return re.sub(r"\s+", " ", s).strip()
 
 
+def _es_excepcion_puntual(texto):
+    t = _norm(texto)
+    return any(re.search(p, t) for p in _PATRONES_EXCEPCION_PUNTUAL)
+
+
 def _es_correccion_explicita(texto):
     t = _norm(texto)
+    if _es_excepcion_puntual(t):
+        return False
     return any(re.search(p, t) for p in _PATRONES_CORRECCION)
 
 
@@ -63,13 +82,8 @@ def _sugerencia_regla_permanente(texto):
     if patron and len(patron.group(1).strip()) >= 8:
         regla = patron.group(1).strip()
     else:
-        patron = re.search(r"(?i)\bno\s+uses\s+(?:(?:ese|este|el|un)\s+)?formato\b(.*)$", raw)
-        if patron:
-            resto = patron.group(1).strip(" ,.;:")
-            regla = "No uses ese formato" + ("; " + resto if resto else "")
-        else:
-            patron = re.search(r"(?i)\b(?:eso\s+est[aá]\s+mal|as[ií]\s+no\s+es|te\s+equivocaste|corrige\s+eso)\b[,;:]?\s*(.*)$", raw)
-            regla = patron.group(1).strip(" ,.;:") if patron else ""
+        patron = re.search(r"(?i)\b(?:eso\s+est[aá]\s+mal|as[ií]\s+no\s+es|te\s+equivocaste|corrige\s+eso)\b[,;:]?\s*(.*)$", raw)
+        regla = patron.group(1).strip(" ,.;:") if patron else ""
     if len(regla) < 8:
         regla = "Verifica el dato señalado y pregunta qué corrección concreta debo aplicar si no está clara"
     return "Sugerencia: puedes fijarlo con «Regla permanente: " + regla[:200] + "»."
@@ -208,6 +222,9 @@ def _extraer_reglas_usuario(texto):
         return []
     t = _norm(raw)
 
+    if _es_excepcion_puntual(t):
+        return []
+
     patrones_regla = (
         r"\b(?:de\s+ahora\s+en\s+adelante|a\s+partir\s+de\s+ahora|en\s+adelante)\b",
         r"\b(?:siempre\s+que|cada\s+vez\s+que|cuando\s+te\s+pida)\b",
@@ -215,7 +232,6 @@ def _extraer_reglas_usuario(texto):
         r"\b(?:nunca\s+uses|nunca\s+pongas|no\s+vuelvas\s+a|evita\s+siempre|prohibido\s+que)\b",
         r"\b(?:ten\s+en\s+cuenta\s+que|no\s+olvides\s+que|recuerda\s+que)\b",
         r"\b(?:te\s+equivocaste|eso\s+est[aá]\s+mal|as[ií]\s+no\s+es|corrige\s+eso|en\s+realidad\s+(?:es|son|se\s+llama))\b",
-        r"\bno\s+uses\s+(?:(?:ese|este|el|un)\s+)?formato\b",
         r"\bte\s+dije\s+que\b",
     )
     es_regla = any(re.search(p, t) for p in patrones_regla)
@@ -230,12 +246,14 @@ def _extraer_reglas_usuario(texto):
     encontradas = []
     for frag in fragmentos:
         fn = _norm(frag)
+        if _es_excepcion_puntual(fn):
+            continue
         if any(re.search(p, fn) for p in patrones_regla):
             limpia = re.sub(r"\s+", " ", frag).strip()[:280]
-            tipo = "correccion" if re.search(r"\b(equivocaste|mal|asi no|corrige|en realidad|no uses|te dije)\b", fn) else "preferencia"
+            tipo = "correccion" if re.search(r"\b(equivocaste|mal|asi no|corrige|en realidad|te dije)\b", fn) else "preferencia"
             encontradas.append((tipo, limpia))
-    if not encontradas and len(raw) <= 280:
-        tipo = "correccion" if re.search(r"\b(equivocaste|mal|asi no|corrige|en realidad|no uses|te dije)\b", t) else "preferencia"
+    if not encontradas and len(raw) <= 280 and not _es_excepcion_puntual(t):
+        tipo = "correccion" if re.search(r"\b(equivocaste|mal|asi no|corrige|en realidad|te dije)\b", t) else "preferencia"
         encontradas.append((tipo, re.sub(r"\s+", " ", raw).strip()))
     return encontradas[:3]
 
@@ -532,17 +550,32 @@ def instalar_cache_motor():
         )
         # Solo usar caché en consultas cortas y estáticas cuando autonomía esté activa y no haya pedido complejo
         if mem.get("autonomia_activa", True) and not rutas and not es_pedido_complejo and len(prompt or "") <= 280:
-            clave_raw = f"{contexto.strip()}||{prompt.strip()}"
+            contexto_sin_historial = _RE_HISTORIAL_MEMORIA.sub("", contexto or "")
+            contexto_estable = re.sub(r"\s+", " ", contexto_sin_historial).strip()
+            huella_reglas = hashlib.sha256(contexto_estable.encode("utf-8")).hexdigest()[:16]
+            perfil = ""
+            modo_fn = getattr(motor, "modo", None)
+            if callable(modo_fn):
+                try:
+                    perfil = str(modo_fn() or "").strip()
+                except Exception:
+                    perfil = ""
+            clave_raw = f"v2||{perfil}||{huella_reglas}||{_norm(prompt)}"
             h = hashlib.sha256(clave_raw.encode("utf-8")).hexdigest()[:24]
             cache = _cargar_json(RUTA_CACHE_IA, {})
-            if h in cache and cache[h].get("stdout"):
+            if h in cache and isinstance(cache[h], dict) and cache[h].get("stdout"):
+                entrada = dict(cache[h])
+                entrada["usos"] = int(entrada.get("usos", 1)) + 1
+                entrada["ultimo_uso"] = time.time()
+                cache[h] = entrada
+                _guardar_json(RUTA_CACHE_IA, cache)
                 mem["total_optimizaciones"] = int(mem.get("total_optimizaciones", 0)) + 1
                 mem["tiempo_ahorrado_seg"] = round(float(mem.get("tiempo_ahorrado_seg", 0.0)) + 8.5, 1)
                 _guardar_json(RUTA_MEMORIA, mem)
                 return subprocess.CompletedProcess(
                     args=["cache_aprendizaje"],
                     returncode=0,
-                    stdout=cache[h]["stdout"],
+                    stdout=entrada["stdout"],
                     stderr="",
                 )
 
@@ -555,11 +588,18 @@ def instalar_cache_motor():
                     "stdout": out,
                     "usos": 1,
                     "guardado_en": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                    "ultimo_uso": time.time(),
                     "duracion_base": round(dur, 2),
                 }
-                if len(cache) > 120:
-                    mas_viejo = next(iter(cache))
-                    cache.pop(mas_viejo, None)
+                while len(cache) > 120:
+                    victima = min(
+                        cache.keys(),
+                        key=lambda k: (
+                            int((cache.get(k) or {}).get("usos", 1)) if isinstance(cache.get(k), dict) else 1,
+                            float((cache.get(k) or {}).get("ultimo_uso", 0.0)) if isinstance(cache.get(k), dict) else 0.0,
+                        ),
+                    )
+                    cache.pop(victima, None)
                 _guardar_json(RUTA_CACHE_IA, cache)
             return res
 
