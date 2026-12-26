@@ -912,6 +912,7 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
 
     def procesar_estado_y_elegir_auto(ruta_est):
         anotacion, fila = "", ""
+        estado_pdf_leido = False
         if ruta_est and os.path.exists(ruta_est):
             valido_est, motivo_est = validar_archivo_pdf(ruta_est)
             if not valido_est:
@@ -927,11 +928,19 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
             if not verif_desp.get("ok"):
                 terminar(verif_desp.get("motivo") or f"El estado leído corresponde a '{verif_desp.get('despacho_leido', '')}'.")
                 return
+            estado_pdf_leido = True
             anotacion, fila = extraer_pista_desde_estado(txt_est, rad, proc.get("nombre", ""))
             log(f"Pista en tabla de estado: anotacion='{anotacion}' | fila='{fila[:140]}'")
 
         nombres_visibles = [d["nombre"] for d in st["docs_tabla"]]
         candidatos_sueltos = [d for d in st["docs_tabla"] if not es_documento_estado_general(d["nombre"])]
+        pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})" if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad)
+        if _debe_abortar_radicado_ausente_en_estado(estado_pdf_leido, fila, candidatos_sueltos, pat_rad):
+            st["radicado_no_en_estado"] = True
+            terminar(
+                f"El proceso con radicado {rad} no aparece en esta publicación/estado del despacho."
+            )
+            return
         if not candidatos_sueltos:
             st["sin_providencia_suelta"] = True
             terminar(
@@ -947,7 +956,6 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
         pistas = set(_norm(anotacion + " " + palabras_extra).split())
         pistas -= {"AUTO", "DE", "DEL", "LA", "EL", "LOS", "LAS", "POR", "CON", "PARA", "QUE", "DOCUMENTO", "DESCARGA", "RESUMEN"}
         apellidos = [w for w in _norm(proc.get("nombre", "")).split() if len(w) >= 4]
-        pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})" if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad)
 
         mejor_doc, mejor_pts = None, -999
         for d in candidatos_sueltos:
@@ -1049,6 +1057,20 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
         if st["resultado"]:
             degradacion_servicios.limpiar_checkpoint(f"descargar_rama:{rad}")
             res_final = st["resultado"]
+        elif st.get("radicado_no_en_estado"):
+            degradacion_servicios.limpiar_checkpoint(f"descargar_rama:{rad}")
+            motivo_ausente = st["err"] or f"El proceso con radicado {rad} no aparece en esta publicación/estado del despacho."
+            res_final = {
+                "ok": False,
+                "radicado_no_en_estado": True,
+                "sin_providencia_suelta": False,
+                "degradado": False,
+                "reanudable": False,
+                "radicado": rad,
+                "causa_real": motivo_ausente,
+                "mensaje": motivo_ausente,
+                "mensaje_usuario": motivo_ausente,
+            }
         elif st.get("sin_providencia_suelta"):
             degradacion_servicios.limpiar_checkpoint(f"descargar_rama:{rad}")
             motivo_claro = st["err"] or mensaje_sin_providencia_suelta(proc, filtros=filtros)
@@ -1165,17 +1187,41 @@ def registrar_descarga_probatoria(
     }
 
 
+def _debe_abortar_radicado_ausente_en_estado(estado_pdf_leido, fila, candidatos_sueltos, pat_rad):
+    """Retorna True si el estado PDF fue leído, el radicado no figura en él y no hay adjunto directo por radicado."""
+    if not estado_pdf_leido or str(fila or "").strip():
+        return False
+    hay_adjunto_por_radicado = any(
+        re.search(pat_rad, _norm(d.get("nombre", "")).replace("_", " "))
+        for d in (candidatos_sueltos or [])
+        if isinstance(d, dict)
+    )
+    return not hay_adjunto_por_radicado
+
+
+def _publicacion_despacho_verificado(pub):
+    """Retorna True solo si la publicación tiene despacho confirmado y trazabilidad mínima."""
+    if not isinstance(pub, dict):
+        return False
+    if pub.get("despacho_confirmado") is not True:
+        return False
+    return bool(str(pub.get("fase") or "").strip() or str(pub.get("verificado_en") or "").strip())
+
+
 def ejecutar_solicitud(consulta):
     proc, err = seleccionar_proceso(consulta)
     if err:
         return {"ok": False, "mensaje": err}
     fecha_obj = _validar_fecha_iso(extraer_fecha_consulta(consulta))
     if not fecha_obj:
-        pubs = (
-            (proc.get("historial_portal") or [])
-            + (proc.get("novedades") or [])
-            + (proc.get("ultimas_publicaciones_visibles") or [])
-        )
+        pubs = [
+            p for p in (
+                (proc.get("historial_portal") or [])
+                + (proc.get("novedades") or [])
+                + (proc.get("ultimas_publicaciones_visibles") or [])
+            )
+            if _publicacion_despacho_verificado(p)
+        ]
         fechas = sorted(
             [
                 f_v

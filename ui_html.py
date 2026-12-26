@@ -82,7 +82,10 @@ def _es_publicacion_sin_verificar_despacho(item):
     """Indica si una publicación visible carece de trazabilidad o confirmación de despacho."""
     if not isinstance(item, dict):
         return True
-    return not all(k in item for k in _CAMPOS_VERIF_PUBLICACION) or item.get("despacho_confirmado") is False
+    return (
+        not all(k in item for k in _CAMPOS_VERIF_PUBLICACION)
+        or item.get("despacho_confirmado") is not True
+    )
 
 
 def _formatear_publicacion_visible_ui(item):
@@ -122,6 +125,8 @@ def _fecha_orden_proceso(proceso, resumen_rama=None):
                 for item in items:
                     if not isinstance(item, dict):
                         continue
+                    if _es_publicacion_sin_verificar_despacho(item):
+                        continue
                     for k in ("fecha_iso", "fechaISO", "fecha"):
                         f_i = str(item.get(k) or "").strip()[:10]
                         if _fecha_iso_valida(f_i):
@@ -133,7 +138,10 @@ def _resumen_rama_proceso(proceso):
     """Resume la consulta actual sin confundir publicaciones visibles con actuaciones."""
     estado = str(proceso.get("estado_consulta") or "")
     consulta_actual = (estado.startswith("ok_") and estado != "ok_sin_resultados") or estado == "revision_parcial"
-    historial = proceso.get("historial_portal") or [] if consulta_actual else []
+    historial = [
+        item for item in (proceso.get("historial_portal") or [])
+        if isinstance(item, dict) and not _es_publicacion_sin_verificar_despacho(item)
+    ] if consulta_actual else []
     claves_actuales = {
         (str(item.get("titulo") or "").strip(), str(item.get("fecha_iso") or item.get("fecha") or "").strip()[:10])
         for item in historial if isinstance(item, dict)
@@ -141,6 +149,7 @@ def _resumen_rama_proceso(proceso):
     novedades_actuales = [
         item for item in (proceso.get("novedades") or [])
         if isinstance(item, dict)
+        and not _es_publicacion_sin_verificar_despacho(item)
         and (str(item.get("titulo") or "").strip(), str(item.get("fecha_iso") or item.get("fecha") or "").strip()[:10]) in claves_actuales
     ]
     publicaciones = [item for item in historial if isinstance(item, dict)] + novedades_actuales
@@ -174,7 +183,10 @@ def _resumen_rama_proceso(proceso):
             "sinVerificarDespacho": _es_publicacion_sin_verificar_despacho(item_sel),
         }
 
-    visibles = [item for item in (proceso.get("ultimas_publicaciones_visibles") or []) if isinstance(item, dict)]
+    visibles = [
+        item for item in (proceso.get("ultimas_publicaciones_visibles") or [])
+        if isinstance(item, dict) and not _es_publicacion_sin_verificar_despacho(item)
+    ]
     visible = (
         max(
             visibles,
@@ -218,6 +230,7 @@ def _resumen_rama_proceso(proceso):
         "numeroEstado": "",
         "fechaDetectada": "",
         "fechaPublicacionConocida": False,
+        "sinVerificarDespacho": False,
     }
 
 

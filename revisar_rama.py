@@ -4293,7 +4293,10 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
 
             p["historial_portal"] = hallados_norm
             if hallados_norm:
-                visibles = p.get("ultimas_publicaciones_visibles") or []
+                visibles = [
+                    v for v in (p.get("ultimas_publicaciones_visibles") or [])
+                    if isinstance(v, dict) and v.get("despacho_confirmado") is True
+                ]
                 claves_visibles = {(v.get("fecha"), v.get("archivo")) for v in visibles if isinstance(v, dict)}
                 items_por_clave = {
                     (item.get("fecha_iso") or "", item.get("titulo") or ""): item
@@ -4339,11 +4342,21 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                         nuevos_visibles.append(nuevo_vis)
                 if nuevos_visibles:
                     p["ultimas_publicaciones_visibles"] = (nuevos_visibles + visibles)[:6]
+                else:
+                    p["ultimas_publicaciones_visibles"] = visibles[:6]
             elif estado == "ok_sin_resultados":
+                visibles_verificados = []
                 for visible in p.get("ultimas_publicaciones_visibles") or []:
-                    if isinstance(visible, dict):
+                    if isinstance(visible, dict) and visible.get("despacho_confirmado") is True:
                         visible["vigente"] = False
                         visible["fecha_consulta"] = hoy
+                        visibles_verificados.append(visible)
+                p["ultimas_publicaciones_visibles"] = visibles_verificados
+            else:
+                p["ultimas_publicaciones_visibles"] = [
+                    v for v in (p.get("ultimas_publicaciones_visibles") or [])
+                    if isinstance(v, dict) and v.get("despacho_confirmado") is True
+                ]
 
             recientes = []
             for item in hallados_norm:
@@ -4354,7 +4367,12 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
                 )
                 if es_estado_desp_activo or (fecha_ref and fecha_ref >= desde):
                     recientes.append(item)
-            ya_registradas = {(n.get("titulo"), n.get("fecha_iso") or "") for n in p.get("novedades", [])}
+            novedades_verificadas = [
+                n for n in (p.get("novedades") or [])
+                if isinstance(n, dict) and n.get("despacho_confirmado") is True
+            ]
+            p["novedades"] = novedades_verificadas
+            ya_registradas = {(n.get("titulo"), n.get("fecha_iso") or "") for n in novedades_verificadas}
             for item in recientes:
                 clave_nov = (item["titulo"], item.get("fecha_iso") or "")
                 if clave_nov not in ya_registradas:
