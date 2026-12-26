@@ -1,3 +1,4 @@
+import persistencia_json
 import plataforma
 import json, os, re, sys, unicodedata
 import subprocess_compat as subprocess
@@ -43,7 +44,9 @@ def _cargar_perfil():
     }
     try:
         if os.path.exists(RUTA_PERFIL):
-            datos = json.load(open(RUTA_PERFIL, encoding="utf-8"))
+            datos, _ = persistencia_json.leer_json_seguro(
+                RUTA_PERFIL, dict, tipo_esperado=dict, respaldar_corrupto=False
+            )
             for k in ("nombre", "cedula", "asesor_conciliacion", "sede_centro", "correo_centro"):
                 if datos.get(k):
                     defecto[k] = datos[k]
@@ -76,7 +79,9 @@ def _obtener_radicado_interno(texto, persistir=True):
     data = {"anio": anio, "ultimo": 0}
     try:
         if os.path.exists(RUTA_CONSECUTIVO):
-            cargado = json.load(open(RUTA_CONSECUTIVO, encoding="utf-8"))
+            cargado, _ = persistencia_json.leer_json_seguro(
+                RUTA_CONSECUTIVO, dict, tipo_esperado=dict, respaldar_corrupto=True
+            )
             if str(cargado.get("anio")) == anio:
                 data["ultimo"] = int(cargado.get("ultimo", 0))
     except Exception:
@@ -86,10 +91,7 @@ def _obtener_radicado_interno(texto, persistir=True):
     if persistir:
         try:
             os.makedirs(CARPETA_CONCILIACIONES, exist_ok=True)
-            tmp = RUTA_CONSECUTIVO + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, RUTA_CONSECUTIVO)
+            persistencia_json.escribir_json_atomico(RUTA_CONSECUTIVO, data, usar_lock=True)
         except Exception:
             pass
 

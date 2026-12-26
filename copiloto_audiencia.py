@@ -1,3 +1,4 @@
+import persistencia_json
 import plataforma
 import http.server, json, os, re, shutil, signal, socketserver, sys, tempfile, threading, time, unicodedata
 import subprocess_compat as subprocess
@@ -109,20 +110,16 @@ def _norm(txt):
     return re.sub(r"\s+", " ", s).strip()
 
 def _cargar_estado():
-    if not os.path.exists(RUTA_ESTADO):
-        return {"activo": False, "especialidad": "juridico", "intervenciones": []}
-    try:
-        with open(RUTA_ESTADO, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {"activo": False, "especialidad": "juridico", "intervenciones": []}
+    datos, _ = persistencia_json.leer_json_seguro(
+        RUTA_ESTADO,
+        lambda: {"activo": False, "especialidad": "juridico", "intervenciones": []},
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    return datos
 
 def _escribir_estado_atomico(data):
-    os.makedirs(os.path.dirname(RUTA_ESTADO), exist_ok=True)
-    tmp = f"{RUTA_ESTADO}.tmp.{os.getpid()}.{threading.get_ident()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, RUTA_ESTADO)
+    persistencia_json.escribir_json_atomico(RUTA_ESTADO, data, usar_lock=True)
 
 def _guardar_estado(data):
     _escribir_estado_atomico(data)
@@ -145,7 +142,10 @@ def _buscar_contexto(texto, especialidad):
     t = _norm(texto)
     if especialidad == "juridico" and os.path.exists(RUTA_JSON):
         try:
-            procesos = json.load(open(RUTA_JSON, encoding="utf-8")).get("procesos", [])
+            datos_rad, _ = persistencia_json.leer_json_seguro(
+                RUTA_JSON, dict, tipo_esperado=dict, respaldar_corrupto=False
+            )
+            procesos = datos_rad.get("procesos", [])
             for p in procesos:
                 nom = _norm(p.get("nombre", ""))
                 tokens = [w for w in nom.split() if len(w) >= 3]
@@ -763,14 +763,25 @@ def _worker_vivo(especialidad, caso, contexto, modo_fuente):
                             _es_ext_w, _q_ext_w = extraer_consulta_externa(txt)
                             if _es_ext_w and _q_ext_w:
                                 print(f"[copiloto_vivo:{clave_fuente}] consulta externa: {_q_ext_w}", flush=True)
+                                _tmp_ext = ""
                                 try:
-                                    _tmp_ext = os.path.join(BASE, ".consulta_externa.tmp")
                                     _dst_ext = os.path.join(BASE, ".consulta_externa.txt")
-                                    with open(_tmp_ext, "w", encoding="utf-8") as _fe:
+                                    os.makedirs(BASE, exist_ok=True)
+                                    _fd_ext, _tmp_ext = tempfile.mkstemp(prefix=".consulta_externa.", suffix=".tmp", dir=BASE)
+                                    with os.fdopen(_fd_ext, "w", encoding="utf-8") as _fe:
                                         _fe.write(_q_ext_w)
+                                        _fe.flush()
+                                        os.fsync(_fe.fileno())
                                     os.replace(_tmp_ext, _dst_ext)
+                                    _tmp_ext = ""
                                 except Exception:
                                     pass
+                                finally:
+                                    if _tmp_ext and os.path.exists(_tmp_ext):
+                                        try:
+                                            os.unlink(_tmp_ext)
+                                        except OSError:
+                                            pass
                                 continue
                             if txt and not aluc_re.match(txt) and not _es_duplicado_copiloto(txt):
                                 print(f"[copiloto_vivo:{clave_fuente}] escuchado: {txt}", flush=True)
@@ -824,7 +835,9 @@ def _exportar_docx_final(estado):
         perfil = {"nombre": "[NOMBRE SIN REGISTRAR]", "cedula": "[CÉDULA SIN REGISTRAR]"}
         try:
             if os.path.exists(RUTA_PERFIL):
-                d = json.load(open(RUTA_PERFIL, encoding="utf-8"))
+                d, _ = persistencia_json.leer_json_seguro(
+                    RUTA_PERFIL, dict, tipo_esperado=dict, respaldar_corrupto=False
+                )
                 perfil.update({k: v for k, v in d.items() if v})
         except Exception:
             pass

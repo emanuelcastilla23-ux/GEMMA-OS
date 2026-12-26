@@ -10,6 +10,8 @@ import os
 import re
 import unicodedata
 
+import persistencia_json
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA = os.path.join(BASE, "config_temperatura.json")
 POR_DEFECTO = {"rigurosa": 0.1, "equilibrada": 0.4, "creativa": 0.8, "themis": 0.3}
@@ -65,20 +67,29 @@ def categoria(texto):
 def _valores():
     v = dict(POR_DEFECTO)
     ruta_ui = os.path.join(BASE, "config_ui_editorial.json")
-    try:
-        with open(ruta_ui, encoding="utf-8") as f_ui:
-            t_ui = json.load(f_ui).get("temperatura")
-            if isinstance(t_ui, (int, float)):
-                v["equilibrada"] = max(0.0, min(1.0, float(t_ui)))
-    except Exception:
-        pass
-    try:
-        with open(RUTA, encoding="utf-8") as f:
-            for k, x in json.load(f).items():
-                if k in v:
+    datos_ui, ok_ui = persistencia_json.leer_json_seguro(
+        ruta_ui,
+        dict,
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    if ok_ui:
+        t_ui = datos_ui.get("temperatura")
+        if isinstance(t_ui, (int, float)):
+            v["equilibrada"] = max(0.0, min(1.0, float(t_ui)))
+    datos, ok = persistencia_json.leer_json_seguro(
+        RUTA,
+        dict,
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    if ok:
+        for k, x in datos.items():
+            if k in v:
+                try:
                     v[k] = max(0.0, min(1.0, float(x)))
-    except Exception:
-        pass
+                except (ValueError, TypeError):
+                    pass
     return v
 
 
@@ -88,10 +99,7 @@ def fijar_equilibrada(valor):
     actual = _valores()
     actual["equilibrada"] = val
     try:
-        tmp = RUTA + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(actual, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, RUTA)
+        persistencia_json.escribir_json_atomico(RUTA, actual, usar_lock=True)
     except Exception:
         pass
     return val

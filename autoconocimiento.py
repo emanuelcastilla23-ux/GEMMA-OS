@@ -7,6 +7,7 @@ import platform
 import re
 import unicodedata
 
+import persistencia_json
 import plataforma
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -201,10 +202,7 @@ def obtener_manifiesto(forzar=False):
     datos = _construir_manifiesto(firma)
     datos["memoria"] = bloque_mem
     try:
-        tmp = RUTA_MANIFIESTO + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(datos, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, RUTA_MANIFIESTO)
+        persistencia_json.escribir_json_atomico(RUTA_MANIFIESTO, datos, usar_lock=True)
     except OSError:
         pass
     _cache_mem.update(firma=firma, datos=datos)
@@ -224,16 +222,19 @@ def estado_vivo():
 
     procs_activos = 0
     try:
-        with open(os.path.join(BASE, "radicados.json"), encoding="utf-8") as f:
-            procs = json.load(f).get("procesos", [])
+        datos_rad, _ = persistencia_json.leer_json_seguro(
+            os.path.join(BASE, "radicados.json"), dict, tipo_esperado=dict, respaldar_corrupto=False
+        )
+        procs = datos_rad.get("procesos", [])
         procs_activos = sum(1 for p in procs if p.get("activo", True) is not False)
     except Exception:
         pass
 
     terminos_n = 0
     try:
-        with open(os.path.join(BASE, "terminos.json"), encoding="utf-8") as f:
-            t_data = json.load(f)
+        t_data, _ = persistencia_json.leer_json_seguro(
+            os.path.join(BASE, "terminos.json"), (dict, list), tipo_esperado=(dict, list), respaldar_corrupto=False
+        )
         t_list = t_data.get("terminos", []) if isinstance(t_data, dict) else (t_data if isinstance(t_data, list) else [])
         terminos_n = len(t_list)
     except Exception:
@@ -242,8 +243,9 @@ def estado_vivo():
     ultima_rev = "sin registro"
     errores_portal = 0
     try:
-        with open(os.path.join(BASE, "estado_vigilancia.json"), encoding="utf-8") as f:
-            ev = json.load(f)
+        ev, _ = persistencia_json.leer_json_seguro(
+            os.path.join(BASE, "estado_vigilancia.json"), dict, tipo_esperado=dict, respaldar_corrupto=False
+        )
         ultima_rev = ev.get("ultima_revision") or ultima_rev
         errores_portal = int((ev.get("resumen_excel") or {}).get("errores_portal", 0) or 0)
     except Exception:
@@ -251,8 +253,10 @@ def estado_vivo():
 
     reglas_activas = 0
     try:
-        with open(os.path.join(BASE, "reglas_permanentes.json"), encoding="utf-8") as f:
-            reglas_activas = sum(1 for r in json.load(f) if isinstance(r, dict) and r.get("activa"))
+        reglas, _ = persistencia_json.leer_json_seguro(
+            os.path.join(BASE, "reglas_permanentes.json"), list, tipo_esperado=list, respaldar_corrupto=False
+        )
+        reglas_activas = sum(1 for r in reglas if isinstance(r, dict) and r.get("activa"))
     except Exception:
         pass
 

@@ -7,6 +7,7 @@ con python-docx cuando el usuario lo pide en modo Debate.
 
 import json
 import os
+import persistencia_json
 import re
 import shutil
 import subprocess_compat as subprocess
@@ -95,12 +96,13 @@ def _palabras(texto):
 
 def cargar():
     """Devuelve la memoria del debate; nunca falla por un archivo corrupto."""
-    try:
-        with open(RUTA_MEMORIA, encoding="utf-8") as archivo:
-            datos = json.load(archivo)
-        if not isinstance(datos, dict):
-            raise ValueError("memoria inválida")
-    except (OSError, ValueError, TypeError):
+    datos, ok = persistencia_json.leer_json_seguro(
+        RUTA_MEMORIA,
+        lambda: json.loads(json.dumps(_VACIA)),
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    if not ok:
         return json.loads(json.dumps(_VACIA))
     memoria = json.loads(json.dumps(_VACIA))
     memoria.update(datos)
@@ -118,10 +120,7 @@ def cargar():
 
 
 def _guardar(memoria):
-    temporal = RUTA_MEMORIA + ".tmp"
-    with open(temporal, "w", encoding="utf-8") as archivo:
-        json.dump(memoria, archivo, ensure_ascii=False, indent=2)
-    os.replace(temporal, RUTA_MEMORIA)
+    persistencia_json.escribir_json_atomico(RUTA_MEMORIA, memoria, usar_lock=True)
 
 
 def olvidar():
@@ -286,11 +285,16 @@ def es_solicitud_documento(texto):
 
 
 def _memoria_desde_historial(excluir=""):
-    try:
-        data = json.loads(open(os.path.join(BASE, "historial_chat.json"), encoding="utf-8").read())
-    except Exception:
+    ruta_hist = os.path.join(BASE, "historial_chat.json")
+    if not os.path.exists(ruta_hist):
         return None
-    if not isinstance(data, list):
+    data, ok = persistencia_json.leer_json_seguro(
+        ruta_hist,
+        list,
+        tipo_esperado=list,
+        respaldar_corrupto=True,
+    )
+    if not ok or not isinstance(data, list):
         return None
     for i in range(len(data) - 1, -1, -1):
         if isinstance(data[i], dict) and data[i].get("role") == "separator":
@@ -335,10 +339,12 @@ def _memoria_desde_historial(excluir=""):
 
 def _indicaciones_usuario(texto_actual=""):
     """Recopila todas las indicaciones/aclaraciones del usuario en la sesión activa."""
-    try:
-        data = json.loads(open(os.path.join(BASE, "historial_chat.json"), encoding="utf-8").read())
-    except Exception:
-        data = []
+    data, _ = persistencia_json.leer_json_seguro(
+        os.path.join(BASE, "historial_chat.json"),
+        list,
+        tipo_esperado=list,
+        respaldar_corrupto=True,
+    )
     if not isinstance(data, list):
         data = []
     for i in range(len(data) - 1, -1, -1):

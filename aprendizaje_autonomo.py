@@ -1,4 +1,5 @@
 import hashlib, json, os, re, threading, time, unicodedata
+import persistencia_json
 import subprocess_compat as subprocess
 from datetime import date, datetime
 
@@ -98,21 +99,20 @@ def _firma_intencion(texto):
 
 def _cargar_json(ruta, defecto):
     with _LOCK:
-        if not os.path.exists(ruta):
-            return json.loads(json.dumps(defecto))
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return json.loads(json.dumps(defecto))
+        tipo = type(defecto) if defecto is not None else None
+        datos, _ = persistencia_json.leer_json_seguro(
+            ruta,
+            lambda: json.loads(json.dumps(defecto)),
+            tipo_esperado=tipo,
+            respaldar_corrupto=True,
+            usar_lock=True,
+        )
+        return datos
 
 
 def _guardar_json(ruta, data):
     with _LOCK:
-        tmp = f"{ruta}.tmp.{os.getpid()}.{threading.get_ident()}"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, ruta)
+        persistencia_json.escribir_json_atomico(ruta, data, usar_lock=True)
 
 
 def _es_ruta_rapida_valida(firma, modulo):
@@ -279,7 +279,10 @@ def _identificar_casos_mencionados(texto, salida=""):
     if not os.path.exists(RUTA_RADICADOS):
         return []
     try:
-        procesos = json.load(open(RUTA_RADICADOS, encoding="utf-8")).get("procesos", [])
+        datos_rad, _ = persistencia_json.leer_json_seguro(
+            RUTA_RADICADOS, dict, tipo_esperado=dict, respaldar_corrupto=True
+        )
+        procesos = datos_rad.get("procesos", [])
     except Exception:
         return []
     combinado = _norm(f"{texto} {salida}")
@@ -448,7 +451,9 @@ def contexto_integral(texto="", modo="general", limite_chars=2200):
         alertas_term = {}
         if os.path.exists(RUTA_TERMINOS):
             try:
-                td = json.load(open(RUTA_TERMINOS, encoding="utf-8"))
+                td, _ = persistencia_json.leer_json_seguro(
+                    RUTA_TERMINOS, dict, tipo_esperado=dict, respaldar_corrupto=True
+                )
                 for item in (td.get("todos_los_terminos_activos") or td.get("terminos") or []):
                     if isinstance(item, dict) and item.get("radicado"):
                         alertas_term[str(item["radicado"])] = item
@@ -489,7 +494,9 @@ def contexto_integral(texto="", modo="general", limite_chars=2200):
     if modo in ("general", "memorial") and any(k in _norm(texto) for k in ("bitacora", "gestion", "memorial", "audiencia", "conciliacion", "consultorio")):
         if os.path.exists(RUTA_BITACORA):
             try:
-                evs = json.load(open(RUTA_BITACORA, encoding="utf-8"))
+                evs, _ = persistencia_json.leer_json_seguro(
+                    RUTA_BITACORA, list, tipo_esperado=list, respaldar_corrupto=True
+                )
                 if isinstance(evs, list) and evs:
                     ult = [f"- [{ev.get('fecha')} {ev.get('hora')}] {ev.get('accion')} ({ev.get('cliente') or 'N/A'}): {ev.get('detalle')}" for ev in evs[-3:]]
                     partes.append("Últimos registros en bitácora del Consultorio:\n" + "\n".join(ult))
@@ -878,7 +885,9 @@ def _copiloto_esta_activo():
     try:
         ruta_est = os.path.join(BASE, "estado_copiloto.json")
         if os.path.exists(ruta_est):
-            data = json.load(open(ruta_est, encoding="utf-8"))
+            data, _ = persistencia_json.leer_json_seguro(
+                ruta_est, dict, tipo_esperado=dict, respaldar_corrupto=True
+            )
             return bool(data.get("activo"))
     except Exception:
         pass

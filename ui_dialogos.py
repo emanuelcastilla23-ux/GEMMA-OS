@@ -10,6 +10,7 @@ import math
 import os
 import threading
 import sys
+import persistencia_json
 from recursos import resolver_ruta_asset
 try:
     import telemetria_motores
@@ -676,21 +677,18 @@ class ModernAvatarWindow(QMainWindow):
             pass
 
     def _load_history(self):
-        try:
-            with open(self.history_path, encoding="utf-8") as stream:
-                data = json.load(stream)
-            if isinstance(data, list):
-                return [m for m in data[-300:] if isinstance(m, dict) and m.get("role") in ("user", "assistant", "separator")]
-        except (OSError, ValueError, TypeError):
-            pass
+        data, ok = persistencia_json.leer_json_seguro(
+            self.history_path,
+            list,
+            tipo_esperado=list,
+            respaldar_corrupto=True,
+        )
+        if ok and isinstance(data, list):
+            return [m for m in data[-300:] if isinstance(m, dict) and m.get("role") in ("user", "assistant", "separator")]
         return []
 
     def _save_history(self):
-        os.makedirs(os.path.dirname(self.history_path), exist_ok=True)
-        temp_path = self.history_path + ".tmp"
-        with open(temp_path, "w", encoding="utf-8") as stream:
-            json.dump(self._messages[-300:], stream, ensure_ascii=False, indent=2)
-        os.replace(temp_path, self.history_path)
+        persistencia_json.escribir_json_atomico(self.history_path, self._messages[-300:], usar_lock=True)
 
     def _build(self, engines):
         root = QWidget()

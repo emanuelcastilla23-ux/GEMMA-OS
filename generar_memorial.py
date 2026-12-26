@@ -90,7 +90,10 @@ def _reglas_juridicas():
 def seleccionar_proceso(consulta):
     if not os.path.exists(RUTA_JSON):
         return None
-    procesos = json.load(open(RUTA_JSON, encoding="utf-8")).get("procesos", [])
+    datos_rad, _ = persistencia_json.leer_json_seguro(
+        RUTA_JSON, dict, tipo_esperado=dict, respaldar_corrupto=False
+    )
+    procesos = datos_rad.get("procesos", [])
     t = _norm(consulta)
     m_rad = re.search(r"(\d{23})", re.sub(r"[\s-]+", "", consulta or ""))
     if m_rad:

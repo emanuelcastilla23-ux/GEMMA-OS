@@ -928,6 +928,12 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
   <script>
+    function esc(s) {
+      return String(s).replace(/[&<>"'`]/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c];
+      });
+    }
+
     // Configuración de las 4 paletas de color
     const themes = {
       obsidian: {
@@ -1344,6 +1350,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
 
       processList.innerHTML = filtrados.map(p => {
         const confirming = pendingDeleteRadicado === p.radicado;
+        const radEsc = esc(p.radicado || '');
         const novedadRecienteProceso = novedadReciente(p);
         const esPublicacion = p.tipoActuacion === 'publicacion';
         const etiquetaChip = p.etiquetaEstado || (esPublicacion ? 'Publicación sin fecha' : 'Última actuación');
@@ -1352,70 +1359,72 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           : novedadRecienteProceso
             ? 'Nueva actuación' + (p.fecha ? ' · ' + p.fecha : '')
             : (fechaProcesoAntigua(p) ? 'Última actuación · ' + (p.fecha || '') : 'Última actuación');
+        const rutaCarpeta = (p.carpetaProbatoria && p.carpetaProbatoria.ruta) ? p.carpetaProbatoria.ruta : 'Abrir carpeta probatoria';
+        const totalDocs = (p.carpetaProbatoria && p.carpetaProbatoria.total_documentos) ? ' (' + esc(p.carpetaProbatoria.total_documentos) + ')' : '';
         return `
           <div class="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl" style="background-color: var(--bg-card); border: 1px solid var(--border-hairline);">
             <div class="min-w-0 space-y-1">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="font-mono text-[12.5px] font-semibold tracking-tight" style="color: var(--text-primary);">${formatRadicado(p.radicado)}</span>
-                <span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${p.clase}</span>
+                <span class="font-mono text-[12.5px] font-semibold tracking-tight" style="color: var(--text-primary);">${esc(formatRadicado(p.radicado))}</span>
+                <span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${esc(p.clase || '')}</span>
                 ${typeof badgeSemaforo === 'function' ? badgeSemaforo(p.semaforo) : ''}
                 ${!esPublicacion && novedadRecienteProceso && p.estadoActuacion === 'consulta_actual' ? `
                   <span class="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--active-soft); color: var(--active-state); border: 1px solid var(--active-border);">
                     <span class="w-1 h-1 rounded-full" style="background-color: var(--active-state);"></span>
-                    ${textoChip}
+                    ${esc(textoChip)}
                   </span>
                 ` : esPublicacion && publicacionReciente(p) && !p.sinVerificarDespacho ? `
-                  <span class="text-[10.5px] font-mono px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${textoChip}</span>
+                  <span class="text-[10.5px] font-mono px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${esc(textoChip)}</span>
                 ` : `
-                  <span class="text-[10.5px] font-mono px-2 py-0.5 rounded-md" style="color: var(--text-muted); border: 1px solid var(--border-hairline);">${textoChip}</span>
+                  <span class="text-[10.5px] font-mono px-2 py-0.5 rounded-md" style="color: var(--text-muted); border: 1px solid var(--border-hairline);">${esc(textoChip)}</span>
                 `}
                 ${p.sinVerificarDespacho ? `
                   <span class="text-[10px] font-mono px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-muted); border: 1px solid var(--border-hairline);">sin verificar despacho</span>
                 ` : ''}
               </div>
               <p class="text-[12.5px] truncate" style="color: var(--text-secondary);">
-                <strong style="color: var(--text-primary);">${p.despacho}</strong> · ${p.partes}
+                <strong style="color: var(--text-primary);">${esc(p.despacho || '')}</strong> · ${esc(p.partes || '')}
               </p>
               ${esPublicacion ? '' : `
               <p class="text-[12px] truncate" style="color: var(--text-muted);">
-                ${(p.estadoActuacion === 'sin_actuaciones' ? 'Estado' : 'Última actuación') + ': <span style="color: var(--text-secondary);">' + p.actuacion + '</span>'}
+                ${(p.estadoActuacion === 'sin_actuaciones' ? 'Estado' : 'Última actuación') + ': <span style="color: var(--text-secondary);">' + esc(p.actuacion || '') + '</span>'}
               </p>`}
               ${(() => {
                 const alTxt = String(p.alertaTexto || '').trim();
                 if (!alTxt) return '';
                 const semEtq = (p.semaforo && typeof p.semaforo === 'object' && p.semaforo.etiqueta) ? String(p.semaforo.etiqueta).trim().toLowerCase() : '';
                 if (semEtq && alTxt.toLowerCase().startsWith(semEtq)) return '';
-                return `<p class="text-[11.5px] font-medium truncate" style="color: ${(p.semaforo && p.semaforo.color_texto) || 'var(--danger)'};">⚠ ${alTxt}</p>`;
+                return `<p class="text-[11.5px] font-medium truncate" style="color: ${esc((p.semaforo && p.semaforo.color_texto) || 'var(--danger)')};">⚠ ${esc(alTxt)}</p>`;
               })()}
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
-              <button type="button" onclick="abrirFicha('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border-hairline);">
+              <button type="button" data-action="abrirFicha" data-rad="${radEsc}" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border-hairline);">
                 Ficha
               </button>
 
-              <button type="button" onclick="abrirCarpetaProbatoria('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);" title="${(p.carpetaProbatoria && p.carpetaProbatoria.ruta) ? p.carpetaProbatoria.ruta : 'Abrir carpeta probatoria'}">
-                Carpeta${(p.carpetaProbatoria && p.carpetaProbatoria.total_documentos) ? ' (' + p.carpetaProbatoria.total_documentos + ')' : ''}
+              <button type="button" data-action="abrirCarpetaProbatoria" data-rad="${radEsc}" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);" title="${esc(rutaCarpeta)}">
+                Carpeta${totalDocs}
               </button>
 
-              <button type="button" onclick="consultarExpedienteEnAsistente('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-opacity duration-150 hover:opacity-90" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">
+              <button type="button" data-action="consultarExpedienteEnAsistente" data-rad="${radEsc}" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-opacity duration-150 hover:opacity-90" style="background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);">
                 Consultar
               </button>
 
-              <button type="button" onclick="descargarProvidencia('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
+              <button type="button" data-action="descargarProvidencia" data-rad="${radEsc}" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
                 Providencia
               </button>
 
               ${confirming ? `
                 <p class="w-full text-[11px]" style="color: var(--danger);">Eliminación definitiva: borra también alertas de términos, agenda y carpeta local.</p>
-                <button type="button" onclick="confirmarEliminarProceso('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg" style="background-color: var(--danger); color: #111113;">
+                <button type="button" data-action="confirmarEliminarProceso" data-rad="${radEsc}" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg" style="background-color: var(--danger); color: #111113;">
                   Eliminar definitivamente
                 </button>
-                <button type="button" onclick="cancelarEliminarProceso()" class="text-[11.5px] font-medium px-2 py-1.5 rounded-lg" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
+                <button type="button" data-action="cancelarEliminarProceso" class="text-[11.5px] font-medium px-2 py-1.5 rounded-lg" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">
                   Cancelar
                 </button>
               ` : `
-                <button type="button" onclick="solicitarEliminarProceso('${p.radicado}')" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-muted); border: 1px solid var(--border-hairline);">
+                <button type="button" data-action="solicitarEliminarProceso" data-rad="${radEsc}" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-muted); border: 1px solid var(--border-hairline);">
                   Eliminar
                 </button>
               `}
@@ -1423,6 +1432,23 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           </div>
         `;
       }).join('');
+    }
+
+    if (processList && !processList.dataset.delegatedActions) {
+      processList.dataset.delegatedActions = '1';
+      processList.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-action]') : null;
+        if (!btn || !processList.contains(btn)) return;
+        const action = btn.dataset.action || '';
+        const rad = btn.dataset.rad || '';
+        if (action === 'abrirFicha' && typeof abrirFicha === 'function') abrirFicha(rad);
+        else if (action === 'abrirCarpetaProbatoria' && typeof abrirCarpetaProbatoria === 'function') abrirCarpetaProbatoria(rad);
+        else if (action === 'consultarExpedienteEnAsistente' && typeof window.consultarExpedienteEnAsistente === 'function') window.consultarExpedienteEnAsistente(rad);
+        else if (action === 'descargarProvidencia' && typeof window.descargarProvidencia === 'function') window.descargarProvidencia(rad);
+        else if (action === 'confirmarEliminarProceso' && typeof confirmarEliminarProceso === 'function') confirmarEliminarProceso(rad);
+        else if (action === 'cancelarEliminarProceso' && typeof window.cancelarEliminarProceso === 'function') window.cancelarEliminarProceso();
+        else if (action === 'solicitarEliminarProceso' && typeof window.solicitarEliminarProceso === 'function') window.solicitarEliminarProceso(rad);
+      });
     }
 
     window.consultarExpedienteEnAsistente = function(radicado) {
@@ -1576,6 +1602,8 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     function appendMessage(role, htmlText, meta = '', isLocal = false) {
       const wrapper = document.createElement('div');
       const isUser = role === 'user';
+      const safeMeta = esc(meta ?? '');
+      const safeText = esc(htmlText ?? '');
 
       if (isUser) {
         wrapper.className = 'fade-in theme-elevated rounded-xl px-4 py-3 space-y-1';
@@ -1584,13 +1612,13 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         wrapper.innerHTML = `
           <div class="flex items-center justify-between text-[11px]" style="color: var(--text-muted);">
             <span class="font-semibold" style="color: var(--text-primary);">Tú</span>
-            <span class="font-mono">${meta}</span>
+            <span class="font-mono">${safeMeta}</span>
           </div>
-          <p class="text-[13px] leading-relaxed" style="color: var(--text-primary);">${htmlText}</p>
+          <p class="text-[13px] leading-relaxed" style="color: var(--text-primary);">${safeText}</p>
         `;
       } else {
         const badgeColor = isLocal ? 'var(--active-state)' : 'var(--accent)';
-        const author = isLocal ? 'GEMMA OS' : motores[activeEngineIndex].name;
+        const author = esc(isLocal ? 'GEMMA OS' : (motores[activeEngineIndex] ? motores[activeEngineIndex].name : 'GEMMA OS'));
         wrapper.className = 'fade-in theme-card rounded-xl px-4 py-3 space-y-1.5';
         wrapper.style.backgroundColor = 'var(--bg-card)';
         wrapper.style.border = '1px solid var(--border-hairline)';
@@ -1599,11 +1627,11 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
             <div class="flex items-center gap-2">
               <span class="font-semibold" style="color: ${badgeColor};">${author}</span>
               <span>·</span>
-              <span class="font-mono" style="color: ${badgeColor};">${meta}</span>
+              <span class="font-mono" style="color: ${badgeColor};">${safeMeta}</span>
             </div>
             <span class="font-mono">${new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}</span>
           </div>
-          <p class="text-[13px] leading-relaxed" style="color: var(--text-secondary);">${htmlText}</p>
+          <p class="text-[13px] leading-relaxed" style="color: var(--text-secondary);">${safeText}</p>
         `;
       }
 
@@ -1631,14 +1659,14 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         if (isLocalRoute) {
           appendMessage(
             'gemma',
-            `Enrutador determinista ejecutado sobre <strong style="color: var(--text-primary);">${procesos.length} procesos activos</strong> sin consumo de tokens. Sin vencimientos críticos pendientes en <span class="font-mono text-[12px]" style="color: var(--text-primary);">13001-31-10-004-2026-00250-00</span>.`,
+            `Enrutador determinista ejecutado sobre ${procesos.length} procesos activos sin consumo de tokens. Sin vencimientos críticos pendientes en 13001-31-10-004-2026-00250-00.`,
             'enrutador_intenciones.py · 0 tokens',
             true
           );
         } else {
           appendMessage(
             'gemma',
-            `Respuesta generada con <strong style="color: var(--text-primary);">${motor.name}</strong> (${motor.description.toLowerCase()}) en nivel <span class="font-mono text-[11.5px]" style="color: var(--accent);">${level}</span>.`,
+            `Respuesta generada con ${motor.name} (${motor.description.toLowerCase()}) en nivel ${level}.`,
             `${motor.name} · razonamiento: ${level}`,
             false
           );
@@ -1792,11 +1820,6 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
 
   ['dragover', 'drop'].forEach(function (ev) { window.addEventListener(ev, function (e) { e.preventDefault(); }); });
 
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
-  }
   function md(t) {
     var s = esc(t);
     s = s.replace(/```([\s\S]*?)```/g, function (m, c) { return '<pre class="gm-code">' + c.replace(/^\w*\n/, '') + '</pre>'; });

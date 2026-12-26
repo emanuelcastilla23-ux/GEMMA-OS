@@ -4,6 +4,8 @@ import sys
 import uuid
 from pathlib import Path
 
+import persistencia_json
+
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -1340,17 +1342,16 @@ class EditorialAvatarWindow(QMainWindow):
                 "Legado",
                 mensajes,
             )
-            os.makedirs(carpeta, exist_ok=True)
-            with open(marcador, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "migrado": True,
-                        "sesion_id": _LEGADO_SESION_ID,
-                        "origen": os.path.basename(self.history_path),
-                    },
-                    f,
-                    ensure_ascii=False,
-                )
+            persistencia_json.escribir_json_atomico(
+                marcador,
+                {
+                    "migrado": True,
+                    "sesion_id": _LEGADO_SESION_ID,
+                    "origen": os.path.basename(self.history_path),
+                },
+                usar_lock=True,
+                indent=None,
+            )
         except (OSError, ValueError):
             return False
         return True

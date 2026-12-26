@@ -2,6 +2,8 @@
 import json, os, re, time, urllib.request
 from datetime import date, datetime
 
+import persistencia_json
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 RUTA = os.path.join(BASE, "estado_motores.json")
 MOTORES = ["Auto", "Claude", "Codex", "Gemini", "DeepSeek", "OpenCode", "GitHub Copilot", "Ollama", "Antigravity", "Themis", "Debate", "Stockfish"]
@@ -32,23 +34,23 @@ def _estado_inicial():
     return {m: dict(_VACIO) for m in MOTORES}
 
 def _guardar(datos):
-    tmp = RUTA + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(datos, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, RUTA)
+    persistencia_json.escribir_json_atomico(RUTA, datos, usar_lock=True)
 
 def _cargar():
-    try:
-        with open(RUTA, encoding="utf-8") as f:
-            datos = json.load(f)
-        if not isinstance(datos, dict): raise ValueError
-    except Exception:
-        datos = _estado_inicial()
+    datos, ok = persistencia_json.leer_json_seguro(
+        RUTA,
+        _estado_inicial,
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+        usar_lock=True,
+    )
+    if not ok or not os.path.exists(RUTA):
         _guardar(datos)
         return datos
     base = _estado_inicial()
     for m in MOTORES:
-        if isinstance(datos.get(m), dict): base[m].update(datos[m])
+        if isinstance(datos.get(m), dict):
+            base[m].update(datos[m])
     return base
 
 def _hoy(datos):

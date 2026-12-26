@@ -1,3 +1,4 @@
+import persistencia_json
 import plataforma
 import json
 import os
@@ -738,7 +739,9 @@ def _estado_companero_activo():
     try:
         r_comp = os.path.join(BASE, "estado_companero.json")
         if os.path.exists(r_comp):
-            d = json.load(open(r_comp, encoding="utf-8"))
+            d, _ = persistencia_json.leer_json_seguro(
+                r_comp, dict, tipo_esperado=dict, respaldar_corrupto=False
+            )
             return bool(d.get("activo"))
     except Exception:
         pass
@@ -749,7 +752,9 @@ def _estado_copiloto_info():
     try:
         r_cop_est = os.path.join(BASE, "estado_copiloto.json")
         if os.path.exists(r_cop_est):
-            d = json.load(open(r_cop_est, encoding="utf-8"))
+            d, _ = persistencia_json.leer_json_seguro(
+                r_cop_est, dict, tipo_esperado=dict, respaldar_corrupto=False
+            )
             activo = bool(d.get("activo"))
             esp = str(d.get("especialidad") or "juridico").strip().lower()
             return activo, esp
@@ -1039,10 +1044,7 @@ def _leer_fuente_audio():
 
 def _guardar_fuente_audio(modo):
     try:
-        temporal = FUENTE_AUDIO_ARCHIVO + ".tmp"
-        with open(temporal, "w", encoding="utf-8") as archivo:
-            json.dump({"modo": modo}, archivo, ensure_ascii=False, indent=2)
-        os.replace(temporal, FUENTE_AUDIO_ARCHIVO)
+        persistencia_json.escribir_json_atomico(FUENTE_AUDIO_ARCHIVO, {"modo": modo}, usar_lock=True)
     except OSError:
         pass
 
@@ -1054,15 +1056,13 @@ def _ui_fuente_audio(modo):
     try:
         ruta_estado = os.path.join(BASE, "estado_copiloto.json")
         if os.path.exists(ruta_estado):
-            with open(ruta_estado, encoding="utf-8") as archivo:
-                estado = json.load(archivo)
+            estado, _ = persistencia_json.leer_json_seguro(
+                ruta_estado, dict, tipo_esperado=dict, respaldar_corrupto=False, usar_lock=True
+            )
             if estado.get("activo"):
                 estado["modo_fuente"] = modo
                 estado["fuente"] = modo
-                temporal = ruta_estado + ".tmp"
-                with open(temporal, "w", encoding="utf-8") as archivo:
-                    json.dump(estado, archivo, ensure_ascii=False, indent=2)
-                os.replace(temporal, ruta_estado)
+                persistencia_json.escribir_json_atomico(ruta_estado, estado, usar_lock=True)
                 decir_sin_voz("Copiloto escuchando en modo: " + str(modo) + ".")
     except Exception:
         pass
@@ -1504,7 +1504,9 @@ def main():
                 except Exception:
                     pass
             if not _vivo_ok:
-                _est_c = json.load(open(os.path.join(BASE, "estado_copiloto.json"), encoding="utf-8"))
+                _est_c, _ = persistencia_json.leer_json_seguro(
+                    os.path.join(BASE, "estado_copiloto.json"), dict, tipo_esperado=dict, respaldar_corrupto=False
+                )
                 _py_v = plataforma.python_app()
                 subprocess.Popen(
                     [

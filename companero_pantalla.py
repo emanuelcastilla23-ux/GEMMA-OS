@@ -1,4 +1,5 @@
 import hashlib, json, os, re, shutil, signal, sys, tempfile, time, unicodedata
+import persistencia_json
 import subprocess_compat as subprocess
 from datetime import datetime
 
@@ -36,18 +37,16 @@ def _norm(txt):
     return re.sub(r"\s+", " ", s).strip()
 
 def _cargar_estado():
-    if not os.path.exists(RUTA_ESTADO):
-        return {"activo": False, "tema": "", "historial": [], "ultimo_hablado_ts": 0.0}
-    try:
-        return json.load(open(RUTA_ESTADO, encoding="utf-8"))
-    except Exception:
-        return {"activo": False, "tema": "", "historial": [], "ultimo_hablado_ts": 0.0}
+    datos, _ = persistencia_json.leer_json_seguro(
+        RUTA_ESTADO,
+        lambda: {"activo": False, "tema": "", "historial": [], "ultimo_hablado_ts": 0.0},
+        tipo_esperado=dict,
+        respaldar_corrupto=True,
+    )
+    return datos
 
 def _guardar_estado(data):
-    tmp = RUTA_ESTADO + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, RUTA_ESTADO)
+    persistencia_json.escribir_json_atomico(RUTA_ESTADO, data, usar_lock=True)
 
 
 def _copiloto_activo():
@@ -262,13 +261,25 @@ def _publicar_en_globo_y_voz(texto):
         return
 
     texto = re.sub(r"[`*_#>]", "", texto).strip()
+    tmp_cola = ""
     try:
-        tmp_cola = RUTA_COLA_GLOBO + ".tmp"
-        with open(tmp_cola, "w", encoding="utf-8") as f:
+        carpeta = os.path.dirname(os.path.abspath(RUTA_COLA_GLOBO)) or "."
+        os.makedirs(carpeta, exist_ok=True)
+        fd, tmp_cola = tempfile.mkstemp(prefix=".cola_companero.", suffix=".tmp", dir=carpeta)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(texto)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp_cola, RUTA_COLA_GLOBO)
+        tmp_cola = ""
     except Exception as e:
         _log(f"Error escribiendo cola_companero: {e}")
+    finally:
+        if tmp_cola and os.path.exists(tmp_cola):
+            try:
+                os.unlink(tmp_cola)
+            except OSError:
+                pass
 
 def analizar_pantalla_como_amigo(ruta_img, tema, historial, pregunta_directa="", ventana=""):
     if BASE not in sys.path:
