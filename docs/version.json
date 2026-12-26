@@ -1,3 +1,4 @@
 {
-  "version": "1.3.4"
+  "version": "1.3.4",
+  "notas": "Cero publicaciones sin verificar despacho: se eliminan automáticamente registros antiguos sin confirmación de juzgado en la lista de procesos y, al descargar providencias, el sistema avisa de inmediato si el radicado no aparece en el estado publicado."
 }
