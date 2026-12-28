@@ -4494,13 +4494,24 @@ def _ejecutar_main_bloqueado(argv=None):
                         "titulo": it_c.get("titulo") or it_c.get("actuacion") or "Publicación procesal",
                         "proceso": str(rad_c),
                     })
-        parciales_res = [
-            {
-                "proceso": p_txt,
-                "motivo": "El despacho tuvo muchas publicaciones recientes y no se alcanzó a revisar todo el periodo",
-            }
-            for p_txt in parciales
-        ]
+        parciales_res = []
+        for p_txt in parciales:
+            p_str = str(p_txt or "").strip()
+            m_par = re.match(r"^(.+?)\s*\((.+)\)\s*$", p_str)
+            if m_par:
+                nom_p = m_par.group(1).strip()
+                det_p = m_par.group(2).strip()
+            else:
+                nom_p = p_str
+                det_p = ""
+            det_low = det_p.lower()
+            if "tesseract" in det_low or "sin motor ocr" in det_low or "motor ocr" in det_low:
+                mot_p = "PDF escaneado sin OCR disponible (falta Tesseract en este equipo)"
+            elif "ocr" in det_low or "escanead" in det_low:
+                mot_p = det_p if "ocr" in det_low else "PDF(s) pendiente(s) de OCR"
+            else:
+                mot_p = _vr.limpiar_jerga_detalle_rama(det_p)
+            parciales_res.append({"proceso": nom_p, "motivo": mot_p})
         errores_res = [{"proceso": e_txt, "motivo": "No se pudo confirmar la consulta en el portal"} for e_txt in errores_portal]
         for rad_c in radicados_consultados:
             res_c = resultados.get(rad_c) or {}

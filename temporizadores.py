@@ -1,3 +1,4 @@
+import plataforma
 from plataforma import bloquear, desbloquear
 import json
 import os
@@ -110,6 +111,8 @@ def _retirar_activo(timer_id):
 
 
 def _systemctl(*args):
+    if not plataforma.ES_LINUX:
+        return False
     resultado = subprocess.run(
         ["systemctl", "--user", *args],
         capture_output=True,
@@ -119,6 +122,7 @@ def _systemctl(*args):
     if resultado.returncode:
         detalle = (resultado.stderr or resultado.stdout or "").strip()
         raise RuntimeError(detalle or f"systemctl terminó con código {resultado.returncode}")
+    return True
 
 
 def _unidad_registro(timer_id):
@@ -146,6 +150,8 @@ def _escribir_archivo_atomico(ruta, contenido):
 
 
 def _crear_unidades(recordatorio):
+    if not plataforma.ES_LINUX:
+        return ""
     timer_id = recordatorio["id"]
     unidad = _unidad_registro(timer_id)
     os.makedirs(RUTA_UNIDADES, exist_ok=True)
@@ -209,6 +215,8 @@ def _crear_unidades(recordatorio):
 
 
 def _eliminar_unidad(unidad):
+    if not plataforma.ES_LINUX or not unidad:
+        return
     _systemctl("disable", "--now", unidad + ".timer")
     for extension in (".timer", ".service"):
         ruta = os.path.join(RUTA_UNIDADES, unidad + extension)
@@ -220,43 +228,26 @@ def _eliminar_unidad(unidad):
 
 
 def _notificar(etiqueta):
-    errores = []
-    notifico = False
-    try:
-        subprocess.run(
-            [
-                "notify-send", "-u", "critical", "-a", "Temporizador Asistente",
-                "⏰ ¡Recordatorio!", etiqueta,
-            ],
-            check=True,
-            capture_output=True,
-            timeout=10,
+    notifico = bool(
+        plataforma.notificar(
+            "⏰ ¡Recordatorio!",
+            etiqueta,
+            urgente=True,
+            app="Temporizador Asistente",
         )
-        notifico = True
-    except (OSError, subprocess.SubprocessError) as e:
-        errores.append(str(e))
-
-    sonido = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+    )
     reprodujo = False
-    if os.path.exists(sonido):
-        for player in ("paplay", "pw-play", "ffplay"):
-            ejecutable = shutil.which(player)
-            if not ejecutable:
-                continue
-            cmd = [ejecutable, "-nodisp", "-autoexit", sonido] if player == "ffplay" else [ejecutable, sonido]
-            try:
-                subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                reprodujo = True
-                break
-            except OSError as e:
-                errores.append(str(e))
-
-    if not notifico and not reprodujo:
-        raise RuntimeError("No se pudo mostrar ni reproducir la alarma: " + "; ".join(errores))
+    if plataforma.ES_WIN:
+        sonido_win = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media", "Alarm01.wav")
+        if os.path.isfile(sonido_win):
+            plataforma.reproducir(sonido_win)
+            reprodujo = True
+    elif plataforma.ES_LINUX:
+        sonido = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+        if os.path.exists(sonido):
+            reprodujo = plataforma.reproducir(sonido) is not None
+    if not notifico and not reprodujo and sys.stdout is not None:
+        print(f"[temporizadores] Recordatorio: {etiqueta}", flush=True)
 
 
 def _disparar_recordatorio(timer_id):

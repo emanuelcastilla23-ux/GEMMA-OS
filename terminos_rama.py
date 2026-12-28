@@ -428,7 +428,7 @@ def guardar_terminos(data):
                 json.dump(data, archivo, ensure_ascii=False, indent=2)
                 archivo.flush()
                 os.fsync(archivo.fileno())
-            os.replace(temporal, RUTA_TERMINOS)
+            plataforma.reemplazar_atomico(temporal, RUTA_TERMINOS)
         finally:
             if os.path.exists(temporal):
                 os.remove(temporal)

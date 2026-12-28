@@ -4,6 +4,7 @@ import html
 import json
 import os
 import re
+import shutil
 import subprocess_compat as subprocess
 import unicodedata
 import zipfile
@@ -77,9 +78,18 @@ def _extraer_texto_docx(ruta):
 
 
 def _extraer_texto_pdf(ruta):
+    if shutil.which("pdftotext"):
+        try:
+            out = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], stderr=subprocess.DEVNULL, timeout=15)
+            txt = out.decode("utf-8", "ignore")
+            if txt.strip():
+                return txt
+        except Exception:
+            pass
     try:
-        out = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], stderr=subprocess.DEVNULL, timeout=15)
-        return out.decode("utf-8", "ignore")
+        import fitz
+        with fitz.open(ruta) as doc:
+            return "\n".join(page.get_text("text") for page in doc)
     except Exception:
         return ""
 

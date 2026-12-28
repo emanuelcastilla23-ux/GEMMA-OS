@@ -1,11 +1,13 @@
 """Funciones que cambian según el sistema operativo (Linux, Windows, macOS)."""
 
+import errno
 import json
 import os
 import shutil
 import subprocess_compat as subprocess
 import sys
 import tempfile
+import time
 
 ES_WIN = sys.platform.startswith("win")
 ES_MAC = sys.platform == "darwin"
@@ -307,7 +309,43 @@ def _fd(f):
     return f if isinstance(f, int) else f.fileno()
 
 
-def bloquear(f, no_bloquear=False):
+_ERRNOS_LOCK_TRANSITORIOS = frozenset(
+    code for code in (
+        getattr(errno, "EACCES", None),
+        getattr(errno, "EDEADLK", None),
+        getattr(errno, "EAGAIN", None),
+    )
+    if code is not None
+)
+
+
+def _es_error_reemplazo_transitorio(exc):
+    if isinstance(exc, PermissionError):
+        return True
+    if isinstance(exc, OSError):
+        if getattr(exc, "winerror", None) in (5, 32):
+            return True
+        if exc.errno == errno.EACCES:
+            return True
+    return False
+
+
+def reemplazar_atomico(src, dst, reintentos=6, espera_base=0.05):
+    """os.replace tolerante a bloqueos temporales de Windows (WinError 5/32, EACCES)."""
+    intentos = max(1, int(reintentos))
+    base = max(0.0, float(espera_base))
+    for intento in range(intentos):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as e:
+            if intento >= intentos - 1 or not _es_error_reemplazo_transitorio(e):
+                raise
+            if base > 0:
+                time.sleep(base * (2 ** intento))
+
+
+def bloquear(f, no_bloquear=False, timeout=15.0):
     """Bloqueo exclusivo de un archivo abierto. Con no_bloquear, falla si está ocupado."""
     if fcntl:
         fcntl.flock(_fd(f), fcntl.LOCK_EX | (fcntl.LOCK_NB if no_bloquear else 0))
@@ -320,12 +358,20 @@ def bloquear(f, no_bloquear=False):
         except OSError as e:
             raise BlockingIOError(*e.args) from e
         return
+    limite = max(0.0, float(timeout))
+    fin = time.monotonic() + limite
+    espera = 0.02
     while True:
         try:
             msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
             return
-        except OSError:
-            continue
+        except OSError as e:
+            if e.errno not in _ERRNOS_LOCK_TRANSITORIOS:
+                raise
+            if time.monotonic() >= fin:
+                raise TimeoutError(f"No se pudo adquirir bloqueo de archivo en {limite:.1f}s") from e
+            time.sleep(min(espera, max(0.0, fin - time.monotonic())))
+            espera = min(espera * 1.5, 0.25)
 
 
 def desbloquear(f):

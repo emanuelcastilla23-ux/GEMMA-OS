@@ -53,7 +53,9 @@ MAX_BYTES_ZIP = 100 * 1024 * 1024             # 100 MiB para descarga ZIP
 MAX_ARCHIVOS_ZIP = 5000
 MAX_BYTES_DESCOMPRIMIDOS_ZIP = 250 * 1024 * 1024  # 250 MiB
 ARCHIVO_BLOQUEO_ACTUALIZACION = ".bloquear_actualizacion_remota"
+ARCHIVO_COMMIT_LOCAL = ".gemma_commit"
 ENV_BLOQUEO_ACTUALIZACION = "GEMMA_BLOQUEAR_ACTUALIZACION"
+_RE_SHA_HEX = re.compile(r"^[0-9a-f]{7,40}$")
 _MSG_BLOQUEO_REMOTO = "Las actualizaciones remotas están deshabilitadas en esta instalación."
 
 _vivos = []  # evita que Python recolecte hilos y diálogos activos
@@ -841,6 +843,16 @@ def aplicar_actualizacion_en_sitio(
     global __version__
     __version__ = nueva_ver
     advertencias.extend(_actualizar_manifiesto_post_install(base, nueva_ver) or [])
+    try:
+        sha_nuevo = ""
+        if (base / ".git").exists() and shutil.which("git"):
+            sha_nuevo = _obtener_sha_git_local(base)
+        elif not url_zip_override:
+            sha_nuevo, _ = _consultar_commit_remoto("https://api.github.com/repos/%s/commits/%s" % (REPO, rama))
+        if sha_nuevo:
+            _guardar_commit_local(base, sha_nuevo)
+    except Exception:
+        pass
     emit(96, "Reiniciando...", "reiniciando")
 
     return {
@@ -853,15 +865,94 @@ def aplicar_actualizacion_en_sitio(
     }
 
 
+def _shas_coinciden(sha_local: str, sha_remoto: str) -> bool:
+    a = str(sha_local or "").strip().lower()
+    b = str(sha_remoto or "").strip().lower()
+    if not _RE_SHA_HEX.match(a) or not _RE_SHA_HEX.match(b):
+        return False
+    return a == b or a.startswith(b) or b.startswith(a)
+
+
+def _obtener_sha_git_local(raiz: Path) -> str:
+    if not (raiz / ".git").exists() or not shutil.which("git"):
+        return ""
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(raiz), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if r.returncode == 0:
+            sha = (r.stdout or "").strip().lower()
+            if _RE_SHA_HEX.match(sha):
+                return sha
+    except Exception:
+        pass
+    return ""
+
+
+def commit_local(raiz=None) -> str:
+    """Devuelve el SHA local registrado (.gemma_commit o git rev-parse HEAD), o cadena vacía."""
+    base = Path(raiz) if raiz else RAIZ
+    marcador = base / ARCHIVO_COMMIT_LOCAL
+    if marcador.is_file():
+        try:
+            sha = marcador.read_text(encoding="utf-8", errors="ignore").strip().lower()
+            if _RE_SHA_HEX.match(sha):
+                return sha
+        except OSError:
+            pass
+    return _obtener_sha_git_local(base)
+
+
+def _guardar_commit_local(raiz: Path, sha: str) -> bool:
+    limpio = str(sha or "").strip().lower()
+    if not _RE_SHA_HEX.match(limpio):
+        return False
+    destino = Path(raiz) / ARCHIVO_COMMIT_LOCAL
+    tmp = destino.with_name(f".gemma_commit.tmp.{os.getpid()}")
+    try:
+        tmp.write_text(limpio + "\n", encoding="utf-8")
+        plataforma.reemplazar_atomico(tmp, destino)
+        return True
+    except OSError:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def _consultar_commit_remoto(url_commit: str) -> tuple[str, list[str]]:
+    """Consulta SHA y mensaje del último commit remoto usando el transporte HTTPS endurecido."""
+    resp_c = _pedir(url_commit)
+    try:
+        c_raw = _leer_stream_con_limite(resp_c, MAX_BYTES_META, "respuesta de commit")
+    finally:
+        cerrar = getattr(resp_c, "close", None)
+        if callable(cerrar):
+            cerrar()
+    data = json.loads(c_raw.decode("utf-8", "replace"))
+    sha = str(data.get("sha") or "").strip().lower()
+    if not _RE_SHA_HEX.match(sha):
+        return "", []
+    msg = str((data.get("commit") or {}).get("message") or "")
+    novedades = [x.strip("-• ").strip() for x in msg.splitlines() if x.strip()][:6]
+    return sha, novedades
+
+
 class Revisor(QtCore.QThread):
     hay_nueva = Signal(str, list)
     sin_novedad = Signal()
     fallo = Signal(str)
 
-    def __init__(self, raiz=None, url_version_override=None, parent=None):
+    def __init__(self, raiz=None, url_version_override=None, url_commit_override=None, parent=None):
         super().__init__(parent)
         self._raiz = Path(raiz) if raiz else RAIZ
         self._url_version_override = url_version_override or os.environ.get("GEMMA_UPDATE_VERSION_URL") or ""
+        self._url_commit_override = url_commit_override or os.environ.get("GEMMA_UPDATE_COMMIT_URL") or ""
 
     def run(self):
         if actualizacion_remota_bloqueada(self._raiz):
@@ -876,8 +967,29 @@ class Revisor(QtCore.QThread):
                 cerrar = getattr(resp_v, "close", None)
                 if callable(cerrar):
                     cerrar()
-            if not remota or _tupla(remota) <= _tupla(version_local(self._raiz)):
+            if not remota:
                 self.sin_novedad.emit()
+                return
+            tupla_rem = _tupla(remota)
+            tupla_loc = _tupla(version_local(self._raiz))
+            if tupla_rem < tupla_loc:
+                self.sin_novedad.emit()
+                return
+            if tupla_rem == tupla_loc:
+                sha_loc = commit_local(self._raiz)
+                if not sha_loc:
+                    self.sin_novedad.emit()
+                    return
+                try:
+                    c_url = self._url_commit_override or ("https://api.github.com/repos/%s/commits/%s" % (REPO, RAMA))
+                    sha_rem, nov_commit = _consultar_commit_remoto(c_url)
+                except Exception:
+                    self.sin_novedad.emit()
+                    return
+                if not sha_rem or _shas_coinciden(sha_loc, sha_rem):
+                    self.sin_novedad.emit()
+                    return
+                self.hay_nueva.emit(remota, nov_commit or ["Parche de estabilización disponible para %s." % remota])
                 return
             novedades = []
             if not self._url_version_override:
@@ -902,16 +1014,8 @@ class Revisor(QtCore.QThread):
                     pass
                 if not novedades:
                     try:
-                        c_url = "https://api.github.com/repos/%s/commits/%s" % (REPO, RAMA)
-                        resp_c = _pedir(c_url)
-                        try:
-                            c_raw = _leer_stream_con_limite(resp_c, MAX_BYTES_META, "respuesta de commit")
-                        finally:
-                            cerrar = getattr(resp_c, "close", None)
-                            if callable(cerrar):
-                                cerrar()
-                        msg = json.loads(c_raw.decode("utf-8", "replace"))["commit"]["message"]
-                        novedades = [x.strip("-• ").strip() for x in msg.splitlines() if x.strip()][:6]
+                        c_url = self._url_commit_override or ("https://api.github.com/repos/%s/commits/%s" % (REPO, RAMA))
+                        _, novedades = _consultar_commit_remoto(c_url)
                     except Exception:
                         pass
             self.hay_nueva.emit(remota, novedades or ["Mejoras y correcciones de GEMMA OS."])

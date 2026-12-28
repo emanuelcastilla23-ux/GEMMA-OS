@@ -720,11 +720,23 @@ def obtener_revisiones_recientes(ruta_bitacora=None, limite=5):
                 no_conf = int(no_conf or 0)
                 verificados = max(0, activos - no_conf) if activos > 0 else 0
 
+                crudo_estado = (
+                    f"{ctx.get('causa_real') or ''} {ctx.get('detalle_error') or ''} {ctx.get('error') or ''} {mensaje}"
+                ).lower()
+                es_ocr_parcial = any(
+                    k in crudo_estado
+                    for k in ("ocr pendiente", "tesseract", "pdf escaneado", "sin motor ocr", "motor ocr", "sin ocr")
+                )
                 estado_raw = str(ctx.get("estado_revision") or "").strip().lower()
                 if estado_raw in ("ok", "novedades", "parcial", "error_externo", "cancelada"):
-                    estado = estado_raw
+                    if estado_raw == "error_externo" and es_ocr_parcial and (parciales > 0 or no_conf == 0):
+                        estado = "parcial"
+                    else:
+                        estado = estado_raw
                 elif "cancelad" in mensaje.lower():
                     estado = "cancelada"
+                elif es_ocr_parcial and (parciales > 0 or no_conf < activos or activos == 0):
+                    estado = "parcial"
                 elif nivel == "ERROR" or (ctx.get("revisar_ok") is False and activos > 0 and no_conf >= activos):
                     estado = "error_externo"
                 elif nivel == "WARN" or bool(ctx.get("degradado")) or no_conf > 0 or parciales > 0:

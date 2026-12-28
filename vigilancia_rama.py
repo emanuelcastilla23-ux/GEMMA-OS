@@ -91,7 +91,7 @@ def limpiar_jerga_detalle_rama(texto):
     """Convierte mensajes técnicos heredados de la revisión en español claro."""
     s = str(texto or "").strip()
     if not s:
-        return "El despacho tuvo muchas publicaciones recientes y no se alcanzó a revisar todo el periodo."
+        return "Revisión parcial: no se alcanzó a completar todo el periodo o quedaron documentos pendientes por leer."
     s = re.sub(
         r"Revisión parcial/incompleta:\s*fase\s+\w+\s+truncada\s*\((\d+)/(\d+)\s+revisados\s+en\s+(\d+)\s+pág\(s\)\)\s*(?:sin corte seguro por fecha\.?)?",
         r"Se alcanzaron a revisar \1 de \2 publicaciones en \3 pág(s), sin completar todo el periodo.",
@@ -266,7 +266,7 @@ def _lock_reciente(ruta_lock, seg_cooldown):
         tmp = f"{ruta_lock}.tmp.{os.getpid()}"
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(str(now))
-        os.replace(tmp, ruta_lock)
+        plataforma.reemplazar_atomico(tmp, ruta_lock)
     except Exception:
         pass
     return False

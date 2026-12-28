@@ -146,17 +146,29 @@ def enriquecer_desde_pdfs(proc):
         info["ultima_actuacion"] = pubs_ord[0].get("titulo", "")
         info["fecha_ultima"] = pubs_ord[0].get("fecha_iso", "")
 
-    if not os.path.isdir(CARPETA_DESCARGAS) or not shutil.which("pdftotext"):
+    if not os.path.isdir(CARPETA_DESCARGAS):
         return info
 
+    tiene_pdftotext = bool(shutil.which("pdftotext"))
     prefijo = _slug(proc.get("nombre", "")).split("_")[0]
     for fn in sorted(os.listdir(CARPETA_DESCARGAS), reverse=True):
         if not fn.endswith(".pdf") or (prefijo and prefijo not in fn.lower()):
             continue
         ruta = os.path.join(CARPETA_DESCARGAS, fn)
-        try:
-            txt = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], timeout=15, text=True, errors="ignore")
-        except Exception:
+        txt = ""
+        if tiene_pdftotext:
+            try:
+                txt = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], timeout=15, text=True, errors="ignore")
+            except Exception:
+                txt = ""
+        if not txt.strip():
+            try:
+                import fitz
+                with fitz.open(ruta) as doc:
+                    txt = "\n".join(page.get_text("text") for page in doc)
+            except Exception:
+                continue
+        if not txt.strip():
             continue
         m_dte = re.search(r"DEMANDANTE\s*:\s*([^\n]+)", txt, re.I)
         if m_dte and len(m_dte.group(1).strip()) > 4:

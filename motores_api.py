@@ -9,6 +9,7 @@ Prueba rápida:
 import temperatura
 import json
 import os
+import plataforma
 import sys
 import urllib.error
 import urllib.request
@@ -110,7 +111,7 @@ def guardar_clave(clave):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write("\n".join(lineas) + "\n")
-    os.replace(tmp, ruta)
+    plataforma.reemplazar_atomico(tmp, ruta)
     try:
         os.chmod(ruta, 0o600)
     except OSError:

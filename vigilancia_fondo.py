@@ -87,6 +87,14 @@ def explicar_error_externo(raw_msg, estado=""):
     )):
         return "El portal de la Rama Judicial respondió con una página distinta a la esperada y no se pudieron leer las actuaciones."
 
+    if any(k in low for k in (
+        "ocr pendiente", "sin ocr", "sin motor ocr", "motor ocr",
+        "tesseract", "pdf escaneado", "no se pudo leer con ocr", "omitido por ocr",
+    )):
+        if "tesseract" in low or "sin motor ocr" in low or "motor ocr" in low:
+            return "Revisión parcial: el portal respondió, pero hay PDF(s) escaneado(s) sin OCR disponible (falta Tesseract en este equipo)."
+        return "Revisión parcial: el portal respondió, pero hay documento(s) PDF pendiente(s) de OCR."
+
     if limpio and limpio.lower() not in ("error externo", "error_externo", "error", "fallo"):
         return f"Fallo al consultar el portal de la Rama Judicial: {limpio[:180]}."
 

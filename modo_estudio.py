@@ -36,8 +36,20 @@ def _extraer_material_archivo(texto):
     if not os.path.exists(ruta):
         return "", ""
     try:
-        if ruta.lower().endswith(".pdf") and shutil.which("pdftotext"):
-            contenido = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], timeout=15, text=True, errors="ignore")
+        if ruta.lower().endswith(".pdf"):
+            contenido = ""
+            if shutil.which("pdftotext"):
+                try:
+                    contenido = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], timeout=15, text=True, errors="ignore")
+                except Exception:
+                    contenido = ""
+            if not contenido.strip():
+                try:
+                    import fitz
+                    with fitz.open(ruta) as doc:
+                        contenido = "\n".join(page.get_text("text") for page in doc)
+                except Exception:
+                    return "", ""
         else:
             contenido = open(ruta, encoding="utf-8", errors="ignore").read()
         return os.path.basename(ruta), re.sub(r"\s+", " ", contenido).strip()[:6000]

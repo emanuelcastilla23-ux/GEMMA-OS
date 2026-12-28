@@ -163,7 +163,7 @@ def escribir_json_atomico(
                 json.dump(datos, archivo, ensure_ascii=ensure_ascii, indent=indent)
                 archivo.flush()
                 os.fsync(archivo.fileno())
-            os.replace(tmp, objetivo)
+            plataforma.reemplazar_atomico(tmp, objetivo)
             tmp = ""
             return True
         finally:
