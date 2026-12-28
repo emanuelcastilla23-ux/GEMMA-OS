@@ -282,3 +282,100 @@ def test_gemma_ui_scroll_protegido_cuando_chat_vacio():
         html,
         re.S,
     )
+
+
+def test_revisar_estados_por_despacho_pdf_404_no_marca_parcial_y_500_si(monkeypatch, tmp_path):
+    url_inicio = "https://example.invalid/inicio"
+    url_det = "https://example.invalid/detalle/1"
+    url_pdf_404 = "https://example.invalid/estado_404.pdf"
+    url_pdf_500 = "https://example.invalid/estado_500.pdf"
+
+    proc = {
+        "radicado": RAD_MOCK,
+        "nombre": "ACTORA PRUEBA vs DEMANDADA PRUEBA",
+        "despacho": "JUZGADO 001 CIVIL DE PRUEBA",
+        "departamento": "BOLIVAR",
+        "municipio": "CARTAGENA",
+        "activo": True,
+    }
+    html_inicio = (
+        '<div class="PublicacionesEfectosProcesalesPortletV2">'
+        f'<a href="{url_det}">Estado No. 010</a>'
+        "</div>"
+    )
+    html_det = f'<a href="{url_pdf_404}">Estado_404.pdf</a>'
+
+    monkeypatch.setattr(
+        rr,
+        "resolver_filtros_inicio",
+        lambda *a, **kw: {
+            "soportado": True,
+            "es_despacho_exacto": True,
+            "ns": "_ns_",
+            "urls_pag": [url_inicio],
+            "url_base": url_inicio,
+            "params": {},
+        },
+    )
+    monkeypatch.setattr(
+        rr,
+        "_parsear_tarjetas_inicio",
+        lambda html, base: [
+            {
+                "titulo": "Estado No. 010",
+                "despacho": "JUZGADO 001 CIVIL DE PRUEBA",
+                "fecha": "2026-12-18",
+                "detail_url": url_det,
+            }
+        ],
+    )
+    monkeypatch.setattr(rr, "registrar_consulta_bitacora", lambda *a, **kw: None)
+
+    import adjuntos_actuaciones
+    import bitacora_ejecucion
+
+    def _run_caso(url_pdf, exc):
+        eventos = []
+        cache_portal = {"inicio_html": html_inicio, "pdfs": {}, "pdfs_bytes": {}}
+        monkeypatch.setattr(
+            adjuntos_actuaciones,
+            "extraer_adjuntos_html",
+            lambda html, base: [{"enlace": url_pdf, "nombre": Path(url_pdf).name}],
+        )
+        monkeypatch.setattr(
+            bitacora_ejecucion,
+            "registrar",
+            lambda nivel, modulo, msg, evento="", contexto=None: eventos.append((nivel, evento, msg)),
+        )
+
+        def fake_get_bytes(opener, url, **kwargs):
+            if url == url_det:
+                return html_det.encode("utf-8")
+            if url == url_pdf:
+                raise exc
+            return html_inicio.encode("utf-8")
+
+        monkeypatch.setattr(rr, "_http_get_bytes", fake_get_bytes)
+        res = rr.revisar_estados_por_despacho(
+            [proc],
+            hoy="2026-12-20",
+            url_inicio=url_inicio,
+            cache_portal=cache_portal,
+            ruta_cache=str(tmp_path / "cache_estados.json"),
+        )
+        return res, cache_portal, eventos
+
+    # (a) y (b): HTTP 404 -> WARN pdf_estado_404, sin parcial ni fallo de portal
+    res_404, cache_404, ev_404 = _run_caso(url_pdf_404, _http_404(url_pdf_404))
+    assert any(n == "WARN" and e == "pdf_estado_404" for n, e, _ in ev_404)
+    assert not any(e == "error_descarga_pdf_estado" for _, e, _ in ev_404)
+    assert res_404.get("parcial") is False
+    assert res_404.get("truncado") is False
+    assert not cache_404.get("portal_caido")
+
+    # (c): HTTP 500 -> sigue marcando parcial y registrando error_descarga_pdf_estado
+    exc_500 = HTTPError(url_pdf_500, 500, "Internal Server Error", hdrs=None, fp=io.BytesIO(b""))
+    res_500, _cache_500, ev_500 = _run_caso(url_pdf_500, exc_500)
+    assert any(e == "error_descarga_pdf_estado" for _, e, _ in ev_500)
+    assert res_500.get("parcial") is True or res_500.get("truncado") is True
+

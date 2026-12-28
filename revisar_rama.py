@@ -3106,6 +3106,20 @@ def revisar_estados_por_despacho(
                             deadline_pared=deadline_eff,
                         )
                     except Exception as exc:
+                        info_exc = resiliencia.clasificar_error_externo(exc)
+                        if info_exc.get("codigo_http") == 404 or "http 404" in str(exc).lower():
+                            try:
+                                import bitacora_ejecucion
+                                bitacora_ejecucion.registrar(
+                                    "WARN",
+                                    "revisar_rama",
+                                    f"PDF de estado no disponible (HTTP 404): {nombre_doc}",
+                                    evento="pdf_estado_404",
+                                    contexto={"enlace": href_abs},
+                                )
+                            except Exception:
+                                pass
+                            continue
                         _marcar_grupo_parcial(grupo, f"no se pudo descargar PDF de estado ({nombre_doc}): {exc}")
                         try:
                             import bitacora_ejecucion
