@@ -1,8 +1,139 @@
-import os
-import subprocess as _subprocess
-
 import glob
+import os
+import shutil
+import subprocess as _subprocess
 import sys
+
+
+def _rutas_tesseract_windows(env=None):
+    """Devuelve las rutas estándar de instalación de Tesseract-OCR en Windows."""
+    env_map = os.environ if env is None else env
+    candidatos = []
+    pf = env_map.get("ProgramFiles") or r"C:\Program Files"
+    pfx86 = env_map.get("ProgramFiles(x86)") or r"C:\Program Files (x86)"
+    local = env_map.get("LOCALAPPDATA") or ""
+    for base in (
+        os.path.join(pf, "Tesseract-OCR", "tesseract.exe"),
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+        os.path.join(pfx86, "Tesseract-OCR", "tesseract.exe"),
+        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        os.path.join(local, "Programs", "Tesseract-OCR", "tesseract.exe") if local else "",
+    ):
+        if base and base not in candidatos:
+            candidatos.append(base)
+    return candidatos
+
+
+def _rutas_tessdata_windows(env=None):
+    """Devuelve carpetas tessdata estándar / de usuario en Windows."""
+    env_map = os.environ if env is None else env
+    local = env_map.get("LOCALAPPDATA") or ""
+    candidatos = []
+    if local:
+        for rel in (
+            os.path.join(local, "Tesseract-OCR", "tessdata"),
+            os.path.join(local, "Programs", "Tesseract-OCR", "tessdata"),
+        ):
+            if rel not in candidatos:
+                candidatos.append(rel)
+    return candidatos
+
+
+def resolver_tesseract(plataforma=None, env=None, which_fn=None, es_archivo_fn=None):
+    """Resuelve la ruta al ejecutable de Tesseract en PATH, TESSERACT_CMD o rutas estándar Windows."""
+    plat = sys.platform if plataforma is None else str(plataforma)
+    env_map = os.environ if env is None else env
+    buscar = shutil.which if which_fn is None else which_fn
+    existe = os.path.isfile if es_archivo_fn is None else es_archivo_fn
+
+    cmd_env = (env_map.get("TESSERACT_CMD") or "").strip()
+    if cmd_env:
+        if existe(cmd_env):
+            return cmd_env
+        encontrado = buscar(cmd_env) if env is None else shutil.which(cmd_env, path=env_map.get("PATH"))
+        if encontrado:
+            return encontrado
+
+    if env is None or which_fn is not None:
+        encontrado = buscar("tesseract")
+    else:
+        encontrado = shutil.which("tesseract", path=env_map.get("PATH"))
+    if encontrado:
+        return encontrado
+
+    if plat.startswith("win"):
+        for ruta in _rutas_tesseract_windows(env_map):
+            if existe(ruta):
+                return ruta
+    return None
+
+
+def _contiene_traineddata(carpeta, es_archivo_fn=None):
+    existe = os.path.isfile if es_archivo_fn is None else es_archivo_fn
+    if existe(os.path.join(carpeta, "spa.traineddata")):
+        return True, True
+    try:
+        tiene_alguno = any(fn.endswith(".traineddata") for fn in os.listdir(carpeta))
+    except OSError:
+        tiene_alguno = False
+    return False, tiene_alguno
+
+
+def resolver_tessdata(bin_tesseract=None, plataforma=None, env=None, es_dir_fn=None, es_archivo_fn=None):
+    """Detecta el directorio tessdata disponible y si contiene idioma español ('spa')."""
+    plat = sys.platform if plataforma is None else str(plataforma)
+    env_map = os.environ if env is None else env
+    es_dir = os.path.isdir if es_dir_fn is None else es_dir_fn
+    existe = os.path.isfile if es_archivo_fn is None else es_archivo_fn
+
+    candidatos = []
+    prefijo_env = (env_map.get("TESSDATA_PREFIX") or "").strip()
+    if prefijo_env:
+        candidatos.append(prefijo_env)
+    if bin_tesseract:
+        candidatos.append(os.path.join(os.path.dirname(bin_tesseract), "tessdata"))
+    if plat.startswith("win"):
+        candidatos.extend(_rutas_tessdata_windows(env_map))
+
+    vistos = set()
+    primero_con_datos = None
+    primero_existente = None
+    for cand in candidatos:
+        if not cand or cand in vistos:
+            continue
+        vistos.add(cand)
+        if not es_dir(cand):
+            continue
+        if primero_existente is None:
+            primero_existente = cand
+        tiene_spa, tiene_alguno = _contiene_traineddata(cand, es_archivo_fn=existe)
+        if tiene_spa:
+            return {"dir": cand, "tiene_spa": True}
+        if tiene_alguno and primero_con_datos is None:
+            primero_con_datos = cand
+    if primero_con_datos:
+        return {"dir": primero_con_datos, "tiene_spa": False}
+    if primero_existente:
+        return {"dir": primero_existente, "tiene_spa": False}
+    return None
+
+
+def entorno_tesseract(bin_tesseract=None, plataforma=None, env=None):
+    """Devuelve un dict env con TESSDATA_PREFIX si hace falta apuntar a un tessdata alternativo."""
+    info = resolver_tessdata(bin_tesseract=bin_tesseract, plataforma=plataforma, env=env)
+    if not info or not info.get("dir"):
+        return None
+    env_map = os.environ if env is None else env
+    actual = (env_map.get("TESSDATA_PREFIX") or "").strip()
+    if actual and os.path.normcase(actual) == os.path.normcase(info["dir"]):
+        return None
+    if bin_tesseract:
+        tessdata_hermano = os.path.join(os.path.dirname(bin_tesseract), "tessdata")
+        if not actual and os.path.normcase(info["dir"]) == os.path.normcase(tessdata_hermano):
+            return None
+    nuevo_env = dict(env_map)
+    nuevo_env["TESSDATA_PREFIX"] = info["dir"]
+    return nuevo_env
 
 
 def _ampliar_path():
@@ -13,7 +144,7 @@ def _ampliar_path():
             os.path.join(os.environ.get("APPDATA", ""), "npm"),
             os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Links"),
             os.path.join(home, ".local", "bin"),
-        ]
+        ] + [os.path.dirname(r) for r in _rutas_tesseract_windows()]
     else:
         extras = [
             "/opt/homebrew/bin",

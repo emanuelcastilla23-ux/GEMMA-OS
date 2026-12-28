@@ -135,17 +135,49 @@ def _html_a_parrafos(texto):
     return _a_parrafos("".join(p.partes))
 
 
-def _pdf_a_texto(datos):
-    if not shutil.which("pdftotext"):
-        raise RuntimeError("falta pdftotext (instala poppler: sudo pacman -S poppler)")
-    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f:
-        f.write(datos)
-        ruta = f.name
+def _importar_pymupdf():
     try:
-        r = subprocess.run(["pdftotext", "-layout", ruta, "-"], capture_output=True, timeout=300)
-        return r.stdout.decode("utf-8", "replace")
-    finally:
-        os.unlink(ruta)
+        import pymupdf
+        return pymupdf
+    except Exception:
+        pass
+    try:
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            import fitz
+            return fitz
+    except Exception:
+        return None
+
+
+def _pdf_a_texto(datos):
+    if shutil.which("pdftotext"):
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f:
+            f.write(datos)
+            ruta = f.name
+        try:
+            r = subprocess.run(["pdftotext", "-layout", ruta, "-"], capture_output=True, timeout=300)
+            if r.returncode == 0:
+                return r.stdout.decode("utf-8", "replace")
+        except Exception:
+            pass
+        finally:
+            try:
+                os.unlink(ruta)
+            except OSError:
+                pass
+    mod = _importar_pymupdf()
+    if mod is not None:
+        doc = mod.open(stream=datos, filetype="pdf")
+        try:
+            return "\n\n".join((p.get_text("text") or "") for p in doc)
+        finally:
+            try:
+                doc.close()
+            except Exception:
+                pass
+    raise RuntimeError("falta pdftotext o PyMuPDF (fitz) para extraer texto de PDF")
 
 
 def _docx_a_texto(datos):

@@ -15,6 +15,7 @@ import random
 import signal
 import socket
 import ssl
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -783,10 +784,32 @@ def _terminar_grupo_proceso(proc):
             except OSError:
                 pass
     else:
-        try:
-            proc.kill()
-        except OSError:
-            pass
+        if sys.platform == "win32":
+            pid = getattr(proc, "pid", None)
+            if pid:
+                try:
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(pid)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                except Exception:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+            else:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        else:
+            try:
+                proc.kill()
+            except OSError:
+                pass
     try:
         proc.communicate(timeout=2.0)
     except Exception:

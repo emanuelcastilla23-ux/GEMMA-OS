@@ -20,6 +20,7 @@ import warnings
 from functools import lru_cache
 
 import resiliencia
+import subprocess_compat
 
 MAX_PAGINAS_OCR_DEFECTO = 15
 MAX_PAGINAS_OCR_CICLO = 10
@@ -70,16 +71,47 @@ def _importar_pymupdf():
         return None
 
 
+def _resolver_tesseract():
+    return subprocess_compat.resolver_tesseract(which_fn=shutil.which)
+
+
+def _entorno_tesseract(bin_tesseract):
+    return subprocess_compat.entorno_tesseract(bin_tesseract=bin_tesseract)
+
+
+def _renderizar_paginas_pymupdf(ruta_pdf, tmp_dir, max_paginas_ocr, dpi):
+    mod = _importar_pymupdf()
+    if mod is None:
+        return None, 0
+    doc = mod.open(ruta_pdf)
+    try:
+        total = len(doc)
+        limite = min(total, max_paginas_ocr) if max_paginas_ocr > 0 else total
+        renderizadas = 0
+        for idx in range(limite):
+            img_path = os.path.join(tmp_dir, f"pag-{idx + 1:03d}.png")
+            doc[idx].get_pixmap(dpi=dpi).save(img_path)
+            renderizadas += 1
+        return total, renderizadas
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+
+
 @lru_cache(maxsize=4)
 def _idioma_tesseract(bin_tesseract):
     if not bin_tesseract:
         return None
+    env_tess = _entorno_tesseract(bin_tesseract)
     try:
         r = resiliencia.ejecutar_proceso_auxiliar(
             [bin_tesseract, "--list-langs"],
             timeout=10,
             servicio="ocr_tesseract",
             operacion="tesseract_list_langs",
+            env=env_tess,
         )
     except Exception:
         return None
@@ -114,12 +146,14 @@ def _registrar_traza_ocr(motivo, detalle=""):
 def _ocr_imagen(ruta_png, bin_tesseract, idioma, timeout=30):
     if not bin_tesseract or not idioma or not os.path.isfile(ruta_png):
         return ""
+    env_tess = _entorno_tesseract(bin_tesseract)
     try:
         r = resiliencia.ejecutar_proceso_auxiliar(
             [bin_tesseract, ruta_png, "stdout", "-l", idioma, "--psm", "6"],
             timeout=resiliencia.validar_timeout(timeout, defecto=30.0),
             servicio="ocr_tesseract",
             operacion="tesseract_ocr_pagina",
+            env=env_tess,
         )
         if r.returncode == 0:
             return (r.stdout or "").strip()
@@ -174,7 +208,7 @@ def _extraer_con_pymupdf(
                 ocr_pendiente = True
                 ocr_omitido_motivo = "tamano"
             else:
-                bin_tess = shutil.which("tesseract")
+                bin_tess = _resolver_tesseract()
                 idioma = _idioma_tesseract(bin_tess) if bin_tess else None
                 deadline = (
                     time.monotonic() + max(0.0, float(max_segundos_ocr))
@@ -300,6 +334,7 @@ def _extraer_con_herramientas_cli(
     habilitar_ocr,
     max_segundos_ocr=None,
     saltar_si_excede_paginas=False,
+    permitir_pymupdf_render=True,
 ):
     with tempfile.TemporaryDirectory(prefix="gemma_pdf_cli_") as tmp_dir:
         if es_bytes:
@@ -366,8 +401,11 @@ def _extraer_con_herramientas_cli(
 
         pags_ocr = 0
         partes_ocr = []
-        bin_tess = shutil.which("tesseract") if habilitar_ocr else None
+        bin_tess = _resolver_tesseract() if habilitar_ocr else None
         bin_ppm = shutil.which("pdftoppm") if habilitar_ocr else None
+        usar_pymupdf_render = bool(
+            habilitar_ocr and bin_tess and not bin_ppm and permitir_pymupdf_render and _importar_pymupdf() is not None
+        )
         idioma = _idioma_tesseract(bin_tess) if bin_tess else None
         deadline = (
             time.monotonic() + max(0.0, float(max_segundos_ocr))
@@ -379,7 +417,7 @@ def _extraer_con_herramientas_cli(
                 ocr_pendiente = True
                 ocr_omitido_motivo = "falta_tesseract"
                 _registrar_traza_ocr(ocr_omitido_motivo, "Binario tesseract no encontrado en PATH.")
-            elif not bin_ppm:
+            elif not bin_ppm and not usar_pymupdf_render:
                 ocr_pendiente = True
                 ocr_omitido_motivo = "falta_pdftoppm"
                 _registrar_traza_ocr(ocr_omitido_motivo, "Binario pdftoppm no encontrado en PATH.")
@@ -395,14 +433,19 @@ def _extraer_con_herramientas_cli(
                         ocr_pendiente = True
                         ocr_omitido_motivo = "tiempo"
                     else:
-                        t_ppm = min(45.0, deadline - time.monotonic()) if deadline is not None else 45.0
-                        resiliencia.ejecutar_proceso_auxiliar(
-                            ["pdftoppm", "-png", "-r", str(dpi), "-f", "1", "-l", str(max_paginas_ocr), ruta_pdf, pref],
-                            timeout=t_ppm,
-                            servicio="ocr_poppler",
-                            operacion="pdftoppm",
-                            text=False,
-                        )
+                        if bin_ppm:
+                            t_ppm = min(45.0, deadline - time.monotonic()) if deadline is not None else 45.0
+                            resiliencia.ejecutar_proceso_auxiliar(
+                                [bin_ppm, "-png", "-r", str(dpi), "-f", "1", "-l", str(max_paginas_ocr), ruta_pdf, pref],
+                                timeout=t_ppm,
+                                servicio="ocr_poppler",
+                                operacion="pdftoppm",
+                                text=False,
+                            )
+                        else:
+                            total_fitz, _ = _renderizar_paginas_pymupdf(ruta_pdf, tmp_dir, max_paginas_ocr, dpi)
+                            if total_fitz and not total_cli:
+                                total_cli = total_fitz
                         for fn in sorted(os.listdir(tmp_dir)):
                             if not (fn.startswith("pag") and fn.endswith(".png")):
                                 continue
@@ -540,6 +583,7 @@ def extraer_texto_pdf(
         bool(habilitar_ocr),
         max_segundos_ocr=max_segundos_ocr,
         saltar_si_excede_paginas=bool(saltar_si_excede_paginas),
+        permitir_pymupdf_render=False,
     )
 
 

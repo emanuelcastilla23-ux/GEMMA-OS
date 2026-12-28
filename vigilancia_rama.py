@@ -1885,12 +1885,7 @@ def _abrir_excel_si_escritorio(ruta_xlsx):
     if not ruta_xlsx or os.environ.get("AVATAR_SIN_GUI"):
         return
     try:
-        if sys.platform.startswith("win"):
-            os.startfile(ruta_xlsx)
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", ruta_xlsx])
-        else:
-            subprocess.Popen(["xdg-open", ruta_xlsx], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        plataforma.abrir(ruta_xlsx)
     except Exception:
         pass
 

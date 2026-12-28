@@ -151,20 +151,66 @@ def _imagen_a_data_url(ruta):
     return "data:image/png;base64," + base64.b64encode(bytes(ba.data())).decode()
 
 
-def _pdf_a_data_url(ruta):
+def _importar_pymupdf():
     try:
-        with tempfile.TemporaryDirectory() as d:
-            base = os.path.join(d, "mini")
-            subprocess.run(
-                ["pdftoppm", "-png", "-scale-to", "160", "-f", "1", "-l", "1",
-                 "-singlefile", ruta, base],
-                capture_output=True,
-                timeout=30,
-            )
-            with open(base + ".png", "rb") as f:
-                return "data:image/png;base64," + base64.b64encode(f.read()).decode()
+        import pymupdf
+        return pymupdf
     except Exception:
-        return ""
+        pass
+    try:
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            import fitz
+            return fitz
+    except Exception:
+        return None
+
+
+def _resolver_tesseract():
+    return subprocess.resolver_tesseract(which_fn=shutil.which)
+
+
+def _entorno_tesseract(bin_tesseract):
+    return subprocess.entorno_tesseract(bin_tesseract=bin_tesseract)
+
+
+def _pdf_a_data_url(ruta):
+    if shutil.which("pdftoppm"):
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                base = os.path.join(d, "mini")
+                subprocess.run(
+                    ["pdftoppm", "-png", "-scale-to", "160", "-f", "1", "-l", "1",
+                     "-singlefile", ruta, base],
+                    capture_output=True,
+                    timeout=30,
+                )
+                with open(base + ".png", "rb") as f:
+                    return "data:image/png;base64," + base64.b64encode(f.read()).decode()
+        except Exception:
+            pass
+    mod = _importar_pymupdf()
+    if mod is not None:
+        doc = None
+        try:
+            doc = mod.open(ruta)
+            if len(doc) > 0:
+                pagina = doc[0]
+                rect = pagina.rect
+                lado_max = max(rect.width, rect.height, 1.0)
+                escala = 160.0 / lado_max
+                pix = pagina.get_pixmap(matrix=mod.Matrix(escala, escala))
+                return "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode()
+        except Exception:
+            pass
+        finally:
+            if doc is not None:
+                try:
+                    doc.close()
+                except Exception:
+                    pass
+    return ""
 
 
 def miniatura(ruta):
@@ -275,7 +321,7 @@ def texto_docx(ruta):
     xml = re.sub(r"</w:p>", "\n", xml)
     xml = re.sub(r"<[^>]+>", "", xml)
     partes = [html.unescape(xml).strip()]
-    if imagenes and shutil.which("tesseract"):
+    if imagenes and _resolver_tesseract():
         with tempfile.TemporaryDirectory(prefix="avatar_docx_ocr_") as temporal:
             for indice, (nombre, contenido) in enumerate(imagenes, 1):
                 ruta_imagen = os.path.join(temporal, f"imagen_{indice}")
@@ -297,12 +343,16 @@ def texto_docx(ruta):
 
 @lru_cache(maxsize=1)
 def _idioma_ocr():
+    bin_tess = _resolver_tesseract()
+    if not bin_tess:
+        return None
     try:
         r = subprocess.run(
-            ["tesseract", "--list-langs"],
+            [bin_tess, "--list-langs"],
             capture_output=True,
             text=True,
             timeout=10,
+            env=_entorno_tesseract(bin_tess),
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -317,59 +367,99 @@ def _idioma_ocr():
 
 
 def _ocr_imagen(ruta):
+    bin_tess = _resolver_tesseract()
     idioma = _idioma_ocr()
-    if not idioma:
+    if not bin_tess or not idioma:
         return ""
     try:
         r = subprocess.run(
-            ["tesseract", ruta, "stdout", "-l", idioma, "--psm", "6"],
+            [bin_tess, ruta, "stdout", "-l", idioma, "--psm", "6"],
             capture_output=True,
             text=True,
             timeout=30,
+            env=_entorno_tesseract(bin_tess),
         )
     except (OSError, subprocess.SubprocessError):
         return ""
     return (r.stdout or "").strip() if r.returncode == 0 else ""
 
 
-def _ocr_pdf(ruta):
-    if not shutil.which("pdftoppm") or not shutil.which("tesseract"):
-        return ""
+def _renderizar_pdf_pymupdf(ruta, directorio, max_paginas=MAX_PAGINAS_OCR, dpi=200):
+    mod = _importar_pymupdf()
+    if mod is None:
+        return [], 0
+    doc = mod.open(ruta)
     try:
-        info = subprocess.run(
-            ["pdfinfo", ruta],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        coincidencia = re.search(r"^Pages:\s*(\d+)\s*$", info.stdout or "", re.M)
-        total = int(coincidencia.group(1)) if coincidencia else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        total = None
+        total = len(doc)
+        limite = min(total, max_paginas) if max_paginas > 0 else total
+        imagenes = []
+        for idx in range(limite):
+            destino = os.path.join(directorio, f"pagina-{idx + 1:03d}.png")
+            doc[idx].get_pixmap(dpi=dpi).save(destino)
+            imagenes.append(destino)
+        return imagenes, total
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+
+
+def _ocr_pdf(ruta):
+    bin_tess = _resolver_tesseract()
+    if not bin_tess:
+        return ""
+    tiene_ppm = bool(shutil.which("pdftoppm"))
+    if not tiene_ppm and _importar_pymupdf() is None:
+        return ""
+    total = None
+    if tiene_ppm:
+        try:
+            info = subprocess.run(
+                ["pdfinfo", ruta],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            coincidencia = re.search(r"^Pages:\s*(\d+)\s*$", info.stdout or "", re.M)
+            total = int(coincidencia.group(1)) if coincidencia else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            total = None
 
     limite = min(total, MAX_PAGINAS_OCR) if total else MAX_PAGINAS_OCR
     textos = []
     with tempfile.TemporaryDirectory(prefix="avatar_pdf_ocr_") as temporal:
-        for pagina in range(1, limite + 1):
-            prefijo = os.path.join(temporal, "pagina")
-            try:
-                render = subprocess.run(
-                    [
-                        "pdftoppm", "-png", "-scale-to", "2200",
-                        "-f", str(pagina), "-l", str(pagina), "-singlefile",
-                        ruta, prefijo,
-                    ],
-                    capture_output=True,
-                    timeout=30,
-                )
-                if render.returncode != 0:
+        if tiene_ppm:
+            for pagina in range(1, limite + 1):
+                prefijo = os.path.join(temporal, "pagina")
+                try:
+                    render = subprocess.run(
+                        [
+                            "pdftoppm", "-png", "-scale-to", "2200",
+                            "-f", str(pagina), "-l", str(pagina), "-singlefile",
+                            ruta, prefijo,
+                        ],
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    if render.returncode != 0:
+                        continue
+                    imagen = prefijo + ".png"
+                    texto = _ocr_imagen(imagen)
+                    if texto:
+                        textos.append(f"[Página {pagina}]\n{texto}")
+                except (OSError, subprocess.SubprocessError):
                     continue
-                imagen = prefijo + ".png"
+        else:
+            try:
+                imagenes, total = _renderizar_pdf_pymupdf(ruta, temporal, max_paginas=MAX_PAGINAS_OCR, dpi=200)
+                limite = min(total, MAX_PAGINAS_OCR) if total else MAX_PAGINAS_OCR
+            except Exception:
+                imagenes = []
+            for pagina, imagen in enumerate(imagenes, 1):
                 texto = _ocr_imagen(imagen)
                 if texto:
                     textos.append(f"[Página {pagina}]\n{texto}")
-            except (OSError, subprocess.SubprocessError):
-                continue
     if total and total > limite:
         textos.append(
             f"[OCR limitado a las primeras {limite} de {total} páginas. "
@@ -387,7 +477,16 @@ def _ocr_pdf(ruta):
 
 def pdf_a_imagenes(ruta, directorio, max_paginas=MAX_PAGINAS_OCR):
     if not shutil.which("pdftoppm"):
-        return [], "No está disponible el conversor de PDF a imagen."
+        if _importar_pymupdf() is None:
+            return [], "No está disponible el conversor de PDF a imagen."
+        try:
+            imagenes, total = _renderizar_pdf_pymupdf(ruta, directorio, max_paginas=max_paginas, dpi=200)
+        except Exception:
+            return [], "No pude convertir el PDF escaneado a imágenes."
+        nota = ""
+        if total and total > len(imagenes):
+            nota = f"Se adjuntan las primeras {len(imagenes)} de {total} páginas del PDF."
+        return imagenes, nota
     try:
         info = subprocess.run(
             ["pdfinfo", ruta],
@@ -428,16 +527,35 @@ def pdf_a_imagenes(ruta, directorio, max_paginas=MAX_PAGINAS_OCR):
 
 
 def texto_pdf(ruta):
-    try:
-        r = subprocess.run(
-            ["pdftotext", "-layout", ruta, "-"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        texto = r.stdout if r.returncode == 0 else ""
-    except (OSError, subprocess.SubprocessError):
-        texto = ""
+    texto = ""
+    if shutil.which("pdftotext"):
+        try:
+            r = subprocess.run(
+                ["pdftotext", "-layout", ruta, "-"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            texto = r.stdout if r.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            texto = ""
+    if len(texto.strip()) < 40:
+        mod = _importar_pymupdf()
+        if mod is not None:
+            doc = None
+            try:
+                doc = mod.open(ruta)
+                cand = "\n\n".join((p.get_text("text") or "") for p in doc)
+                if len(cand.strip()) > len(texto.strip()):
+                    texto = cand
+            except Exception:
+                pass
+            finally:
+                if doc is not None:
+                    try:
+                        doc.close()
+                    except Exception:
+                        pass
     if len(texto.strip()) >= 40:
         return texto
     texto_ocr = _ocr_pdf(ruta)

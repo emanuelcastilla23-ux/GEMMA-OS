@@ -55,6 +55,67 @@ if (-not $SoloAgentes) {
     & $VenvPy -m pip install --disable-pip-version-check -q -r requirements.txt *>> $Log
     if ($LASTEXITCODE -ne 0) { Say "Algo falló. Detalle en: $Log"; Salir 1 }
 
+    # ---------- 2b. Tesseract OCR + spa.traineddata (opcional, idempotente; nunca aborta)
+    function Buscar-Tesseract {
+        $cmd = Get-Command tesseract -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) { return $cmd.Source }
+        foreach ($r in @(
+            'C:\Program Files\Tesseract-OCR\tesseract.exe',
+            'C:\Program Files (x86)\Tesseract-OCR\tesseract.exe',
+            "$env:LOCALAPPDATA\Programs\Tesseract-OCR\tesseract.exe"
+        )) {
+            if ($r -and (Test-Path $r)) { return $r }
+        }
+        return $null
+    }
+    Say '[3b/4] Verificando Tesseract OCR (español)...'
+    try {
+        $Tess = Buscar-Tesseract
+        if (-not $Tess) {
+            if (Tiene 'winget') {
+                Say '    Tesseract no detectado: intentando instalar UB-Mannheim.TesseractOCR (winget)...'
+                winget install -e --id UB-Mannheim.TesseractOCR --silent --accept-package-agreements --accept-source-agreements *>> $Log
+                Refrescar-Path
+                $Tess = Buscar-Tesseract
+            } else {
+                Say '    Aviso: winget no disponible; omitiendo instalación automática de Tesseract OCR.'
+            }
+        }
+        if ($Tess) {
+            $TessDirSys = Join-Path (Split-Path -Parent $Tess) 'tessdata'
+            $TessDirUsr = Join-Path $env:LOCALAPPDATA 'Tesseract-OCR\tessdata'
+            $TieneSpa = (Test-Path (Join-Path $TessDirSys 'spa.traineddata')) -or (Test-Path (Join-Path $TessDirUsr 'spa.traineddata'))
+            if (-not $TieneSpa) {
+                $DestinoSpa = $TessDirUsr
+                try {
+                    New-Item -ItemType Directory -Force -Path $TessDirSys | Out-Null
+                    $prueba = Join-Path $TessDirSys '.gemma_write_test'
+                    '' | Out-File -FilePath $prueba -Encoding ascii
+                    Remove-Item $prueba -Force -ErrorAction SilentlyContinue
+                    $DestinoSpa = $TessDirSys
+                } catch {
+                    New-Item -ItemType Directory -Force -Path $TessDirUsr | Out-Null
+                    $DestinoSpa = $TessDirUsr
+                }
+                Say "    Descargando spa.traineddata en: $DestinoSpa"
+                try {
+                    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/tesseract-ocr/tessdata_fast/raw/main/spa.traineddata' -OutFile (Join-Path $DestinoSpa 'spa.traineddata')
+                    Say '    spa.traineddata listo.'
+                } catch {
+                    "aviso spa.traineddata: $_" | Out-File $Log -Append -Encoding utf8
+                    Say '    Aviso: no se pudo descargar spa.traineddata (OCR en español opcional).'
+                }
+            } else {
+                Say '    Tesseract OCR con idioma español listo.'
+            }
+        } else {
+            Say '    Aviso: Tesseract OCR no quedó instalado (sin permisos admin o sin red). El resto sigue normal.'
+        }
+    } catch {
+        "aviso tesseract: $_" | Out-File $Log -Append -Encoding utf8
+        Say '    Aviso: fallo no crítico al verificar Tesseract OCR (ver instalacion.log).'
+    }
+
     # ---------- 3. Acceso directo (con el icono propio)
     Say '[4/4] Acceso directo en el escritorio...'
     $s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop') + '\GEMMA OS.lnk')
