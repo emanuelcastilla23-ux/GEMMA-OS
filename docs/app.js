@@ -201,10 +201,9 @@ return {
       cmd3: "open \"$HOME/Applications/GEMMA OS.app\""
     },
     windows: {
-      step2Title: "2. Ejecutar el instalador automático de Windows",
-      cmd2: "instalar_windows.bat",
-      step3Title: "3. Iniciar desde el acceso directo o PowerShell",
-      cmd3: ".venv\\Scripts\\pythonw.exe -X utf8 lanzar.pyw"
+      directDownload: true,
+      href: "Instalar_GEMMA_OS.bat",
+      label: "Descargar instalador para Windows"
     }
   };
 
@@ -713,6 +712,9 @@ return {
   const installCmd3 = document.getElementById("install-cmd-3");
   const installCopy3 = document.getElementById("install-copy-3");
 
+  const installSteps = document.getElementById("install-steps");
+  const installWindowsDirect = document.getElementById("install-windows-direct");
+
   function selectOS(osKey) {
     const data = INSTALL_BY_OS[osKey];
     if (!data) return;
@@ -722,6 +724,15 @@ return {
       tab.classList.toggle("is-active", active);
       tab.setAttribute("aria-selected", String(active));
     });
+
+    if (data.directDownload) {
+      if (installSteps) installSteps.hidden = true;
+      if (installWindowsDirect) installWindowsDirect.hidden = false;
+      return;
+    }
+
+    if (installSteps) installSteps.hidden = false;
+    if (installWindowsDirect) installWindowsDirect.hidden = true;
 
     if (installStep2Title) installStep2Title.textContent = data.step2Title;
     if (installCmd2) installCmd2.textContent = data.cmd2;

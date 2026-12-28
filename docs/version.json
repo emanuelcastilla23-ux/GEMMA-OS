@@ -1,4 +1,4 @@
 {
   "version": "1.3.4",
-  "notas": "Compatibilidad reforzada en Windows: OCR con detección automática de Tesseract y respaldo PyMuPDF sin Poppler, guardado atómico tolerante a bloqueos, avisos claros cuando falta OCR en lugar de error del portal y detección automática de parches dentro de 1.3.4."
+  "notas": "Compatibilidad reforzada en Windows: acceso directo unificado en pythonw.exe (sin wscript.exe) con autorreparación tras actualizar, descarga directa 100% cero-terminal (Instalar_GEMMA_OS.bat), OCR con detección automática de Tesseract y respaldo PyMuPDF sin Poppler, guardado atómico tolerante a bloqueos y detección automática de parches dentro de 1.3.4."
 }

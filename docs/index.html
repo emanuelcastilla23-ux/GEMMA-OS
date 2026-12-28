@@ -442,6 +442,31 @@ if tiene_clave_conciliacion and not _RE_EXPLICACION.match(t):
               </li>
             </ol>
 
+            <div class="install-steps" id="install-windows-direct" hidden>
+              <div class="install-step">
+                <div class="step-head">
+                  <span class="step-title">Instalación directa sin terminal</span>
+                  <span class="mono-chip">CERO TERMINAL</span>
+                </div>
+                <p class="privacy-desc">
+                  Descarga el instalador oficial para Windows y haz doble clic. No necesitas Git ni abrir PowerShell o CMD.
+                </p>
+                <a class="btn btn-primary" id="win-download-btn" href="Instalar_GEMMA_OS.bat" download="Instalar_GEMMA_OS.bat">
+                  Descargar instalador para Windows
+                </a>
+              </div>
+              <div class="install-step">
+                <span class="step-title">1. Descargar</span>
+                <p class="privacy-desc">Guarda <code>Instalar_GEMMA_OS.bat</code> en tu carpeta de Descargas.</p>
+              </div>
+              <div class="install-step">
+                <span class="step-title">2. Doble clic para instalar o reparar</span>
+                <p class="privacy-desc">
+                  Abre el archivo descargado: instalará o reparará el acceso directo y abrirá GEMMA OS automáticamente. Si Windows SmartScreen avisa, pulsa <strong>Más información → Ejecutar de todas formas</strong>.
+                </p>
+              </div>
+            </div>
+
             <div class="req-strip">
               <span class="req-item"><code>PySide6==6.12.0</code> · UI HUD</span>
               <span class="req-item"><code>PyMuPDF</code> · PDF y OCR visual</span>
