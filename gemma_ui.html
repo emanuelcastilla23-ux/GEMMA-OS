@@ -1836,7 +1836,14 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     return s.replace(/\n/g, '<br>');
   }
   function hhmm() { return new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }); }
-  function bajar() { if (currentTab === 'asistente') workspaceContainer.scrollTop = workspaceContainer.scrollHeight; }
+  function bajar() {
+    if (currentTab !== 'asistente') return;
+    if (chatFeed.children.length === 0) {
+      workspaceContainer.scrollTop = 0;
+      return;
+    }
+    workspaceContainer.scrollTop = workspaceContainer.scrollHeight;
+  }
 
   function addMsg(role, text, fuente) {
     var user = role === 'user';
@@ -1930,7 +1937,11 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       if (d.sesion_id !== undefined) activeSessionId = String(d.sesion_id || '');
       if (Array.isArray(d.historial)) renderSidebarHistorial(d.historial, activeSessionId);
       iniciando = false;
-      workspaceContainer.scrollTop = workspaceContainer.scrollHeight;
+      if (chatFeed.children.length === 0) {
+        workspaceContainer.scrollTop = 0;
+      } else {
+        workspaceContainer.scrollTop = workspaceContainer.scrollHeight;
+      }
       send({ a: 'procesos' });
     },
     addUser: function (t) { addMsg('user', t); },
@@ -3108,7 +3119,14 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   document.getElementById('terminosLista').addEventListener('click',function(e){var b=e.target.closest('[data-termid]');if(!b)return;if(b.dataset.terma==='eliminar')send({a:'terminos_eliminar',id:b.dataset.termid});else send({a:'terminos_estado',id:b.dataset.termid,estado:b.dataset.terma});});
   ['terminosFecha','terminosDias'].forEach(function(id){document.getElementById(id).addEventListener('change',function(){var f=document.getElementById('terminosFecha').value,d=document.getElementById('terminosDias').value;if(f&&d)send({a:'terminos_calcular',fecha:f,dias:d});});});
   var sw3 = window.switchTab;
-  window.switchTab = function (n) { sw3(n); if (n === 'asistente') send({ a: 'resumen' }); if (n === 'terminos') send({a:'terminos_listar'}); };
+  window.switchTab = function (n) {
+    sw3(n);
+    if (n === 'asistente') {
+      if (chatFeed.children.length === 0) workspaceContainer.scrollTop = 0;
+      send({ a: 'resumen' });
+    }
+    if (n === 'terminos') send({a:'terminos_listar'});
+  };
   var actBox = document.getElementById('actividadBox');
   if (actBox) actBox.addEventListener('click', function (e) {
     var cpBtn = e.target.closest('[data-carpeta]'); if (cpBtn) { send({ a: 'carpeta_probatoria_abrir', rad: cpBtn.dataset.carpeta || '' }); return; }

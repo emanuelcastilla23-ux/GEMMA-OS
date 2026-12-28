@@ -144,11 +144,16 @@ def _resumen_rama_proceso(proceso):
     cpnu_fecha = str(ult_cpnu.get("fecha_actuacion") or "").strip()[:10]
     cpnu_fecha_val = _fecha_iso_valida(cpnu_fecha)
     cpnu_error = str(proceso.get("cpnu_error") or ult_cpnu.get("error") or "").strip()
-    cpnu_degradado = estado_cpnu in ("error_cpnu", "error", "degradado") or bool(cpnu_error)
+    cpnu_privado = bool(proceso.get("proceso_privado_cpnu")) or bool(ult_cpnu.get("proceso_privado")) or (
+        estado_cpnu == "proceso_privado"
+    )
+    cpnu_degradado = (not cpnu_privado) and (
+        estado_cpnu in ("error_cpnu", "error", "degradado") or bool(cpnu_error)
+    )
     portal_degradado = bool(estado) and (
         estado.startswith("error")
         or "timeout" in estado
-        or estado in ("degradado", "parcial", "revision_parcial")
+        or estado in ("degradado", "parcial", "revision_parcial", "reintento_pendiente")
     )
     resumen_cpnu = None
     if cpnu_act:
@@ -278,6 +283,25 @@ def _resumen_rama_proceso(proceso):
         return res_vis
     if resumen_cpnu:
         return resumen_cpnu
+    if cpnu_privado and not portal_degradado:
+        nota_priv = (
+            str(ult_cpnu.get("nota") or proceso.get("cpnu_nota") or "").strip()
+            or "Proceso privado en CPNU (actuaciones restringidas; vigilancia vía Publicaciones Procesales)"
+        )
+        return {
+            "actuacion": nota_priv,
+            "fechaISO": "",
+            "fecha": "",
+            "tipoActuacion": "ninguna",
+            "estadoActuacion": "proceso_privado",
+            "fuente": "CPNU",
+            "conNovedad": False,
+            "etiquetaEstado": "Proceso privado en CPNU",
+            "numeroEstado": "",
+            "fechaDetectada": "",
+            "fechaPublicacionConocida": False,
+            "sinVerificarDespacho": False,
+        }
     if cpnu_degradado or portal_degradado:
         aviso = (
             "Consulta parcial / CPNU no disponible"

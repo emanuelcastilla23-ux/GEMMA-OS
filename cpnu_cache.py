@@ -405,6 +405,68 @@ def _http_get_json(url, timeout=30):
     )
 
 
+MSG_PROCESO_PRIVADO_CPNU = (
+    "Proceso privado en CPNU (actuaciones restringidas; vigilancia vía Publicaciones Procesales)"
+)
+
+
+def _es_proceso_privado_cpnu(proc_info):
+    if not isinstance(proc_info, dict):
+        return False
+    es_priv_raw = proc_info.get("esPrivado")
+    if es_priv_raw is True:
+        return True
+    if isinstance(es_priv_raw, str) and es_priv_raw.strip().lower() in ("true", "1", "si", "sí"):
+        return True
+    sujetos = str(proc_info.get("sujetosProcesales") or "").upper()
+    return "PROCESO PRIVADO" in sujetos
+
+
+def _es_error_http_404(exc):
+    if exc is None:
+        return False
+    info = resiliencia.clasificar_error_externo(exc)
+    if info.get("codigo_http") == 404:
+        return True
+    msg = str(exc).lower()
+    return "http 404" in msg or "error 404" in msg
+
+
+def invalidar_id_proceso_cache(radicado, ruta_db=None):
+    rad = re.sub(r"\D", "", str(radicado or "")) or str(radicado or "").strip()
+    with _LOCK:
+        conn = _conectar(ruta_db)
+        try:
+            with conn:
+                conn.execute("UPDATE procesos_cpnu SET id_proceso = NULL WHERE radicado = ?", (rad,))
+        finally:
+            conn.close()
+
+
+def _respuesta_proceso_privado(rad, proc_info, cache_prev, op_id_cpnu, ruta_db=None, ruta_checkpoints=None):
+    id_proc = proc_info.get("idProceso") if isinstance(proc_info, dict) else None
+    if isinstance(proc_info, dict):
+        guardar_actuaciones_incremental(rad, [], id_proceso=id_proc, meta_proceso=proc_info, ruta_db=ruta_db)
+    degradacion_servicios.limpiar_checkpoint(op_id_cpnu, ruta=ruta_checkpoints)
+    return {
+        "ok": True,
+        "degradado": False,
+        "reanudable": False,
+        "proceso_privado": True,
+        "estado": "proceso_privado",
+        "nota": MSG_PROCESO_PRIVADO_CPNU,
+        "mensaje_usuario": MSG_PROCESO_PRIVADO_CPNU,
+        "radicado": rad,
+        "id_proceso": id_proc,
+        "desde_cache": False,
+        "nuevas": [],
+        "duplicadas_omitidas": 0,
+        "actuaciones": cache_prev,
+        "total_cache": len(cache_prev),
+        "paginas_consultadas": 0,
+    }
+
+
 def _invocar_fetcher_cpnu(pedir_json, url, operacion="cpnu_api_json", timeout=30, max_intentos=None):
     t_eff = resiliencia.validar_timeout(timeout, defecto=resiliencia.TIMEOUT_DEFECTO_CPNU)
     if pedir_json is _http_get_json:
@@ -541,6 +603,10 @@ def consultar_cpnu_incremental(
         }
 
     proc_info = lista_procs[0]
+    if _es_proceso_privado_cpnu(proc_info):
+        return _respuesta_proceso_privado(
+            rad, proc_info, cache_prev, op_id_cpnu, ruta_db=ruta_db, ruta_checkpoints=ruta_checkpoints
+        )
     id_proceso = proc_info.get("idProceso")
     fecha_ult_remota = _fecha_iso(proc_info.get("fechaUltimaActuacion") or "")
 
@@ -580,6 +646,7 @@ def consultar_cpnu_incremental(
         except (TypeError, ValueError):
             pass
 
+    revalidado_id_proceso = False
     for pagina in range(pag_inicio_reanudacion, max(1, int(max_paginas)) + 1):
         if pagina > total_paginas:
             break
@@ -589,49 +656,90 @@ def consultar_cpnu_incremental(
                 pedir_json, url_act, operacion=f"consulta_actuaciones_pag_{pagina}", timeout=t_eff, max_intentos=max_intentos
             ) or {}
         except Exception as exc:
-            diag = degradacion_servicios.diagnosticar_fallo_externo(exc, servicio="cpnu")
-            acts_conservadas = obtener_actuaciones_cache(rad, ruta_db=ruta_db)
-            chk = degradacion_servicios.guardar_checkpoint(
-                op_id_cpnu,
-                servicio="cpnu",
-                pendientes=[f"pagina_{pagina}"],
-                completados=[f"pagina_{p}" for p in range(1, pagina)],
-                resultados_parciales={
-                    "nuevas_guardadas": len(nuevas_totales),
-                    "total_cache": len(acts_conservadas),
-                },
-                diagnostico=diag,
-                contexto={
+            if not revalidado_id_proceso and _es_error_http_404(exc):
+                revalidado_id_proceso = True
+                invalidar_id_proceso_cache(rad, ruta_db=ruta_db)
+                try:
+                    datos_reval = _invocar_fetcher_cpnu(
+                        pedir_json, url_proc, operacion="revalidar_numero_radicacion", timeout=t_eff, max_intentos=max_intentos
+                    ) or {}
+                    lista_reval = datos_reval.get("procesos") or []
+                    if lista_reval:
+                        proc_reval = lista_reval[0]
+                        if _es_proceso_privado_cpnu(proc_reval):
+                            acts_conservadas = obtener_actuaciones_cache(rad, ruta_db=ruta_db)
+                            return _respuesta_proceso_privado(
+                                rad,
+                                proc_reval,
+                                acts_conservadas,
+                                op_id_cpnu,
+                                ruta_db=ruta_db,
+                                ruta_checkpoints=ruta_checkpoints,
+                            )
+                        id_reval = proc_reval.get("idProceso")
+                        if id_reval is not None:
+                            proc_info = proc_reval
+                            id_proceso = id_reval
+                            url_act = f"{base}/Proceso/Actuaciones/{id_proceso}?pagina={pagina}"
+                            payload = _invocar_fetcher_cpnu(
+                                pedir_json,
+                                url_act,
+                                operacion=f"consulta_actuaciones_reval_pag_{pagina}",
+                                timeout=t_eff,
+                                max_intentos=max_intentos,
+                            ) or {}
+                        else:
+                            raise exc
+                    else:
+                        raise exc
+                except Exception as exc_reval:
+                    exc = exc_reval
+                else:
+                    exc = None
+            if exc is not None:
+                diag = degradacion_servicios.diagnosticar_fallo_externo(exc, servicio="cpnu")
+                acts_conservadas = obtener_actuaciones_cache(rad, ruta_db=ruta_db)
+                chk = degradacion_servicios.guardar_checkpoint(
+                    op_id_cpnu,
+                    servicio="cpnu",
+                    pendientes=[f"pagina_{pagina}"],
+                    completados=[f"pagina_{p}" for p in range(1, pagina)],
+                    resultados_parciales={
+                        "nuevas_guardadas": len(nuevas_totales),
+                        "total_cache": len(acts_conservadas),
+                    },
+                    diagnostico=diag,
+                    contexto={
+                        "radicado": rad,
+                        "id_proceso": id_proceso,
+                        "pagina_fallida": pagina,
+                        "total_paginas": total_paginas,
+                    },
+                    ruta=ruta_checkpoints,
+                )
+                return {
+                    "ok": False,
+                    "degradado": True,
+                    "reanudable": True,
+                    "operacion_id": op_id_cpnu,
+                    "error": f"Error leyendo actuaciones CPNU pág {pagina}: {diag['causa_real']}",
+                    "causa_real": diag["causa_real"],
+                    "mensaje_usuario": (
+                        f"{diag['mensaje_usuario']} "
+                        f"(Se guardaron {len(nuevas_totales)} actuación(es) nueva(s) antes del corte en pág. {pagina})."
+                    ),
+                    "diagnostico": diag,
+                    "checkpoint": chk,
                     "radicado": rad,
                     "id_proceso": id_proceso,
-                    "pagina_fallida": pagina,
-                    "total_paginas": total_paginas,
-                },
-                ruta=ruta_checkpoints,
-            )
-            return {
-                "ok": False,
-                "degradado": True,
-                "reanudable": True,
-                "operacion_id": op_id_cpnu,
-                "error": f"Error leyendo actuaciones CPNU pág {pagina}: {diag['causa_real']}",
-                "causa_real": diag["causa_real"],
-                "mensaje_usuario": (
-                    f"{diag['mensaje_usuario']} "
-                    f"(Se guardaron {len(nuevas_totales)} actuación(es) nueva(s) antes del corte en pág. {pagina})."
-                ),
-                "diagnostico": diag,
-                "checkpoint": chk,
-                "radicado": rad,
-                "id_proceso": id_proceso,
-                "desde_cache": False,
-                "nuevas": nuevas_totales,
-                "duplicadas_omitidas": duplicadas_totales,
-                "actuaciones": acts_conservadas,
-                "total_cache": len(acts_conservadas),
-                "paginas_consultadas": paginas_consultadas,
-                "pagina_pendiente": pagina,
-            }
+                    "desde_cache": False,
+                    "nuevas": nuevas_totales,
+                    "duplicadas_omitidas": duplicadas_totales,
+                    "actuaciones": acts_conservadas,
+                    "total_cache": len(acts_conservadas),
+                    "paginas_consultadas": paginas_consultadas,
+                    "pagina_pendiente": pagina,
+                }
 
         paginas_consultadas += 1
         pag_info = payload.get("paginacion") or {}

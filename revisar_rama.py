@@ -51,6 +51,8 @@ TIMEOUT_FASE_PORTAL_S = 25
 MAX_REINTENTOS_FASE_PORTAL = 1
 ESPERAS_REINTENTO_FASE_S = (1.5,)
 PRESUPUESTO_PROCESO_S = 45
+PRESUPUESTO_PROCESO_VACANCIA_S = 120
+UMBRAL_DIAS_VACANCIA_PRESUPUESTO = 30
 ENV_PRESUPUESTO_PROCESO_S = "GEMMA_RAMA_PRESUPUESTO_PROCESO_S"
 MSG_PORTAL_CAIDO = "Portal de la Rama Judicial sin respuesta / timeout externo"
 TIMEOUT_BUSQUEDA_VIVA_MS = 25000
@@ -1184,7 +1186,7 @@ def _crear_opener_portal():
     return opener
 
 
-def _presupuesto_proceso_s(valor=None):
+def _presupuesto_proceso_s(valor=None, dias_ventana=None):
     if valor is not None:
         try:
             v = float(valor)
@@ -1199,6 +1201,12 @@ def _presupuesto_proceso_s(valor=None):
             if v > 0:
                 return v
         except ValueError:
+            pass
+    if dias_ventana is not None:
+        try:
+            if int(dias_ventana) > UMBRAL_DIAS_VACANCIA_PRESUPUESTO:
+                return float(PRESUPUESTO_PROCESO_VACANCIA_S)
+        except (TypeError, ValueError):
             pass
     return float(PRESUPUESTO_PROCESO_S)
 
@@ -1589,7 +1597,18 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadli
     proc_lbl = nombre_proc or rad or "proceso"
     inicio_ts = _ts_bitacora()
     t0_mono = time.monotonic()
-    tope_local = time.time() + _presupuesto_proceso_s()
+    hoy_iso = (
+        _validar_fecha_iso(proc.get("_fecha_fin_test"))
+        or calendario_judicial.hoy_bogota().isoformat()
+    )
+    desde = _resolver_desde_efectivo(proc, desde=desde, hoy_iso=hoy_iso)
+    dias_ventana = None
+    if desde and hoy_iso:
+        try:
+            dias_ventana = (date.fromisoformat(hoy_iso) - date.fromisoformat(desde)).days
+        except ValueError:
+            dias_ventana = None
+    tope_local = time.time() + _presupuesto_proceso_s(dias_ventana=dias_ventana)
     deadline_eff = min(float(deadline_pared), tope_local) if deadline_pared is not None else tope_local
 
     opener = _crear_opener_portal()
@@ -1614,11 +1633,6 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadli
 
     perfil = perfil_despacho(proc)
     toks = tokens_partes(proc)
-    hoy_iso = (
-        _validar_fecha_iso(proc.get("_fecha_fin_test"))
-        or calendario_judicial.hoy_bogota().isoformat()
-    )
-    desde = _resolver_desde_efectivo(proc, desde=desde, hoy_iso=hoy_iso)
     fecha_fin = max(hoy_iso, desde) if desde else ""
     es_despacho_exacto = bool(filtros.get("es_despacho_exacto"))
 
@@ -1936,6 +1950,21 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadli
                             errores_lectura_pdf += 1
                     except Exception as exc:
                         txt_pdf = ""
+                        info_exc = resiliencia.clasificar_error_externo(exc)
+                        es_404 = info_exc.get("codigo_http") == 404 or "http 404" in str(exc).lower()
+                        if es_404:
+                            try:
+                                import bitacora_ejecucion
+                                bitacora_ejecucion.registrar(
+                                    "WARN",
+                                    "revisar_rama",
+                                    f"PDF de estado no disponible (HTTP 404): {nombre_doc}",
+                                    evento="pdf_estado_404",
+                                    contexto={"radicado": rad, "enlace": href_abs},
+                                )
+                            except Exception:
+                                pass
+                            continue
                         errores_lectura_pdf += 1
                         try:
                             import bitacora_ejecucion
