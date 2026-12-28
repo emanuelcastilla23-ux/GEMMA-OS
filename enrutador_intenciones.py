@@ -73,7 +73,11 @@ _RE_ORDEN_REVISION_RAMA = re.compile(
     r"(?:el\s+)?(?:proceso|expediente|radicado)\b.*\ben\s+(?:la\s+)?rama\s+judicial)\b"
     r"|\b(?:genera|generar|exporta|exportar|abre|abrir|muestra|muestrame|dame|saca|prepara)\b"
     r".*\b(?:(?:informe|reporte|cuadro|excel)\s+de\s+(?:publicaciones|procesos|mis\s+procesos|los\s+procesos|rama)|"
-    r"publicaciones\s+procesales)\b",
+    r"publicaciones\s+procesales)\b"
+    r"|\b(?:como\s+van\s+(?:los|mis)\s+(?:procesos|expedientes|radicados)|"
+    r"como\s+va\s+(?:el|mi)\s+(?:proceso|expediente)|"
+    r"estado\s+de\s+(?:los|mis)\s+(?:procesos|expedientes|radicados)|"
+    r"ultimas?\s+actuaciones?(?:\s+(?:de|en)\s+(?:los|mis)\s+(?:procesos|expedientes))?)\b",
     re.I,
 )
 _RE_REINTENTO_EXPLICITO_RAMA = re.compile(
@@ -102,7 +106,9 @@ _CLAVES_TERMINOS = (
 )
 _CLAVES_VIGILANCIA = (
     "estado de los procesos", "estado de mis procesos", "estado del proceso",
-    "estado del expediente", "novedades de rama", "novedades en la rama",
+    "estado del expediente", "como van los procesos", "como van mis procesos",
+    "como va el proceso", "ultimas actuaciones", "ultima actuacion",
+    "novedades de rama", "novedades en la rama",
     "publicaciones procesales", "publicaciones de rama",
     "que ha pasado con el proceso", "que ha pasado con los procesos",
     "verifica publicaciones", "revisar procesos", "consultar rama judicial",
@@ -135,7 +141,7 @@ def es_orden_revision_rama(texto):
     if _RE_CONSULTA_ERROR_O_DIAGNOSTICO.search(t):
         if "?" in original or "¿" in original or not _RE_REINTENTO_EXPLICITO_RAMA.search(t):
             return False
-    return bool(_RE_ORDEN_REVISION_RAMA.search(t))
+    return bool(_RE_ORDEN_REVISION_RAMA.search(t) or any(clave in t for clave in _CLAVES_VIGILANCIA))
 
 
 def clasificar_intencion(texto):

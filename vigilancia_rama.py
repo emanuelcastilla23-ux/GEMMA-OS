@@ -902,6 +902,157 @@ def _radicados_con_reintento_ciclo(procesos):
     ]
 
 
+CPNU_TIMEOUT_S = 15
+CPNU_TTL_S = 900
+CPNU_MAX_PAGINAS = 2
+
+
+def _compactar_actuacion_cpnu(act, fecha_consulta=""):
+    if not isinstance(act, dict):
+        return None
+    return {
+        "fecha_actuacion": str(act.get("fecha_actuacion") or "").strip()[:10],
+        "actuacion": str(act.get("actuacion") or "").strip()[:240],
+        "anotacion": str(act.get("anotacion") or "").strip()[:400],
+        "fecha_registro": str(act.get("fecha_registro") or "").strip()[:10],
+        "con_documentos": bool(act.get("con_documentos")),
+        "id_reg_actuacion": str(act.get("id_reg_actuacion") or "").strip(),
+        "fecha_consulta": fecha_consulta,
+    }
+
+
+def _consultar_cpnu_procesos(
+    procesos,
+    ruta_db=None,
+    ttl_segundos=CPNU_TTL_S,
+    timeout=CPNU_TIMEOUT_S,
+    max_paginas=CPNU_MAX_PAGINAS,
+    fetcher_json=None,
+    guardar_radicados=True,
+    ruta_radicados=None,
+    forzar_completo=False,
+):
+    """Consulta CPNU v2 de forma acotada y con caché SQLite para procesos activos de 23 dígitos.
+
+    Nunca bloquea ni rompe el ciclo si CPNU está lento o caído; persiste atómicamente la última
+    actuación CPNU y el estado de consulta en radicados.json.
+    """
+    import cpnu_cache
+    import gestion_radicados
+
+    ahora_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    por_radicado = {}
+    errores = []
+    consultados = 0
+
+    for p in (procesos or []):
+        if not isinstance(p, dict) or p.get("activo", True) is False:
+            continue
+        rad_raw = str(p.get("radicado") or "").strip()
+        rad_dig = re.sub(r"\D", "", rad_raw)
+        if len(rad_dig) != 23:
+            continue
+        consultados += 1
+        try:
+            res = cpnu_cache.consultar_cpnu_incremental(
+                rad_dig,
+                fetcher_json=fetcher_json,
+                ruta_db=ruta_db,
+                ttl_segundos=0 if forzar_completo else ttl_segundos,
+                max_paginas=max_paginas,
+                forzar_completo=forzar_completo,
+                timeout=timeout,
+                max_intentos=1,
+            )
+        except Exception as exc:
+            err_txt = f"{type(exc).__name__}: {exc}"
+            res = {
+                "ok": False,
+                "degradado": True,
+                "error": err_txt,
+                "causa_real": err_txt,
+                "actuaciones": [],
+                "desde_cache": False,
+                "total_cache": 0,
+            }
+
+        acts = res.get("actuaciones") or []
+        ult_compacta = _compactar_actuacion_cpnu(acts[0], fecha_consulta=ahora_iso) if acts else None
+        ultimas_3 = [c for c in (_compactar_actuacion_cpnu(a, fecha_consulta=ahora_iso) for a in acts[:3]) if c]
+        if not res.get("ok"):
+            estado_cpnu = "error_cpnu"
+            err_msg = str(res.get("causa_real") or res.get("error") or "Error consultando CPNU").strip()
+            errores.append({"radicado": rad_raw or rad_dig, "error": err_msg})
+        elif ult_compacta:
+            estado_cpnu = "ok"
+            err_msg = ""
+        else:
+            estado_cpnu = "sin_resultados"
+            err_msg = ""
+
+        por_radicado[rad_dig] = {
+            "ok": bool(res.get("ok")),
+            "degradado": bool(res.get("degradado") or not res.get("ok")),
+            "estado_cpnu": estado_cpnu,
+            "error": err_msg,
+            "desde_cache": bool(res.get("desde_cache")),
+            "total_cache": int(res.get("total_cache") or len(acts)),
+            "fecha_consulta": ahora_iso,
+            "ultima_actuacion_cpnu": ult_compacta,
+            "ultimas_actuaciones_cpnu": ultimas_3,
+        }
+
+    if guardar_radicados and por_radicado:
+        ruta_obj = ruta_radicados or RUTA_JSON
+        with gestion_radicados.bloqueo_radicados(ruta_obj) as ruta_segura:
+            datos = gestion_radicados.cargar_db(ruta_segura)
+            if isinstance(datos, dict) and isinstance(datos.get("procesos"), list):
+                cambio = False
+                for p in datos["procesos"]:
+                    if not isinstance(p, dict):
+                        continue
+                    rad_dig = re.sub(r"\D", "", str(p.get("radicado") or ""))
+                    info_c = por_radicado.get(rad_dig)
+                    if not info_c:
+                        continue
+                    p["estado_cpnu"] = info_c["estado_cpnu"]
+                    p["cpnu_ultima_consulta"] = info_c["fecha_consulta"]
+                    p["cpnu_error"] = info_c["error"]
+                    p["cpnu_desde_cache"] = info_c["desde_cache"]
+                    if info_c["ultima_actuacion_cpnu"]:
+                        ult_reg = dict(info_c["ultima_actuacion_cpnu"])
+                        ult_reg["estado_consulta"] = info_c["estado_cpnu"]
+                        ult_reg["error"] = info_c["error"]
+                        p["ultima_actuacion_cpnu"] = ult_reg
+                        p["ultimas_actuaciones_cpnu"] = info_c["ultimas_actuaciones_cpnu"]
+                    elif isinstance(p.get("ultima_actuacion_cpnu"), dict):
+                        p["ultima_actuacion_cpnu"]["estado_consulta"] = info_c["estado_cpnu"]
+                        p["ultima_actuacion_cpnu"]["error"] = info_c["error"]
+                        p["ultima_actuacion_cpnu"]["fecha_consulta"] = info_c["fecha_consulta"]
+                    else:
+                        p["ultima_actuacion_cpnu"] = {
+                            "fecha_actuacion": "",
+                            "actuacion": "",
+                            "anotacion": "",
+                            "fecha_registro": "",
+                            "fecha_consulta": info_c["fecha_consulta"],
+                            "estado_consulta": info_c["estado_cpnu"],
+                            "error": info_c["error"],
+                        }
+                    cambio = True
+                if cambio:
+                    gestion_radicados.guardar_db(datos, ruta=ruta_segura, _ya_bloqueado=True)
+
+    return {
+        "ok": len(errores) == 0,
+        "degradado": len(errores) > 0,
+        "consultados": consultados,
+        "con_error": len(errores),
+        "por_radicado": por_radicado,
+        "errores": errores,
+    }
+
+
 def _ciclo_vigilancia_bloqueado(
     notificar=True,
     forzar_completo=False,
@@ -960,6 +1111,24 @@ def _ciclo_vigilancia_bloqueado(
         if sal_rev_i:
             salida_rev = sal_rev_i
         procesos_post_rev = cargar_procesos()
+
+    # 1b. Consultar últimas actuaciones en CPNU (con caché SQLite y timeout acotado)
+    try:
+        res_cpnu = _consultar_cpnu_procesos(
+            procesos_post_rev,
+            forzar_completo=forzar_completo,
+            timeout=CPNU_TIMEOUT_S,
+        )
+        procesos_post_rev = cargar_procesos()
+    except Exception as exc_cpnu:
+        res_cpnu = {
+            "ok": False,
+            "degradado": True,
+            "consultados": 0,
+            "con_error": 1,
+            "por_radicado": {},
+            "errores": [{"radicado": "", "error": f"{type(exc_cpnu).__name__}: {exc_cpnu}"}],
+        }
 
     despues = _huella_procesos(procesos_post_rev)
 
@@ -1077,6 +1246,13 @@ def _ciclo_vigilancia_bloqueado(
         if p.get("activo", True) is not False
         and p.get("estado_consulta") == "reintento_pendiente"
     )
+    cpnu_ok = bool(res_cpnu.get("ok", True))
+    cpnu_degradado = bool(res_cpnu.get("degradado"))
+    causa_cpnu = ""
+    if not cpnu_ok:
+        err0 = (res_cpnu.get("errores") or [{}])[0]
+        causa_cpnu = str(err0.get("error") or "CPNU sin respuesta o con timeout").strip()
+
     causa_real_ciclo = ""
     if not ok_rev:
         diag_rev = degradacion_servicios.diagnosticar_fallo_externo(
@@ -1097,14 +1273,28 @@ def _ciclo_vigilancia_bloqueado(
     elif not ok_desc and diag_desc:
         causa_real_ciclo = diag_desc["causa_real"]
 
-    degradado_ciclo = bool((not ok_rev) or (not ok_desc) or rad_pendientes_portal or pdfs_ocr_pend)
-    revisar_ok_ciclo = bool(ok_rev and not rad_pendientes_portal and not pdfs_ocr_pend)
+    if not cpnu_ok and causa_cpnu:
+        if causa_real_ciclo:
+            causa_real_ciclo = f"Publicaciones Procesales: {causa_real_ciclo} | CPNU falló: {causa_cpnu}"
+        else:
+            causa_real_ciclo = f"Publicaciones Procesales respondió, pero CPNU falló: {causa_cpnu}"
+    elif causa_real_ciclo and cpnu_ok and int(res_cpnu.get("consultados") or 0) > 0:
+        causa_real_ciclo = f"CPNU respondió, pero Publicaciones Procesales falló: {causa_real_ciclo}"
+
+    degradado_ciclo = bool(
+        (not ok_rev) or (not ok_desc) or cpnu_degradado or rad_pendientes_portal or pdfs_ocr_pend
+    )
+    revisar_ok_ciclo = bool(ok_rev and cpnu_ok and not rad_pendientes_portal and not pdfs_ocr_pend)
     estado = {
         "ultima_revision": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "procesos_activos": sum(1 for p in procesos_post_rev if p.get("activo", True)),
         "revisar_ok": revisar_ok_ciclo,
         "descargar_ok": ok_desc,
         "terminos_ok": ok_term,
+        "cpnu_ok": cpnu_ok,
+        "cpnu_degradado": cpnu_degradado,
+        "cpnu_errores_count": int(res_cpnu.get("con_error") or 0),
+        "cpnu_consultados_count": int(res_cpnu.get("consultados") or 0),
         "degradado": degradado_ciclo,
         "reanudable": bool(rad_pendientes_portal or descargas_fallidas or not ok_rev or pdfs_ocr_pend),
         "procesos_con_fallo_count": len(rad_pendientes_portal),
@@ -1447,7 +1637,19 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
             else:
                 act_txt = f"{fecha_txt} — {tit_ult}"
         else:
-            act_txt = "Sin publicaciones indexadas ni historial previo registrado"
+            ult_cpnu_p = proc.get("ultima_actuacion_cpnu") if isinstance(proc.get("ultima_actuacion_cpnu"), dict) else {}
+            if ult_cpnu_p.get("actuacion") or ult_cpnu_p.get("fecha_actuacion"):
+                anot_c = str(ult_cpnu_p.get("anotacion") or "").strip()[:110]
+                act_txt = (
+                    f"CPNU {ult_cpnu_p.get('fecha_actuacion') or 's/f'} — {ult_cpnu_p.get('actuacion') or 'Actuación'}"
+                    + (f" ({anot_c})" if anot_c else "")
+                )
+            elif estado_consulta in ("error_portal", "reintento_pendiente", "revision_parcial"):
+                act_txt = f"Consulta incompleta en portal externo ({detalle_estado or 'fallo/bloqueo no confirmado'})"
+            elif str(proc.get("estado_cpnu") or "") == "error_cpnu":
+                act_txt = f"Sin publicaciones visibles; CPNU falló ({proc.get('cpnu_error') or 'sin respuesta'})"
+            else:
+                act_txt = "Sin publicaciones indexadas ni historial previo registrado"
 
         tiene_nov = False
         if novedades_rad:
@@ -1926,7 +2128,27 @@ def _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, modo_nota=""
         rad_p = str(p.get("radicado") or "").strip()
         ec = p.get("estado_consulta", "")
         pubs = _recopilar_publicaciones_proceso(p)
-        ult_txt = f"{pubs[0]['fecha_iso']} ({pubs[0]['titulo']})" if pubs else "sin publicaciones registradas"
+        vis_p = [v for v in (p.get("ultimas_publicaciones_visibles") or []) if isinstance(v, dict)]
+        if pubs:
+            ult_txt = f"{pubs[0]['fecha_iso']} ({pubs[0]['titulo']})"
+        elif vis_p:
+            ult_txt = f"{vis_p[0].get('fecha_iso') or 's/f'} ({vis_p[0].get('titulo') or 'publicación'})"
+        else:
+            ult_txt = "sin publicaciones registradas"
+        ult_cpnu = p.get("ultima_actuacion_cpnu") if isinstance(p.get("ultima_actuacion_cpnu"), dict) else {}
+        est_cpnu = str(p.get("estado_cpnu") or ult_cpnu.get("estado_consulta") or "").strip()
+        err_cpnu = str(p.get("cpnu_error") or ult_cpnu.get("error") or "").strip()
+        if ult_cpnu.get("actuacion") or ult_cpnu.get("fecha_actuacion"):
+            anot_c = str(ult_cpnu.get("anotacion") or "").strip()[:100]
+            cpnu_txt = (
+                f" | CPNU: {ult_cpnu.get('fecha_actuacion') or 's/f'} — {ult_cpnu.get('actuacion') or 'Actuación'}"
+                + (f" ({anot_c})" if anot_c else "")
+                + (f" [aviso CPNU: {err_cpnu}]" if err_cpnu else "")
+            )
+        elif est_cpnu == "error_cpnu" or err_cpnu:
+            cpnu_txt = f" | CPNU: ⚠️ error ({err_cpnu or 'sin respuesta'})"
+        else:
+            cpnu_txt = ""
         carp_p = terminos_rama._resumen_carpeta_seguro(rad_p, crear=False)
         suf_carp_p = (
             f" | Carpeta probatoria ({carp_p['total_documentos']} doc(s)): {carp_p['ruta']}"
@@ -1937,23 +2159,23 @@ def _formatear_respuesta_chat(ruta_xlsx, total, con_nov, meta, dur, modo_nota=""
             causa_p = p.get("causa_degradacion") or p.get("detalle_estado") or "portal sin respuesta"
             desde_p = p.get("sin_verificar_desde") or p.get("ultima_verificacion") or "sin verificación previa"
             lineas.append(
-                f"  • {nom}: ⚠️ consulta no confirmada (no se verifica desde {desde_p}) — {causa_p} (último registro conservado: {ult_txt}).{suf_carp_p}"
+                f"  • {nom}: ⚠️ Publicaciones: consulta no confirmada (desde {desde_p}) — {causa_p} (último registro: {ult_txt}).{cpnu_txt}{suf_carp_p}"
             )
         elif ec == "reintento_pendiente":
             causa_p = p.get("causa_degradacion") or p.get("detalle_estado") or "portal sin respuesta"
             n_int = int(p.get("fallos_consecutivos", 1) or 1)
             lineas.append(
-                f"  • {nom}: ⏳ reintento programado ({n_int}/3) — {causa_p} (último registro conservado: {ult_txt}).{suf_carp_p}"
+                f"  • {nom}: ⏳ Publicaciones: reintento programado ({n_int}/3) — {causa_p} (último registro: {ult_txt}).{cpnu_txt}{suf_carp_p}"
             )
         elif ec == "revision_parcial":
             det = p.get("detalle_estado") or "requiere verificación manual o ajuste de filtro"
-            lineas.append(f"  • {nom}: ⚠️ REVISIÓN PARCIAL/INCOMPLETA — {det} (último registro: {ult_txt}).{suf_carp_p}")
+            lineas.append(f"  • {nom}: ⚠️ Publicaciones: REVISIÓN PARCIAL/INCOMPLETA — {det} (último registro: {ult_txt}).{cpnu_txt}{suf_carp_p}")
         elif ec == "posible_coincidencia":
-            lineas.append(f"  • {nom}: ⚠️ posible coincidencia por nombre (verificar radicado; último registro: {ult_txt}).{suf_carp_p}")
+            lineas.append(f"  • {nom}: ⚠️ Publicaciones: posible coincidencia por nombre (verificar radicado; último registro: {ult_txt}).{cpnu_txt}{suf_carp_p}")
         elif ec == "ok_sin_resultados":
-            lineas.append(f"  • {nom}: 0 resultados indexados hoy (no garantiza ausencia de autos; último registro: {ult_txt}).{suf_carp_p}")
+            lineas.append(f"  • {nom}: Publicaciones: 0 resultados indexados hoy (no garantiza ausencia de autos; último registro: {ult_txt}).{cpnu_txt}{suf_carp_p}")
         else:
-            lineas.append(f"  • {nom}: verificado — {ult_txt}.{suf_carp_p}")
+            lineas.append(f"  • {nom}: Publicaciones: verificado — {ult_txt}.{cpnu_txt}{suf_carp_p}")
     if errores > 0 or parciales > 0 or reintentos_pend > 0:
         lineas.append(
             "⚠️ Modo degradado activo: el estado previo de tus procesos se conservó sin pérdidas. "
@@ -2003,6 +2225,23 @@ def interceptar_chat(texto):
     t0 = time.time()
     es_reanudacion = any(k in t for k in ("reanuda", "reanudar", "retoma", "retomar", "solo pendientes", "pendientes de la rama"))
     forzar_vivo = es_reanudacion or any(k in t for k in ("en vivo", "forzar", "fuerza", "ahora mismo", "de nuevo", "otra vez"))
+    es_consulta_estado = (
+        not forzar_vivo
+        and any(k in t for k in (
+            "como van los procesos", "como van mis procesos", "como va el proceso",
+            "estado de los procesos", "estado de mis procesos", "estado del proceso",
+            "ultimas actuaciones", "ultima actuacion",
+        ))
+    )
+
+    if es_consulta_estado:
+        ruta_xlsx, total, con_nov, meta = exportar_excel_publicaciones(retornar_meta=True)
+        dur = round(time.time() - t0, 2)
+        return _formatear_respuesta_chat(
+            ruta_xlsx, total, con_nov, meta, dur,
+            modo_nota="estado registrado (CPNU + Publicaciones Procesales)",
+            forzar_vivo=False,
+        )
 
     if not forzar_vivo and _lock_reciente(RUTA_CHAT_LOCK, 25):
         ruta_xlsx, total, con_nov, meta = exportar_excel_publicaciones(retornar_meta=True)

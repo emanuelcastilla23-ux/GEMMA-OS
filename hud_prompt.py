@@ -479,9 +479,15 @@ def _registrar_desde_chat(r_json, texto, radicado):
         limpio = re.sub(r"(?i)\b(agrega|añade|registra|vigila|hazle|haz|seguimiento|al|a|la|el|proceso|radicado|de|con|desde|hoy|por favor)\b", " ", limpio)
         nombre = " ".join(limpio.split()).strip(" .,:;-").upper() or f"PROCESO {radicado[-6:]}"
         hoy = __import__("datetime").datetime.now().strftime("%Y-%m-%d")
+        desde_ini = hoy
+        try:
+            import calendario_judicial as _cj
+            desde_ini = _cj.sumar_dias_habiles(hoy, -35, incluir_vacancia=True).isoformat()
+        except Exception:
+            pass
         datos.setdefault("procesos", []).append({
             "nombre": nombre, "radicado": radicado, "despacho": "",
-            "desde": hoy, "ultima_revision": "", "novedades": []
+            "desde": desde_ini, "ultima_revision": "", "novedades": []
         })
         g.guardar_db(datos, ruta=ruta_segura, _ya_bloqueado=True)
         return True
@@ -508,7 +514,7 @@ def contexto_rama(texto="", permitir_memorial=True):
     if not procesos:
         return ""
 
-    claves = ("radicado", "rama", "publicacion", "publicación", "proceso", "juzgado", "informe", "seguimiento", "estado", "traslado", "notificacion", "notificación", "auto", "pdf", "documento", "termino", "término", "terminos", "términos", "plazo", "vencimiento", "vence", "habil", "hábil", "habiles", "hábiles", "memorial", "impulso", "sustitucion", "sustitución", "renuncia", "subsanacion", "subsanación", "reposicion", "reposición", "perfil abogado")
+    claves = ("radicado", "rama", "publicacion", "publicación", "proceso", "procesos", "juzgado", "informe", "seguimiento", "estado", "traslado", "notificacion", "notificación", "auto", "pdf", "documento", "termino", "término", "terminos", "términos", "plazo", "vencimiento", "vence", "habil", "hábil", "habiles", "hábiles", "memorial", "impulso", "sustitucion", "sustitución", "renuncia", "subsanacion", "subsanación", "reposicion", "reposición", "perfil abogado", "cpnu", "actuacion", "actuación", "actuaciones", "ultimas", "últimas", "como van", "cómo van")
     nombres = [p.get("nombre", "").lower() for p in procesos if p.get("nombre")]
     tokens_nom = [w for n in nombres for w in n.split() if len(w) >= 4]
     es_tema = agregado or any(c in t for c in claves) or any(w in t for w in tokens_nom)
@@ -543,12 +549,26 @@ def contexto_rama(texto="", permitir_memorial=True):
 
     resumen_procs = []
     for p in procesos:
-        pubs_p = (p.get("novedades") or []) + (p.get("historial_portal") or [])
+        vis_p = [it for it in (p.get("ultimas_publicaciones_visibles") or []) if isinstance(it, dict)]
+        pubs_p = [it for it in ((p.get("novedades") or []) + (p.get("historial_portal") or [])) if isinstance(it, dict)]
+        ult_pub_lista = vis_p if vis_p else pubs_p
         ult_p = "; ".join(
-            f"{(it.get('fecha_iso') or 's/f')}: {str(it.get('titulo') or '')[:70]}"
-            for it in pubs_p[:2] if isinstance(it, dict)
+            f"{(it.get('fecha_iso') or it.get('fecha_publicacion') or 's/f')}: {str(it.get('titulo') or '')[:70]}"
+            for it in ult_pub_lista[:2]
         )
         rad_p = str(p.get("radicado") or "").strip()
+        detalle_est = str(p.get("detalle_estado") or "").strip()
+        est_portal = str(p.get("estado_consulta") or "pendiente").strip()
+        ult_cpnu = p.get("ultima_actuacion_cpnu") if isinstance(p.get("ultima_actuacion_cpnu"), dict) else {}
+        est_cpnu = str(p.get("estado_cpnu") or ult_cpnu.get("estado_consulta") or "").strip()
+        cpnu_err = str(p.get("cpnu_error") or ult_cpnu.get("error") or "").strip()
+        txt_cpnu = ""
+        if ult_cpnu.get("actuacion") or ult_cpnu.get("fecha_actuacion"):
+            anot_c = str(ult_cpnu.get("anotacion") or "").strip()[:120]
+            txt_cpnu = (
+                f"{ult_cpnu.get('fecha_actuacion') or 's/f'}: {str(ult_cpnu.get('actuacion') or '')[:80]}"
+                + (f" ({anot_c})" if anot_c else "")
+            )
         extra_alerta = ""
         extra_carp = ""
         try:
@@ -563,13 +583,19 @@ def contexto_rama(texto="", permitir_memorial=True):
                 extra_carp = f" | carpeta={carp_p['ruta']} ({carp_p.get('total_documentos', 0)} doc(s))"
         except Exception:
             pass
-        resumen_procs.append(
-            f"- {p.get('nombre', 'SIN NOMBRE')} | {rad_p} | {p.get('despacho', '')} "
-            f"| estado={p.get('estado_consulta', 'pendiente')} | rev={p.get('ultima_revision', 'n/a')}"
-            + (f" | ult: {ult_p}" if ult_p else "")
-            + extra_alerta
-            + extra_carp
-        )
+        partes_linea = [
+            f"- {p.get('nombre', 'SIN NOMBRE')} | {rad_p} | {p.get('despacho', '')}",
+            f"Publicaciones={est_portal}" + (f" ({detalle_est[:140]})" if detalle_est else ""),
+            f"rev={p.get('ultima_revision', 'n/a')}",
+        ]
+        if ult_p:
+            partes_linea.append(f"ult_publicaciones_visibles: {ult_p}")
+        if txt_cpnu:
+            suf_err_c = f" [ERROR CPNU: {cpnu_err[:90]}]" if cpnu_err else ""
+            partes_linea.append(f"CPNU={est_cpnu or 'ok'}: {txt_cpnu}{suf_err_c}")
+        elif est_cpnu or cpnu_err:
+            partes_linea.append(f"CPNU={est_cpnu or 'sin_datos'}" + (f" ({cpnu_err[:100]})" if cpnu_err else ""))
+        resumen_procs.append(" | ".join(partes_linea) + extra_alerta + extra_carp)
     bloque = "\n[DATOS DE VIGILANCIA JUDICIAL (resumen radicados.json):\n" + "\n".join(resumen_procs) + "\n]\n"
     bloque_excel = _bloque_excels_rama(1400)
     mem_kws = ("memorial", "impulso procesal", "solicitud de impulso", "sustitucion de poder", "sustitución de poder", "renuncia a poder", "acceso al expediente", "expediente digital", "subsanacion", "subsanación", "recurso de reposicion", "recurso de reposición", "configura mis datos", "mis datos de abogado", "perfil abogado")

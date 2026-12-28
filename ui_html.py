@@ -136,7 +136,41 @@ def _fecha_orden_proceso(proceso, resumen_rama=None):
 
 def _resumen_rama_proceso(proceso):
     """Resume la consulta actual sin confundir publicaciones visibles con actuaciones."""
-    estado = str(proceso.get("estado_consulta") or "")
+    estado = str(proceso.get("estado_consulta") or "").strip().lower()
+    estado_cpnu = str(proceso.get("estado_cpnu") or "").strip().lower()
+    ult_cpnu = proceso.get("ultima_actuacion_cpnu") if isinstance(proceso.get("ultima_actuacion_cpnu"), dict) else {}
+    cpnu_act = str(ult_cpnu.get("actuacion") or "").strip()
+    cpnu_anot = str(ult_cpnu.get("anotacion") or "").strip()
+    cpnu_fecha = str(ult_cpnu.get("fecha_actuacion") or "").strip()[:10]
+    cpnu_fecha_val = _fecha_iso_valida(cpnu_fecha)
+    cpnu_error = str(proceso.get("cpnu_error") or ult_cpnu.get("error") or "").strip()
+    cpnu_degradado = estado_cpnu in ("error_cpnu", "error", "degradado") or bool(cpnu_error)
+    portal_degradado = bool(estado) and (
+        estado.startswith("error")
+        or "timeout" in estado
+        or estado in ("degradado", "parcial", "revision_parcial")
+    )
+    resumen_cpnu = None
+    if cpnu_act:
+        texto_cpnu = f"{cpnu_act} — {cpnu_anot}" if cpnu_anot and cpnu_anot.lower() != cpnu_act.lower() else cpnu_act
+        if len(texto_cpnu) > 140:
+            texto_cpnu = texto_cpnu[:137].rstrip() + "..."
+        fecha_cpnu_txt = _fecha_es(cpnu_fecha) if cpnu_fecha_val else ""
+        resumen_cpnu = {
+            "actuacion": texto_cpnu,
+            "fechaISO": cpnu_fecha if cpnu_fecha_val else "",
+            "fecha": fecha_cpnu_txt,
+            "tipoActuacion": "actuacion",
+            "estadoActuacion": "cpnu",
+            "fuente": "CPNU",
+            "conNovedad": _novedad_en_rango(cpnu_fecha) if cpnu_fecha_val else False,
+            "etiquetaEstado": f"CPNU · {fecha_cpnu_txt}" if fecha_cpnu_txt else "CPNU",
+            "numeroEstado": "",
+            "fechaDetectada": str(ult_cpnu.get("fecha_consulta") or "").strip()[:10],
+            "fechaPublicacionConocida": bool(cpnu_fecha_val),
+            "sinVerificarDespacho": False,
+        }
+
     consulta_actual = (estado.startswith("ok_") and estado != "ok_sin_resultados") or estado == "revision_parcial"
     historial = [
         item for item in (proceso.get("historial_portal") or [])
@@ -176,12 +210,13 @@ def _resumen_rama_proceso(proceso):
                 str(item_sel.get("archivo") or ""),
                 nombre_doc=str(item_sel.get("titulo") or titulo),
             )
-        return {
+        res_portal = {
             "actuacion": titulo,
             "fechaISO": fecha if fecha_valida else "",
             "fecha": _fecha_es(fecha) if fecha_valida else "",
             "tipoActuacion": "publicacion" if es_pub else "actuacion",
             "estadoActuacion": "consulta_actual",
+            "fuente": "Publicaciones",
             "conNovedad": (not es_pub) and _novedad_en_rango(fecha),
             "etiquetaEstado": "Publicación" if es_pub else "Última actuación",
             "numeroEstado": numero_estado,
@@ -189,6 +224,9 @@ def _resumen_rama_proceso(proceso):
             "fechaPublicacionConocida": bool(fecha_valida),
             "sinVerificarDespacho": _es_publicacion_sin_verificar_despacho(item_sel),
         }
+        if resumen_cpnu and (cpnu_fecha_val or date.min) >= (fecha_valida or date.min):
+            return resumen_cpnu
+        return res_portal
 
     visibles = [
         item for item in (proceso.get("ultimas_publicaciones_visibles") or [])
@@ -217,12 +255,13 @@ def _resumen_rama_proceso(proceso):
                 str(visible.get("archivo") or ""),
                 nombre_doc=str(visible.get("titulo") or visible.get("descripcion") or ""),
             )
-        return {
+        res_vis = {
             "actuacion": titulo_vis,
             "fechaISO": fecha if fecha_valida else "",
             "fecha": _fecha_es(fecha) if fecha_valida else "",
             "tipoActuacion": "publicacion",
             "estadoActuacion": "publicacion_estado",
+            "fuente": "Publicaciones",
             "conNovedad": False,
             "etiquetaEstado": (
                 f"Publicación en estado: {fecha_txt}"
@@ -234,12 +273,38 @@ def _resumen_rama_proceso(proceso):
             "fechaPublicacionConocida": bool(fecha_valida),
             "sinVerificarDespacho": _es_publicacion_sin_verificar_despacho(visible),
         }
+        if resumen_cpnu and (cpnu_fecha_val or date.min) >= (fecha_valida or date.min):
+            return resumen_cpnu
+        return res_vis
+    if resumen_cpnu:
+        return resumen_cpnu
+    if cpnu_degradado or portal_degradado:
+        aviso = (
+            "Consulta parcial / CPNU no disponible"
+            if cpnu_degradado
+            else "Consulta parcial / portal no disponible"
+        )
+        return {
+            "actuacion": aviso,
+            "fechaISO": "",
+            "fecha": "",
+            "tipoActuacion": "ninguna",
+            "estadoActuacion": "consulta_parcial",
+            "fuente": "CPNU" if cpnu_degradado else "Publicaciones",
+            "conNovedad": False,
+            "etiquetaEstado": aviso,
+            "numeroEstado": "",
+            "fechaDetectada": "",
+            "fechaPublicacionConocida": False,
+            "sinVerificarDespacho": False,
+        }
     return {
         "actuacion": "Sin actuaciones registradas",
         "fechaISO": "",
         "fecha": "",
         "tipoActuacion": "ninguna",
         "estadoActuacion": "sin_actuaciones",
+        "fuente": "",
         "conNovedad": False,
         "etiquetaEstado": "Sin actuaciones registradas",
         "numeroEstado": "",
@@ -1481,6 +1546,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 "tipoActuacion": resumen_rama["tipoActuacion"],
                 "estadoActuacion": resumen_rama["estadoActuacion"],
                 "etiquetaEstado": resumen_rama["etiquetaEstado"],
+                "fuenteActuacion": resumen_rama.get("fuente", ""),
                 "fecha": _fecha_es(fecha),
                 "fechaISO": fecha[:10] if _fecha_iso_valida(fecha) else "",
                 "conNovedad": bool(resumen_rama["conNovedad"]) and resumen_rama["tipoActuacion"] == "actuacion",
@@ -2345,7 +2411,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         for p in g.cargar_db().get("procesos", []):
             if re.sub(r"\D", "", str(p.get("radicado", ""))) == rad:
                 nombre = str(p.get("nombre", ""))
-        self._submit_text("Revisar el proceso de %s (radicado %s) en Rama Judicial y sus últimas actuaciones." % (nombre or "este cliente", rad))
+        self._submit_text("Revisar en vivo el proceso de %s (radicado %s) en Rama Judicial y sus últimas actuaciones." % (nombre or "este cliente", rad))
 
     def _resumen(self):
         from datetime import date, datetime

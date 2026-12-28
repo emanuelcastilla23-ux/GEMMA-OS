@@ -36,6 +36,11 @@ _DIR_CACHE_LOCK = os.path.join(os.path.expanduser("~"), ".cache", "gemma")
 RUTA_LOCK_REVISION = os.path.join(_DIR_CACHE_LOCK, "revisar_rama.lock")
 RUTA_CACHE_ESTADOS_DESPACHO = os.path.join(BASE, "runtime", "cache_estados_despacho.json")
 DIAS_HABILES_ESTADOS_DESPACHO = 3
+DIAS_HABILES_PRIMERA_REVISION = 35
+MSG_INICIO_WAF_O_HTML = (
+    "Respuesta inesperada en /inicio (sin PublicacionesEfectosProcesalesPortletV2; "
+    "posible WAF, bloqueo o cambio HTML)."
+)
 MAX_HASHES_CACHE_ESTADOS = 500
 URL_BUSQUEDA = os.environ.get("RAMA_URL_TEST") or "https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/search?q="
 
@@ -1046,12 +1051,60 @@ def _fusionar_items(actuales, nuevos):
     return out
 
 
-def _desde_proceso(proc, fecha_inicio_global=""):
-    for cand in ((proc or {}).get("desde"), fecha_inicio_global):
-        s = str(cand or "").strip()[:10]
+def _es_primera_revision(proc):
+    """True si el proceso aún no tiene verificación previa o historial_portal verificado."""
+    p = proc or {}
+    if not str(p.get("ultima_verificacion") or "").strip():
+        return True
+    hist = p.get("historial_portal") or []
+    return not any(isinstance(it, dict) and (it.get("fecha_iso") or it.get("titulo")) for it in hist)
+
+
+def _resolver_desde_efectivo(
+    proc,
+    desde="",
+    hoy_iso="",
+    dias_primera=DIAS_HABILES_PRIMERA_REVISION,
+    dias_posterior=DIAS_HABILES_ESTADOS_DESPACHO,
+):
+    """Calcula la fecha 'desde' efectiva respetando vacancia judicial y ventana retrospectiva.
+
+    En primera revisión (sin ultima_verificacion o sin historial_portal verificado), fuerza una
+    ventana retrospectiva de 30-45 días hábiles judiciales reales si 'desde' está vacío o es hoy.
+    En revisiones posteriores, garantiza al menos 'dias_posterior' días hábiles reales.
+    """
+    hoy_eff = (
+        _validar_fecha_iso(hoy_iso)
+        or _validar_fecha_iso((proc or {}).get("_fecha_fin_test"))
+        or calendario_judicial.hoy_bogota().isoformat()
+    )
+    desde_norm = _validar_fecha_iso(desde) or _validar_fecha_iso((proc or {}).get("desde"))
+    if _es_primera_revision(proc):
+        n_prim = max(30, min(45, int(dias_primera or DIAS_HABILES_PRIMERA_REVISION)))
+        desde_retro, _ = ventana_ultimos_dias_habiles(
+            hoy_eff, dias_habiles=n_prim, incluir_vacancia=True
+        )
+        if not desde_norm or desde_norm >= hoy_eff or desde_norm > desde_retro:
+            return desde_retro
+        return desde_norm
+    desde_hab, _ = ventana_ultimos_dias_habiles(
+        hoy_eff, dias_habiles=max(1, int(dias_posterior or DIAS_HABILES_ESTADOS_DESPACHO)), incluir_vacancia=True
+    )
+    if not desde_norm or desde_norm > desde_hab:
+        return desde_hab
+    return desde_norm
+
+
+def _desde_proceso(proc, fecha_inicio_global="", hoy_iso=""):
+    cand = ""
+    for c in ((proc or {}).get("desde"), fecha_inicio_global):
+        s = str(c or "").strip()[:10]
         if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
-            return s
-    return ""
+            cand = s
+            break
+    if _es_primera_revision(proc) or cand:
+        return _resolver_desde_efectivo(proc, desde=cand, hoy_iso=hoy_iso)
+    return _resolver_desde_efectivo(proc, desde="", hoy_iso=hoy_iso)
 
 
 def _url_busqueda(url_base, consulta, delta=DELTA_BUSQUEDA):
@@ -1561,7 +1614,11 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadli
 
     perfil = perfil_despacho(proc)
     toks = tokens_partes(proc)
-    hoy_iso = str(proc.get("_fecha_fin_test") or datetime.now().strftime("%Y-%m-%d")).strip()[:10]
+    hoy_iso = (
+        _validar_fecha_iso(proc.get("_fecha_fin_test"))
+        or calendario_judicial.hoy_bogota().isoformat()
+    )
+    desde = _resolver_desde_efectivo(proc, desde=desde, hoy_iso=hoy_iso)
     fecha_fin = max(hoy_iso, desde) if desde else ""
     es_despacho_exacto = bool(filtros.get("es_despacho_exacto"))
 
@@ -1651,7 +1708,13 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadli
                 if "PublicacionesEfectosProcesalesPortletV2" not in html_pag:
                     with _LOCK_CACHE_PORTAL:
                         cache_portal["inicio_no_soportado"] = True
-                    return {"soportado": False}
+                        cache_portal["inicio_error_global"] = MSG_INICIO_WAF_O_HTML
+                    return {
+                        "soportado": False,
+                        "ok": False,
+                        "waf_o_html_invalido": True,
+                        "error": MSG_INICIO_WAF_O_HTML,
+                    }
                 portlet_id = _detectar_portlet_inicio(html_pag)
                 ns = f"_{portlet_id}_"
 
@@ -2037,11 +2100,11 @@ _STOP_TOKENS_DESPACHO = {
 } | set(_ORDINAL_DESPACHO.keys()) | ESPECIALIDADES_CONOCIDAS
 
 
-def ventana_ultimos_dias_habiles(hoy_iso="", dias_habiles=DIAS_HABILES_ESTADOS_DESPACHO):
-    """Devuelve (desde_iso, hasta_iso) para cubrir los últimos N días hábiles judiciales."""
-    base_iso = _validar_fecha_iso(hoy_iso) or datetime.now().strftime("%Y-%m-%d")
+def ventana_ultimos_dias_habiles(hoy_iso="", dias_habiles=DIAS_HABILES_ESTADOS_DESPACHO, incluir_vacancia=True):
+    """Devuelve (desde_iso, hasta_iso) para cubrir los últimos N días hábiles judiciales reales."""
+    base_iso = _validar_fecha_iso(hoy_iso) or calendario_judicial.hoy_bogota().isoformat()
     n = max(1, int(dias_habiles or DIAS_HABILES_ESTADOS_DESPACHO))
-    desde_dt = calendario_judicial.sumar_dias_habiles(base_iso, -n)
+    desde_dt = calendario_judicial.sumar_dias_habiles(base_iso, -n, incluir_vacancia=incluir_vacancia)
     return desde_dt.isoformat(), base_iso
 
 
@@ -2757,14 +2820,43 @@ def revisar_estados_por_despacho(
 
     with _LOCK_CACHE_PORTAL:
         if cache_portal.get("inicio_no_soportado") or cache_portal.get("inicio_error_global") or cache_portal.get("portal_caido"):
-            return {"soportado": False, "consultas_despacho": 0, "pdfs_leidos": 0, "cache_hits": 0, "por_radicado": {}}
+            motivo_prev = (
+                cache_portal.get("inicio_error_global")
+                or cache_portal.get("portal_caido")
+                or MSG_INICIO_WAF_O_HTML
+            )
+            errores_prev = {
+                str(p.get("radicado") or "").strip(): [str(motivo_prev)]
+                for p in procesos_activos
+                if str(p.get("radicado") or "").strip()
+            }
+            return {
+                "soportado": False,
+                "ok": False,
+                "waf_o_html_invalido": bool(cache_portal.get("inicio_no_soportado")),
+                "error": str(motivo_prev),
+                "truncado": True,
+                "parcial": True,
+                "motivos_trunc": [str(motivo_prev)],
+                "errores_por_radicado": errores_prev,
+                "consultas_despacho": 0,
+                "pdfs_leidos": 0,
+                "cache_hits": 0,
+                "por_radicado": {},
+            }
 
     hoy_test = next(
         (_validar_fecha_iso(p.get("_fecha_fin_test")) for p in procesos_activos if _validar_fecha_iso(p.get("_fecha_fin_test"))),
         "",
     )
-    hoy_eff = _validar_fecha_iso(hoy) or hoy_test or datetime.now().strftime("%Y-%m-%d")
-    desde_iso, hasta_iso = ventana_ultimos_dias_habiles(hoy_eff, dias_habiles=dias_habiles)
+    hoy_eff = _validar_fecha_iso(hoy) or hoy_test or calendario_judicial.hoy_bogota().isoformat()
+    hay_primera_rev = any(_es_primera_revision(p) for p in procesos_activos)
+    dias_eff = (
+        max(DIAS_HABILES_PRIMERA_REVISION, int(dias_habiles or 0))
+        if (hay_primera_rev and int(dias_habiles or DIAS_HABILES_ESTADOS_DESPACHO) <= DIAS_HABILES_ESTADOS_DESPACHO)
+        else int(dias_habiles or DIAS_HABILES_ESTADOS_DESPACHO)
+    )
+    desde_iso, hasta_iso = ventana_ultimos_dias_habiles(hoy_eff, dias_habiles=dias_eff, incluir_vacancia=True)
 
     opener = _crear_opener_portal()
     grupos = _agrupar_procesos_por_despacho(procesos_activos, url_ini, cache_portal, opener)
@@ -2866,10 +2958,16 @@ def revisar_estados_por_despacho(
                     if "PublicacionesEfectosProcesalesPortletV2" not in html_pag:
                         with _LOCK_CACHE_PORTAL:
                             cache_portal["inicio_no_soportado"] = True
+                            cache_portal["inicio_error_global"] = MSG_INICIO_WAF_O_HTML
+                        for g_rest in grupos[idx_grupo:]:
+                            _marcar_grupo_parcial(g_rest, MSG_INICIO_WAF_O_HTML)
                         return {
                             "soportado": False,
-                            "truncado": truncado,
-                            "parcial": truncado,
+                            "ok": False,
+                            "waf_o_html_invalido": True,
+                            "error": MSG_INICIO_WAF_O_HTML,
+                            "truncado": True,
+                            "parcial": True,
                             "motivos_trunc": motivos_trunc,
                             "errores_por_radicado": errores_por_radicado,
                             "consultas_despacho": consultas_despacho,
@@ -3384,9 +3482,19 @@ def consultar_todos(
         elif posibles:
             estado = "posible_coincidencia"
             detalle = f"Se hallaron {len(posibles)} posibles coincidencias por nombre (verificar radicado)."
-        elif fases_ok:
+        elif fases_ok and not st.get("waf_o_html_invalido"):
             estado = "ok_sin_resultados"
             detalle = f"Portal verificado en fases {', '.join(fases_ok)}; sin publicaciones del proceso."
+        elif st.get("waf_o_html_invalido"):
+            estado = "revision_parcial"
+            motivo_waf = next(
+                (m for _, m in fases_err if m),
+                MSG_INICIO_WAF_O_HTML,
+            )
+            detalle = (
+                f"Revisión parcial por bloqueo o respuesta inesperada del portal externo: {motivo_waf} "
+                "(no se puede confirmar ausencia de publicaciones)."
+            )
         else:
             estado = "error_portal"
             motivo = fases_err[-1][1] if fases_err else "Sin respuesta confirmada del portal."
@@ -3569,6 +3677,11 @@ def consultar_todos(
                 return
             st["fases_error"].append(("corto", res_acotado.get("error") or "Fallo consultando /inicio."))
             avanzar_fase(st)
+            return
+        if isinstance(res_acotado, dict) and res_acotado.get("waf_o_html_invalido"):
+            st["waf_o_html_invalido"] = True
+            st["fases_error"].append(("corto", res_acotado.get("error") or MSG_INICIO_WAF_O_HTML))
+            _lanzar_busqueda_fase_search(st)
             return
         _lanzar_busqueda_fase_search(st)
 
@@ -3933,8 +4046,11 @@ def consultar_todos(
             programar_chequeo(st, tok, 1200)
         else:
             liberar_semaforo_slot(st)
-            if cero:
+            if cero and tiene_ui and not es_error:
                 cerrar_consulta_actual(st, next_url, total, cero)
+                return
+            if cero and (not tiene_ui or es_error):
+                manejar_fallo_intento(st, "Respuesta vacía o bloqueo del portal (/search sin UI válida)")
                 return
             if fase == "largo" and info.get("raw_rad_hit"):
                 manejar_fallo_intento(st, "El radicado apareció en la página pero el formato HTML de resultados cambió")
