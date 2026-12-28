@@ -451,6 +451,13 @@ def _analizar_intervencion_base(texto_escuchado, especialidad, contexto, histori
 def _fuente_audio_pulse(modo):
     if modo == "microfono":
         return "default"
+    if not sys.platform.startswith("linux"):
+        print(
+            "[copiloto_audiencia] Captura de audio del sistema vía PulseAudio exclusiva de Linux; "
+            "se usa entrada predeterminada.",
+            flush=True,
+        )
+        return "default"
     try:
         sink = subprocess.check_output(["pactl", "get-default-sink"], text=True, timeout=3).strip()
         if sink:
@@ -895,6 +902,13 @@ _REFRESCO_OO_LOCK = threading.Lock()
 
 def _refrescar_onlyoffice_si_abierto(ruta_docx):
     """Cierra la ventana/proceso del copiloto en ONLYOFFICE, limpia locks y reabre el .docx en Página 1."""
+    if not sys.platform.startswith("linux"):
+        print(
+            "[copiloto_audiencia] Control y refresco de ventana ONLYOFFICE exclusivo de Linux; "
+            "el documento actualizado queda guardado para su apertura con el visor predeterminado.",
+            flush=True,
+        )
+        return False
     import glob, signal, time
     import subprocess_compat as subprocess
     if not _REFRESCO_OO_LOCK.acquire(blocking=False):
@@ -1318,10 +1332,13 @@ def actualizar_word_copiloto(est, abrir=False):
 
     if abrir:
         try:
-            subprocess.Popen(["onlyoffice-desktopeditors", RUTA_WORD_VIVO], start_new_session=True)
+            if sys.platform.startswith("linux") and shutil.which("onlyoffice-desktopeditors"):
+                subprocess.Popen(["onlyoffice-desktopeditors", RUTA_WORD_VIVO], start_new_session=True)
+            else:
+                plataforma.abrir(RUTA_WORD_VIVO)
         except Exception:
             pass
-    elif est.get("activo", True):
+    elif est.get("activo", True) and sys.platform.startswith("linux"):
         threading.Thread(target=_refrescar_onlyoffice_si_abierto, args=(RUTA_WORD_VIVO,), daemon=True).start()
 
     return RUTA_WORD_VIVO

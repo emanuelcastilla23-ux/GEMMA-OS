@@ -515,24 +515,30 @@ def activar_companero(texto):
         "observaciones_hash": [],
     })
 
-    # Usar un intérprete con Pillow cuando la instalación principal no lo incluya.
+    # Usar el intérprete actual del entorno (sin rutas rígidas de Linux).
     py_bin = sys.executable
-    try:
-        import PIL  # noqa: F401
-    except Exception:
-        py_bin = "/usr/bin/python" if os.path.exists("/usr/bin/python") else (PYTHON_VOZ if os.path.exists(PYTHON_VOZ) else sys.executable)
     env = os.environ.copy()
-    env.setdefault("DISPLAY", ":0")
-    env.setdefault("WAYLAND_DISPLAY", "wayland-0")
-    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus")
+    if sys.platform.startswith("linux"):
+        env.setdefault("DISPLAY", ":0")
+        env.setdefault("WAYLAND_DISPLAY", "wayland-0")
+        if hasattr(os, "getuid"):
+            uid = os.getuid()
+            env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{uid}")
+            env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{uid}/bus")
+
+    popen_kwargs = {
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "env": env,
+    }
+    if sys.platform.startswith("win"):
+        popen_kwargs.update(subprocess.kwargs_subproceso_oculto(sys.platform))
+    else:
+        popen_kwargs["start_new_session"] = True
 
     subprocess.Popen(
         [py_bin, os.path.abspath(__file__), "--worker", tema],
-        start_new_session=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=env,
+        **popen_kwargs,
     )
     foco = f" con foco en «{tema}»" if tema else ""
     return (

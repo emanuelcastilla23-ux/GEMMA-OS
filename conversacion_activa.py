@@ -1,27 +1,54 @@
-import array, math, os, shutil, struct, tempfile, time, wave
+import array, math, os, shutil, struct, sys, tempfile, time, wave
 import subprocess_compat as subprocess
+
+
+def _comando_grabacion_audio():
+    """Selecciona el backend de captura de micrófono según el sistema operativo."""
+    if sys.platform.startswith("linux"):
+        if shutil.which("pw-cat"):
+            return ["pw-cat", "--record", "--rate=16000", "--channels=1", "--format=s16", "-"], ""
+        if shutil.which("pw-record"):
+            return ["pw-record", "--rate=16000", "--channels=1", "--format=s16"], ""
+        if shutil.which("arecord"):
+            return ["arecord", "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw"], ""
+        if shutil.which("ffmpeg"):
+            return ["ffmpeg", "-y", "-loglevel", "quiet", "-f", "pulse", "-i", "default", "-ar", "16000", "-ac", "1", "-f", "s16le", "pipe:1"], ""
+        return None, "No se encontró un backend de micrófono en Linux (pw-cat, pw-record, arecord o ffmpeg)."
+
+    if sys.platform.startswith("win"):
+        if shutil.which("ffmpeg"):
+            return ["ffmpeg", "-y", "-loglevel", "quiet", "-f", "dshow", "-i", "audio=default", "-ar", "16000", "-ac", "1", "-f", "s16le", "pipe:1"], ""
+        return None, "No se encontró un dispositivo o backend de micrófono compatible en Windows (instala ffmpeg)."
+
+    if sys.platform == "darwin":
+        if shutil.which("ffmpeg"):
+            return ["ffmpeg", "-y", "-loglevel", "quiet", "-f", "avfoundation", "-i", ":default", "-ar", "16000", "-ac", "1", "-f", "s16le", "pipe:1"], ""
+        return None, "No se encontró un dispositivo o backend de micrófono compatible en macOS (instala ffmpeg)."
+
+    return None, "Sistema operativo sin backend de captura de micrófono configurado."
+
 
 def grabar_turno_con_silencio(ruta_wav, max_seg=25, silencio_corte=1.35, umbral_rms=380):
     """
     Graba desde el micrófono por bloques de 0.25s.
     Espera hasta detectar voz real y corta automáticamente tras `silencio_corte` segundos de pausa.
     """
-    rec_cmd = None
-    if shutil.which("pw-record"):
-        rec_cmd = ["pw-record", "--rate=16000", "--channels=1", "--format=s16"]
-    elif shutil.which("arecord"):
-        rec_cmd = ["arecord", "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw"]
-    elif shutil.which("ffmpeg"):
-        rec_cmd = ["ffmpeg", "-y", "-loglevel", "quiet", "-f", "pulse", "-i", "default", "-ar", "16000", "-ac", "1", "-f", "s16le", "pipe:1"]
-
+    rec_cmd, motivo = _comando_grabacion_audio()
     if not rec_cmd:
+        if sys.stderr is not None and motivo:
+            print(f"[conversacion_activa] {motivo}", file=sys.stderr, flush=True)
         return False
 
-    # Si es pw-record usamos salida raw vía stdout con pw-cat
-    if rec_cmd[0] == "pw-record" and shutil.which("pw-cat"):
-        rec_cmd = ["pw-cat", "--record", "--rate=16000", "--channels=1", "--format=s16", "-"]
+    popen_kwargs = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
+    if sys.platform.startswith("win"):
+        popen_kwargs.update(subprocess.kwargs_subproceso_oculto(sys.platform))
 
-    proc = subprocess.Popen(rec_cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        proc = subprocess.Popen(rec_cmd, **popen_kwargs)
+    except (FileNotFoundError, OSError) as exc:
+        if sys.stderr is not None:
+            print(f"[conversacion_activa] No se pudo iniciar la captura de micrófono: {exc}", file=sys.stderr, flush=True)
+        return False
     chunk_bytes = 16000 * 2 // 4  # 0.25 segundos a 16kHz 16-bit mono
     frames = []
     hablo_ya = False

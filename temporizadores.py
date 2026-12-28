@@ -110,8 +110,12 @@ def _retirar_activo(timer_id):
         return encontrado
 
 
+def _es_linux():
+    return sys.platform.startswith("linux") and plataforma.ES_LINUX
+
+
 def _systemctl(*args):
-    if not plataforma.ES_LINUX:
+    if not _es_linux():
         return False
     resultado = subprocess.run(
         ["systemctl", "--user", *args],
@@ -150,7 +154,7 @@ def _escribir_archivo_atomico(ruta, contenido):
 
 
 def _crear_unidades(recordatorio):
-    if not plataforma.ES_LINUX:
+    if not _es_linux():
         return ""
     timer_id = recordatorio["id"]
     unidad = _unidad_registro(timer_id)
@@ -192,15 +196,16 @@ def _crear_unidades(recordatorio):
         _systemctl("daemon-reload")
         _systemctl("enable", "--now", unidad + ".timer")
     except Exception:
-        try:
-            subprocess.run(
-                ["systemctl", "--user", "disable", "--now", unidad + ".timer"],
-                capture_output=True,
-                text=True,
-                timeout=20,
-            )
-        except Exception:
-            pass
+        if _es_linux():
+            try:
+                subprocess.run(
+                    ["systemctl", "--user", "disable", "--now", unidad + ".timer"],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+            except Exception:
+                pass
         for ruta in (ruta_temporizador, ruta_servicio):
             try:
                 os.unlink(ruta)
@@ -215,7 +220,7 @@ def _crear_unidades(recordatorio):
 
 
 def _eliminar_unidad(unidad):
-    if not plataforma.ES_LINUX or not unidad:
+    if not _es_linux() or not unidad:
         return
     _systemctl("disable", "--now", unidad + ".timer")
     for extension in (".timer", ".service"):
@@ -237,12 +242,16 @@ def _notificar(etiqueta):
         )
     )
     reprodujo = False
-    if plataforma.ES_WIN:
+    if sys.platform.startswith("win") or plataforma.ES_WIN:
         sonido_win = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media", "Alarm01.wav")
         if os.path.isfile(sonido_win):
-            plataforma.reproducir(sonido_win)
-            reprodujo = True
-    elif plataforma.ES_LINUX:
+            reprodujo = plataforma.reproducir(sonido_win) is not None
+    elif sys.platform == "darwin" or plataforma.ES_MAC:
+        for cand_mac in ("/System/Library/Sounds/Glass.aiff", "/System/Library/Sounds/Ping.aiff"):
+            if os.path.isfile(cand_mac):
+                reprodujo = plataforma.reproducir(cand_mac) is not None
+                break
+    elif _es_linux():
         sonido = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
         if os.path.exists(sonido):
             reprodujo = plataforma.reproducir(sonido) is not None
