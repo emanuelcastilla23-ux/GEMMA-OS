@@ -3,7 +3,7 @@
 
   const REPO_SLUG = "emanuelcastilla23-ux/GEMMA-OS";
   const DEFAULT_VERSION = "1.3.4";
-  // Notas v1.3.4: compatibilidad reforzada en Windows (OCR con detección automática de Tesseract y respaldo PyMuPDF sin Poppler, guardado atómico tolerante a bloqueos, avisos claros cuando falta OCR en lugar de error del portal y detección automática de parches dentro de 1.3.4).
+  // Notas v1.3.4: compatibilidad reforzada en Windows (OCR con detección automática de Tesseract y respaldo PyMuPDF sin Poppler, guardado atómico tolerante a bloqueos, avisos claros cuando falta OCR en lugar de error del portal y detección automática de parches dentro de 1.3.4). Rama Judicial: consulta integrada de últimas actuaciones en CPNU, cobertura retrospectiva en vacancia judicial y actualización en vivo desde el botón Consultar.
   const GITHUB_API_HEADERS = {
     Accept: "application/vnd.github+json"
   };
