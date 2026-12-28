@@ -59,10 +59,7 @@ if errorlevel 1 goto fallo
 echo   [4/4] Instalación completada.
 echo fin correcto >> "%LOG%"
 echo.
-choice /c SN /n /m "  ¿Abrir GEMMA OS ahora? (S/N): "
-if errorlevel 2 goto fin
 start "" /D "%RAIZ%" "%RAIZ%\.venv\Scripts\pythonw.exe" -X utf8 "%RAIZ%\lanzar.pyw"
-:fin
 endlocal
 exit /b 0
 

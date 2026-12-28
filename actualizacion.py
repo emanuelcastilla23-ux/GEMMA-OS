@@ -426,6 +426,37 @@ def reparar_accesos_windows(raiz=None) -> bool:
         return False
 
 
+def _construir_comando_reparar_app_macos(raiz=None) -> list[str] | None:
+    """Construye el comando seguro para reparar ~/Applications/GEMMA OS.app en macOS."""
+    base = Path(raiz).resolve() if raiz else RAIZ
+    script = base / "instalador" / "crear_app_macos.sh"
+    if not script.is_file():
+        return None
+    return ["bash", str(script), str(base)]
+
+
+def reparar_app_macos(raiz=None) -> bool:
+    """Repara silenciosamente y sin bloquear el bundle GEMMA OS.app en macOS."""
+    if sys.platform != "darwin":
+        return False
+    cmd = _construir_comando_reparar_app_macos(raiz)
+    if not cmd:
+        return False
+    base = Path(raiz).resolve() if raiz else RAIZ
+    kwargs = {
+        "cwd": str(base),
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "stdin": subprocess.DEVNULL,
+    }
+    try:
+        subprocess.Popen(cmd, **kwargs)
+        return True
+    except Exception as exc:
+        _registrar_advertencia(f"No se pudo iniciar la reparación de GEMMA OS.app: {exc}")
+        return False
+
+
 def _actualizar_manifiesto_post_install(raiz: Path, nueva_ver: str) -> list[str]:
     """Regenera sistema_manifiesto.json con la nueva versión y firmas de módulos actualizadas."""
     advertencias: list[str] = []
@@ -884,6 +915,8 @@ def aplicar_actualizacion_en_sitio(
     advertencias.extend(_actualizar_manifiesto_post_install(base, nueva_ver) or [])
     if sys.platform == "win32":
         reparar_accesos_windows(base)
+    elif sys.platform == "darwin":
+        reparar_app_macos(base)
     try:
         sha_nuevo = ""
         if (base / ".git").exists() and shutil.which("git"):
