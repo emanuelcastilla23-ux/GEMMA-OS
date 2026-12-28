@@ -23,15 +23,18 @@ def _hacer_proc(payload):
 def _hacer_ventana(es_manual):
     ventana = ui_html.HtmlAvatarWindow.__new__(ui_html.HtmlAvatarWindow)
     ventana._vig_manual = es_manual
+    ventana._vig_proc = None
     ventana._js = MagicMock()
     ventana._lista_procesos = MagicMock(return_value=[])
     ventana._sincronizar_aviso_vigilancia = MagicMock(return_value=None)
+    ventana._notificar_sonido_revision = MagicMock()
     return ventana
 
 
 def test_en_curso_manual_muestra_toast():
     ventana = _hacer_ventana(es_manual=True)
     proc = _hacer_proc({"en_curso": True, "aviso": "Otra copia ya está vigilando"})
+    ventana._vig_proc = proc
 
     ventana._vigilancia_fin(proc)
 
@@ -43,6 +46,7 @@ def test_en_curso_manual_muestra_toast():
 def test_en_curso_automatica_no_muestra_toast():
     ventana = _hacer_ventana(es_manual=False)
     proc = _hacer_proc({"en_curso": True, "aviso": "Otra copia ya está vigilando"})
+    ventana._vig_proc = proc
 
     ventana._vigilancia_fin(proc)
 
@@ -56,6 +60,7 @@ def test_en_curso_automatica_no_muestra_toast():
 def test_en_curso_manual_sin_aviso_usa_mensaje_por_defecto_y_no_sincroniza():
     ventana = _hacer_ventana(es_manual=True)
     proc = _hacer_proc({"en_curso": True})
+    ventana._vig_proc = proc
 
     ventana._vigilancia_fin(proc)
 
@@ -69,6 +74,7 @@ def test_en_curso_manual_sin_aviso_usa_mensaje_por_defecto_y_no_sincroniza():
 def test_no_en_curso_manual_ok_sincroniza_y_avisa_sin_novedades():
     ventana = _hacer_ventana(es_manual=True)
     proc = _hacer_proc({"en_curso": False, "ok": True, "errores_portal": 0})
+    ventana._vig_proc = proc
 
     ventana._vigilancia_fin(proc)
 

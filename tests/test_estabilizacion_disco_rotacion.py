@@ -138,7 +138,10 @@ def test_rotacion_vigia_ajedrez_log_ambos_repos(tmp_path):
         texto = ruta.read_text(encoding="utf-8")
         assert "vigia_ajedrez.log" in texto
         assert "2 * 1024 * 1024" in texto
-        assert 'os.replace(_log_vig, _log_vig + ".1")' in texto
+        assert (
+            'plataforma.reemplazar_atomico(_log_vig, _log_vig + ".1")' in texto
+            or 'os.replace(_log_vig, _log_vig + ".1")' in texto
+        )
 
     # Ejecuta la misma lógica en tmp_path verificando rotación y sobrescritura de .1
     log = tmp_path / "vigia_ajedrez.log"

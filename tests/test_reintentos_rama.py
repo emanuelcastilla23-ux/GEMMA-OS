@@ -216,7 +216,7 @@ proc = {{
     "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
     "formato": "corto",
 }}
-res = revisar_rama.consultar_todos([proc])
+res = revisar_rama.consultar_todos([proc], incluir_revision_despacho=False)
 print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
 """
         salida = self._correr_con_portal("fallo_mitad_luego_ok", codigo)
@@ -254,7 +254,7 @@ print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
         codigo = f"""
 import json, revisar_rama
 proc = {{"radicado":"{RAD_23}", "nombre":"CARLOS EJEMPLO", "despacho":"JUZGADO 07 DE FAMILIA DE CARTAGENA", "formato":"auto"}}
-res = revisar_rama.consultar_todos([proc])
+res = revisar_rama.consultar_todos([proc], incluir_revision_despacho=False)
 print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
 """
         salida = self._correr_con_portal("nombre_falla_despues_radicado", codigo)

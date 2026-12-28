@@ -291,7 +291,11 @@ class ManejoDegradadoYReanudacionR3Tests(unittest.TestCase):
              mock.patch.object(vigilancia_rama, "_abrir_excel_si_escritorio"), \
              mock.patch("bitacora_consultorio.registrar_evento"):
             est = vigilancia_rama.reanudar_pendientes(notificar=False)
-            m_exec.assert_called_once_with("revisar_rama.py", args=["--solo-pendientes"], timeout=720)
+            m_exec.assert_called_once()
+            self.assertEqual(m_exec.call_args.args, ("revisar_rama.py",))
+            self.assertEqual(m_exec.call_args.kwargs.get("args"), ["--solo-pendientes"])
+            self.assertEqual(m_exec.call_args.kwargs.get("timeout"), 720.0)
+            self.assertIn("deadline_pared", m_exec.call_args.kwargs)
             self.assertTrue(est["degradado"])
             self.assertTrue(est["reanudable"])
             self.assertEqual(est["radicados_pendientes"], [rad_err])

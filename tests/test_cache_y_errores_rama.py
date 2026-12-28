@@ -135,7 +135,7 @@ class CacheYErroresRamaTests(unittest.TestCase):
         )
         html_det = f'<html><body><a href="{url_pdf}">ESTADO_020.pdf</a></body></html>'
 
-        def fake_get(_opener, url, timeout=None, reintentos=None):
+        def fake_get(_opener, url, timeout=None, reintentos=None, esperas_reintento=None, **_kw):
             if url == url_pdf:
                 raise RuntimeError("502 Bad Gateway al bajar PDF")
             if url == url_det:

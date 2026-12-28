@@ -32,12 +32,18 @@ def test_orden_cronologico_mezclado_con_vencido_y_sin_fecha():
 
 
 def test_fecha_orden_proceso_toma_fecha_iso_mas_reciente():
+    verif = {
+        "fase": "corto",
+        "despacho_confirmado": True,
+        "radicado_completo": False,
+        "verificado_en": "2026-12-14 08:00",
+    }
     proc = {
         "radicado": "13001000000000000000001",
-        "historial_portal": [{"titulo": "Auto anterior", "fecha_iso": "2026-11-13"}],
+        "historial_portal": [{"titulo": "Auto anterior", "fecha_iso": "2026-11-13", **verif}],
         "ultimas_publicaciones_visibles": [
-            {"archivo": "estado_1.pdf", "fecha": "2026-10-26"},
-            {"archivo": "estado_2.pdf", "fecha": "2026-12-14"},
+            {"archivo": "estado_1.pdf", "fecha": "2026-10-26", **verif},
+            {"archivo": "estado_2.pdf", "fecha": "2026-12-14", **verif},
         ],
     }
     assert ui_html._fecha_orden_proceso(proc) == "2026-12-14"

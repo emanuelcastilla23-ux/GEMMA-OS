@@ -208,7 +208,10 @@ class MemoriaPersistenteTests(unittest.TestCase):
         zip_path.write_bytes(zip_buf.getvalue())
 
         # Evita consultar GITHUB_TOKEN en el .env real del repositorio durante la prueba.
-        with mock.patch.object(actualizacion, "_token", return_value=""):
+        import urllib.request as _ur
+        with mock.patch.object(actualizacion, "_token", return_value=""), \
+             mock.patch.object(actualizacion, "_validar_url_actualizacion", side_effect=lambda u: u), \
+             mock.patch.object(actualizacion, "_pedir", side_effect=lambda u, aceptar="application/vnd.github+json", timeout=25: _ur.urlopen(u, timeout=timeout)):
             res = actualizacion.aplicar_actualizacion_en_sitio(
                 raiz=str(app_dir),
                 url_zip_override=zip_path.as_uri(),

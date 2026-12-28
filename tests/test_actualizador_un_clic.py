@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 import zipfile
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -59,7 +60,7 @@ def _crear_zip_release(version_nueva="1.2.9", extra_files=None):
 def _sembrar_app_sin_git(base: Path, version="1.2.8"):
     (base / "VERSION").write_text(version + "\n", encoding="utf-8")
     (base / "avatar.py").write_text(f'# vieja {version}\nVERSION_TEST = "{version}"\n', encoding="utf-8")
-    for mod in ("autoconocimiento.py", "plataforma.py", "subprocess_compat.py"):
+    for mod in ("autoconocimiento.py", "persistencia_json.py", "plataforma.py", "subprocess_compat.py"):
         shutil.copy2(ROOT / mod, base / mod)
     # Datos vivos privados del usuario
     (base / ".env").write_text("ANTHROPIC_API_KEY=secreto_real_123\n", encoding="utf-8")
@@ -256,7 +257,10 @@ import actualizacion
 from ui_html import HtmlAvatarWindow
 
 app = QApplication.instance() or QApplication([])
+import urllib.request as _ur
 actualizacion.RAIZ = Path({json.dumps(str(app_dir))})
+actualizacion._validar_url_actualizacion = lambda u: u
+actualizacion._pedir = lambda url, aceptar="application/vnd.github+json", timeout=25: _ur.urlopen(url, timeout=timeout)
 actualizacion.reiniciar_estado_sesion()
 
 with tempfile.TemporaryDirectory() as d:
@@ -323,6 +327,8 @@ with tempfile.TemporaryDirectory() as d:
     # Verificar que al volver a revisar sobre 1.2.9 no pide actualizar de nuevo
     sin_nov = []
     rev_loop = QEventLoop()
+    actualizacion.commit_local = lambda _raiz=None: "abc1234567"
+    actualizacion._consultar_commit_remoto = lambda _url: ("abc1234567", [])
     r2 = actualizacion.Revisor(raiz=actualizacion.RAIZ)
     r2.sin_novedad.connect(lambda: (sin_nov.append(True), rev_loop.quit()))
     r2.hay_nueva.connect(lambda *_: rev_loop.quit())
@@ -402,7 +408,7 @@ with tempfile.TemporaryDirectory() as d:
             (trabajo / "VERSION").write_text("1.2.8\n", encoding="utf-8")
             (trabajo / "avatar.py").write_text("# v1.2.8\n", encoding="utf-8")
             (trabajo / "fuente_audio.json").write_text('{"fuente": "mic"}\n', encoding="utf-8")
-            for mod in ("autoconocimiento.py", "plataforma.py", "subprocess_compat.py"):
+            for mod in ("autoconocimiento.py", "persistencia_json.py", "plataforma.py", "subprocess_compat.py"):
                 shutil.copy2(ROOT / mod, trabajo / mod)
             git(trabajo, "add", ".")
             git(trabajo, "commit", "-m", "v1.2.8")
@@ -444,12 +450,16 @@ with tempfile.TemporaryDirectory() as d:
 
     def test_manejo_seguro_ante_error_red_zip_corrupto_y_conflicto_git(self):
         # 1. Error HTTP 500 + UI muestra error y rehabilita botones sin romper la instalación
+        import urllib.request as _ur
+        _pedir_local = lambda url, aceptar="application/vnd.github+json", timeout=25: _ur.urlopen(url, timeout=timeout)
         srv_err = _MockUpdateServer(version_txt="1.2.9", fail_zip=True)
         try:
             with tempfile.TemporaryDirectory() as tmp_app:
                 app_dir = Path(tmp_app)
                 _sembrar_app_sin_git(app_dir, version="1.2.8")
-                res_err = actualizacion.aplicar_actualizacion_en_sitio(raiz=app_dir, url_zip_override=srv_err.url_zip)
+                with mock.patch.object(actualizacion, "_validar_url_actualizacion", side_effect=lambda u: u), \
+                     mock.patch.object(actualizacion, "_pedir", side_effect=_pedir_local):
+                    res_err = actualizacion.aplicar_actualizacion_en_sitio(raiz=app_dir, url_zip_override=srv_err.url_zip)
                 self.assertFalse(res_err["ok"])
                 self.assertTrue(res_err["error"])
                 self.assertEqual("1.2.8", (app_dir / "VERSION").read_text(encoding="utf-8").strip())
@@ -463,7 +473,9 @@ with tempfile.TemporaryDirectory() as d:
             with tempfile.TemporaryDirectory() as tmp_app:
                 app_dir = Path(tmp_app)
                 _sembrar_app_sin_git(app_dir, version="1.2.8")
-                res_bad = actualizacion.aplicar_actualizacion_en_sitio(raiz=app_dir, url_zip_override=srv_bad.url_zip)
+                with mock.patch.object(actualizacion, "_validar_url_actualizacion", side_effect=lambda u: u), \
+                     mock.patch.object(actualizacion, "_pedir", side_effect=_pedir_local):
+                    res_bad = actualizacion.aplicar_actualizacion_en_sitio(raiz=app_dir, url_zip_override=srv_bad.url_zip)
                 self.assertFalse(res_bad["ok"])
                 self.assertIn("ZIP", res_bad["error"])
                 self.assertEqual("1.2.8", (app_dir / "VERSION").read_text(encoding="utf-8").strip())

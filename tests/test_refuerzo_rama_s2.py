@@ -283,13 +283,14 @@ def test_busquedas_simuladas_exito_lento_timeout_concurrencia_max_2_y_bitacora(t
 
         codigo = f"""
 import json, revisar_rama
+revisar_rama.consultar_corto_portal_acotado = lambda *a, **kw: {{"soportado": False}}
 procesos = [
     {{"radicado": "{RAD_EXITO}", "nombre": "CASO SINTETICO UNO", "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA", "formato": "largo"}},
     {{"radicado": "{RAD_LENTO}", "nombre": "CASO SINTETICO DOS", "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA", "formato": "largo"}},
     {{"radicado": "{RAD_TIMEOUT}", "nombre": "CASO SINTETICO TIMEOUT", "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA", "formato": "largo"}},
     {{"radicado": "{RAD_FALLOS}", "nombre": "CASO SINTETICO CERO", "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA", "formato": "largo"}},
 ]
-res = revisar_rama.consultar_todos(procesos)
+res = revisar_rama.consultar_todos(procesos, incluir_revision_despacho=False)
 print(json.dumps(res, ensure_ascii=False))
 """
         proc = subprocess.run(
@@ -488,6 +489,11 @@ def test_ciclo_no_empieza_si_el_anterior_sigue_corriendo(tmp_path, monkeypatch):
         return True, "ok"
 
     monkeypatch.setattr(vigilancia_rama, "_ejecutar_script", fake_script_lento)
+    monkeypatch.setattr(
+        vigilancia_rama,
+        "_consultar_cpnu_procesos",
+        lambda *a, **kw: {"ok": True, "degradado": False, "consultados": 0, "con_error": 0, "por_radicado": {}, "errores": []},
+    )
 
     resultados_hilo1 = []
     hilo1 = threading.Thread(
@@ -546,6 +552,10 @@ def test_descargar_rama_no_busca_auto_individual_sin_providencia_suelta(tmp_path
                                 "fecha_iso": "2026-12-16",
                                 "fecha_publicacion_conocida": True,
                                 "tiene_providencia_suelta": False,
+                                "fase": "corto",
+                                "despacho_confirmado": True,
+                                "radicado_completo": False,
+                                "verificado_en": "2026-12-16 08:00",
                             }
                         ],
                     }

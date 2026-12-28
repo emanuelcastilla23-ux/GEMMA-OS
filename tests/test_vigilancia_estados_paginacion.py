@@ -355,7 +355,7 @@ proc = {{
     "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
     "formato": "auto",
 }}
-res = revisar_rama.consultar_todos([proc])
+res = revisar_rama.consultar_todos([proc], incluir_revision_despacho=False)
 print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
 """
         salida = self._correr_con_portal("normal", codigo)
@@ -379,7 +379,7 @@ proc = {{
     "despacho": "JUZGADO 07 DE FAMILIA DE CARTAGENA",
     "formato": "corto",
 }}
-res = revisar_rama.consultar_todos([proc])
+res = revisar_rama.consultar_todos([proc], incluir_revision_despacho=False)
 print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
 """
 
@@ -491,9 +491,12 @@ proc = {{
     "nombre": "EJEMPLO DEMANDANTE",
     "despacho": "Juzgado 007 de Familia del Circuito de Cartagena",
     "desde": "2026-11-23",
+    "ultima_verificacion": "2026-12-01 08:00",
+    "historial_portal": [{{"titulo": "prev", "fecha_iso": "2026-12-01", "despacho_confirmado": True, "fase": "corto", "radicado_completo": False, "verificado_en": "2026-12-01 08:00"}}],
     "formato": "corto",
+    "_fecha_fin_test": "2026-12-11",
 }}
-res = revisar_rama.consultar_todos([proc], fecha_inicio_global="2026-11-23")
+res = revisar_rama.consultar_todos([proc], fecha_inicio_global="2026-11-23", incluir_revision_despacho=False)
 print(json.dumps(res["{rad_prob}"], ensure_ascii=False))
 """
         salida = self._correr_con_portal("truncado", codigo, env_extra={"GEMMA_RAMA_MAX_PAGINAS_CORTO": "8"})
@@ -537,15 +540,21 @@ print(json.dumps(res["{rad_prob}"], ensure_ascii=False))
         # Subcaso A: /inicio filtrado por idDespacho + desde corta en cur=2 al bajar de 2026-11-23
         codigo_ini = f"""
 import json, revisar_rama
+_orig_http_get = revisar_rama._http_get_bytes
+revisar_rama._http_get_bytes = lambda opener, url, *a, **kw: _orig_http_get(
+    opener, url, *a, **{{**kw, "bloquear_downgrade_https": False}}
+)
 proc = {{
     "radicado": "{RAD_23}",
     "nombre": "CARLOS EJEMPLO",
     "despacho": "Juzgado 007 de Familia del Circuito de Cartagena",
     "desde": "2026-11-23",
+    "ultima_verificacion": "2026-12-01 08:00",
+    "historial_portal": [{{"titulo": "prev", "fecha_iso": "2026-12-01", "despacho_confirmado": True, "fase": "corto", "radicado_completo": False, "verificado_en": "2026-12-01 08:00"}}],
     "formato": "corto",
     "_fecha_fin_test": "2026-12-11",
 }}
-res = revisar_rama.consultar_todos([proc], fecha_inicio_global="2026-11-23")
+res = revisar_rama.consultar_todos([proc], fecha_inicio_global="2026-11-23", incluir_revision_despacho=False)
 print(json.dumps(res["{RAD_23}"], ensure_ascii=False))
 """
         salida_ini, handler_ini = self._correr_con_portal("inicio_acotado", codigo_ini, devolver_handler=True)
@@ -566,9 +575,12 @@ proc = {{
     "nombre": "EJEMPLO DEMANDANTE",
     "despacho": "Juzgado 007 de Familia del Circuito de Cartagena",
     "desde": "2026-11-23",
+    "ultima_verificacion": "2026-12-01 08:00",
+    "historial_portal": [{{"titulo": "prev", "fecha_iso": "2026-12-01", "despacho_confirmado": True, "fase": "corto", "radicado_completo": False, "verificado_en": "2026-12-01 08:00"}}],
     "formato": "corto",
+    "_fecha_fin_test": "2026-12-11",
 }}
-res = revisar_rama.consultar_todos([proc], fecha_inicio_global="2026-11-23")
+res = revisar_rama.consultar_todos([proc], fecha_inicio_global="2026-11-23", incluir_revision_despacho=False)
 print(json.dumps(res["{rad_prob}"], ensure_ascii=False))
 """
         salida_s = self._correr_con_portal("search_corte_fecha", codigo_s)

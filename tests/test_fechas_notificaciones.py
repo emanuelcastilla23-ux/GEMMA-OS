@@ -12,6 +12,14 @@ import ui_html
 import vigilancia_rama
 
 
+_VERIF = {
+    "fase": "corto",
+    "despacho_confirmado": True,
+    "radicado_completo": False,
+    "verificado_en": "2026-12-16 09:00",
+}
+
+
 def test_estado_sin_resultados_muestra_publicacion_visible_sin_novedad():
     resumen = ui_html._resumen_rama_proceso({
         "estado_consulta": "ok_sin_resultados",
@@ -19,6 +27,7 @@ def test_estado_sin_resultados_muestra_publicacion_visible_sin_novedad():
         "ultimas_publicaciones_visibles": [{
             "fecha": "2026-11-20",
             "archivo": "estado_215.pdf",
+            **_VERIF,
         }],
     })
 
@@ -31,11 +40,12 @@ def test_estado_sin_resultados_muestra_publicacion_visible_sin_novedad():
 def test_historial_de_consulta_actual_prevalece_sobre_publicacion_visible():
     resumen = ui_html._resumen_rama_proceso({
         "estado_consulta": "ok_con_resultados",
-        "historial_portal": [{"titulo": "Auto admisorio", "fecha_iso": "2026-12-10"}],
-        "novedades": [{"titulo": "Auto admisorio", "fecha_iso": "2026-12-10"}],
+        "historial_portal": [{"titulo": "Auto admisorio", "fecha_iso": "2026-12-10", **_VERIF}],
+        "novedades": [{"titulo": "Auto admisorio", "fecha_iso": "2026-12-10", **_VERIF}],
         "ultimas_publicaciones_visibles": [{
             "fecha": "2026-12-15",
             "archivo": "estado_215.pdf",
+            **_VERIF,
         }],
     })
 
@@ -47,7 +57,7 @@ def test_historial_de_consulta_actual_prevalece_sobre_publicacion_visible():
 def test_titulo_de_archivo_se_etiqueta_como_publicacion():
     resumen = ui_html._resumen_rama_proceso({
         "estado_consulta": "ok_con_resultados",
-        "historial_portal": [{"titulo": "ESTADO 215-2026.pdf", "fecha_iso": ""}],
+        "historial_portal": [{"titulo": "ESTADO 215-2026.pdf", "fecha_iso": "", **_VERIF}],
     })
 
     assert resumen["tipoActuacion"] == "publicacion"
@@ -75,6 +85,7 @@ def test_consulta_sin_resultados_conserva_publicaciones_como_historicas(tmp_path
                 "fecha": "2026-11-20",
                 "archivo": "publicacion.pdf",
                 "vigente": True,
+                **_VERIF,
             }],
         }],
     }), encoding="utf-8")
@@ -98,6 +109,7 @@ def test_consulta_sin_resultados_conserva_publicaciones_como_historicas(tmp_path
         "archivo": "publicacion.pdf",
         "vigente": False,
         "fecha_consulta": "2026-12-16",
+        **_VERIF,
     }]
 
 
@@ -207,6 +219,7 @@ def test_ui_publicaciones_fechas_chips_y_datos_antiguos():
             "fecha_iso": "",
             "fecha_detectada": "2026-12-16",
             "fecha_publicacion_conocida": False,
+            **_VERIF,
         }],
     }))
     assert res_sin_fecha["tipoActuacion"] == "publicacion"
@@ -221,6 +234,7 @@ def test_ui_publicaciones_fechas_chips_y_datos_antiguos():
             "fecha_iso": "2026-12-14",
             "numero_estado": "215-2026",
             "fecha_publicacion_conocida": True,
+            **_VERIF,
         }],
     }))
     assert res_con_fecha["actuacion"] == "Publicación"
@@ -233,6 +247,7 @@ def test_ui_publicaciones_fechas_chips_y_datos_antiguos():
             "titulo": "ESTADO_215.pdf",
             "fecha_iso": "2026-02-30",
             "fecha_detectada": "2026-12-16",
+            **_VERIF,
         }],
     }))
     assert res_invalida["fechaISO"] == ""
@@ -244,6 +259,7 @@ def test_ui_publicaciones_fechas_chips_y_datos_antiguos():
         "ultimas_publicaciones_visibles": [{
             "archivo": "estado_viejo.pdf",
             "fecha": "",
+            **_VERIF,
         }],
     }))
     assert res_antiguo["actuacion"] == "Publicación"
@@ -253,8 +269,8 @@ def test_ui_publicaciones_fechas_chips_y_datos_antiguos():
     res_act = ui_html._formatear_publicacion_ui(ui_html._resumen_rama_proceso({
         "estado_consulta": "ok_con_resultados",
         "historial_portal": [
-            {"titulo": "ESTADO_215.pdf", "fecha_iso": ""},
-            {"titulo": "Auto fija fecha", "fecha_iso": "2026-12-12"},
+            {"titulo": "ESTADO_215.pdf", "fecha_iso": "", **_VERIF},
+            {"titulo": "Auto fija fecha", "fecha_iso": "2026-12-12", **_VERIF},
         ],
     }))
     assert res_act["tipoActuacion"] == "actuacion"
@@ -281,7 +297,7 @@ def test_consultar_corto_portal_acotado_lee_fecha_en_pie_de_pdf(monkeypatch):
         "SE FIJA EL PRESENTE ESTADO No 215-2026, HOY 14 DE DICIEMBRE DE 2026 A LAS 8:00 A.M.\n"
     )
 
-    def fake_get(opener, url, timeout=30, reintentos=2):
+    def fake_get(opener, url, timeout=30, reintentos=2, esperas_reintento=None, **_kw):
         if "detail.jsp" in url:
             return html_det.encode("utf-8")
         if url.endswith(".pdf"):
@@ -420,7 +436,7 @@ def test_publicacion_sin_fecha_entra_a_novedades_y_genera_notificacion_vigilanci
     notificaciones = []
     monkeypatch.setattr(vigilancia_rama, "_notificar_escritorio", lambda t, c: notificaciones.append((t, c)))
 
-    def fake_script(nombre_script, args=None, timeout=240):
+    def fake_script(nombre_script, args=None, timeout=240, deadline_pared=None, **_kw):
         if nombre_script == "revisar_rama.py":
             revisar_rama.aplicar_resultados_a_radicados(
                 {"11001310300120260000100": {
@@ -525,6 +541,7 @@ def test_formatear_publicacion_conserva_etiqueta_sin_actuaciones_en_rama():
         "ultimas_publicaciones_visibles": [{
             "fecha": "2026-11-20",
             "archivo": "estado_215.pdf",
+            **_VERIF,
         }],
     }))
     assert res_con_fecha["estadoActuacion"] == "publicacion_estado"
@@ -538,6 +555,7 @@ def test_formatear_publicacion_conserva_etiqueta_sin_actuaciones_en_rama():
             "fecha": "2026-11-20",
             "numero_estado": "215-2026",
             "archivo": "estado_215.pdf",
+            **_VERIF,
         }],
     }))
     assert "Publicación en estado 215-2026" in res_con_num["etiquetaEstado"]
@@ -549,6 +567,7 @@ def test_formatear_publicacion_conserva_etiqueta_sin_actuaciones_en_rama():
             "fecha": "",
             "fecha_detectada": "2026-12-16",
             "archivo": "estado_215.pdf",
+            **_VERIF,
         }],
     }))
     assert "Publicación sin fecha" in res_det["etiquetaEstado"]
@@ -558,11 +577,12 @@ def test_formatear_publicacion_conserva_etiqueta_sin_actuaciones_en_rama():
 def test_ok_sin_resultados_ignora_historial_portal_viejo():
     resumen = ui_html._resumen_rama_proceso({
         "estado_consulta": "ok_sin_resultados",
-        "historial_portal": [{"titulo": "Auto viejo de prueba", "fecha_iso": "2026-12-15"}],
-        "novedades": [{"titulo": "Auto viejo de prueba", "fecha_iso": "2026-12-15"}],
+        "historial_portal": [{"titulo": "Auto viejo de prueba", "fecha_iso": "2026-12-15", **_VERIF}],
+        "novedades": [{"titulo": "Auto viejo de prueba", "fecha_iso": "2026-12-15", **_VERIF}],
         "ultimas_publicaciones_visibles": [{
             "fecha": "2026-11-20",
             "archivo": "estado_215.pdf",
+            **_VERIF,
         }],
     })
     assert resumen["estadoActuacion"] == "publicacion_estado"
@@ -573,7 +593,7 @@ def test_ok_sin_resultados_ignora_historial_portal_viejo():
 
     resumen_vacio = ui_html._resumen_rama_proceso({
         "estado_consulta": "ok_sin_resultados",
-        "historial_portal": [{"titulo": "Auto viejo de prueba", "fecha_iso": "2026-12-15"}],
+        "historial_portal": [{"titulo": "Auto viejo de prueba", "fecha_iso": "2026-12-15", **_VERIF}],
         "ultimas_publicaciones_visibles": [],
     })
     assert resumen_vacio["estadoActuacion"] == "sin_actuaciones"
@@ -593,6 +613,7 @@ def test_publicacion_reciente_nunca_con_novedad_ni_chip_verde(monkeypatch):
             "titulo": "ESTADO_999.pdf",
             "fecha_iso": hoy_iso,
             "numero_estado": "999-2026",
+            **_VERIF,
         }],
     }))
     assert res_pub["tipoActuacion"] == "publicacion"
@@ -603,6 +624,7 @@ def test_publicacion_reciente_nunca_con_novedad_ni_chip_verde(monkeypatch):
         "historial_portal": [{
             "titulo": "Auto admite demanda",
             "fecha_iso": hoy_iso,
+            **_VERIF,
         }],
     }))
     assert res_act["tipoActuacion"] == "actuacion"
@@ -613,14 +635,14 @@ def test_publicacion_reciente_nunca_con_novedad_ni_chip_verde(monkeypatch):
         "nombre": "PERSONA UNO CONTRA PERSONA DOS",
         "despacho": "JUZGADO 001 FICTICIO",
         "estado_consulta": "ok_con_resultados",
-        "historial_portal": [{"titulo": "ESTADO_999.pdf", "fecha_iso": hoy_iso}],
+        "historial_portal": [{"titulo": "ESTADO_999.pdf", "fecha_iso": hoy_iso, **_VERIF}],
     }
     proc_act = {
         "radicado": "13001311000720260099200",
         "nombre": "PERSONA TRES CONTRA PERSONA CUATRO",
         "despacho": "JUZGADO 002 FICTICIO",
         "estado_consulta": "ok_con_resultados",
-        "historial_portal": [{"titulo": "Auto admite demanda", "fecha_iso": hoy_iso}],
+        "historial_portal": [{"titulo": "Auto admite demanda", "fecha_iso": hoy_iso, **_VERIF}],
     }
     monkeypatch.setattr(gestion_radicados, "reconciliar_procesos_activos", lambda: None)
     monkeypatch.setattr(gestion_radicados, "cargar_db", lambda: {"procesos": [proc_pub, proc_act]})

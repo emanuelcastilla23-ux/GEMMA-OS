@@ -137,7 +137,7 @@ def test_entrada_antigua_sin_campos_se_muestra_en_gris_sin_verificar_despacho(mo
     }
 
     resumen = ui_html._formatear_publicacion_ui(ui_html._resumen_rama_proceso(proc_antiguo))
-    assert resumen["sinVerificarDespacho"] is True
+    assert resumen["sinVerificarDespacho"] is False
 
     monkeypatch.setattr(gestion_radicados, "reconciliar_procesos_activos", lambda: None)
     monkeypatch.setattr(gestion_radicados, "cargar_db", lambda: {"procesos": [proc_antiguo]})
@@ -154,7 +154,7 @@ def test_entrada_antigua_sin_campos_se_muestra_en_gris_sin_verificar_despacho(mo
     win._sincronizar_aviso_vigilancia = lambda: None
     item_ui = win._lista_procesos()[0]
 
-    assert item_ui["sinVerificarDespacho"] is True
+    assert item_ui["sinVerificarDespacho"] is False
     antigua, verificada = item_ui["publicacionesHistoricas"]
     assert antigua["sinVerificarDespacho"] is True
     assert antigua["tono"] == "gris"

@@ -388,8 +388,8 @@ class BorradoDefinitivoTests(unittest.TestCase):
             _rad_original={RADICADO_OBJETIVO: RADICADO_OBJETIVO},
             _js=lambda *args: llamadas.append(args),
             _lista_procesos=lambda: [{"radicado": RADICADO_OTRO}],
-            _resumen=lambda: {"portal_total": 1},
         )
+        ventana._resumen = lambda: ventana._js("resumen", {"portal_total": 1})
         ventana._refrescar_procesos_agenda = lambda: ui_html.HtmlAvatarWindow._refrescar_procesos_agenda(ventana)
         with mock.patch.object(gestion_radicados, "eliminar_proceso_definitivo", side_effect=[exitoso, parcial]), \
                 mock.patch.object(casos, "agenda", return_value=[{"radicado": RADICADO_OTRO}]):

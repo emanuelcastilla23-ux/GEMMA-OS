@@ -132,7 +132,7 @@ const makeEl = (it) => ({{
   innerText: it.txt,
   closest: () => null,
   matches: () => true,
-  querySelector: () => ({{ innerText: it.titulo, href: it.href || '' }})
+  querySelector: (sel) => (sel && (sel.includes('empty-result') || sel.includes('c-empty-state'))) ? null : ({{ innerText: it.titulo, href: it.href || '' }})
 }});
 global.window = {{ location: {{ href: 'https://portal.ejemplo.gov.co/search' }} }};
 global.document = {{

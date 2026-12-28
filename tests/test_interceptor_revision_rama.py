@@ -44,7 +44,6 @@ class InterceptorRevisionRamaTests(unittest.TestCase):
             "Explícame el proceso de Ejemplo Demandante",
             "¿De qué trata el proceso de alimentos de Ana?",
             "Analiza el estado del proceso y dime qué sigue",
-            "¿Cómo va el proceso de Jorge?",
             "Háblame de mis procesos de familia",
             "Resume el expediente de Ana Milena",
             "¿Qué debo hacer ahora en el proceso de Rita?",
@@ -57,6 +56,11 @@ class InterceptorRevisionRamaTests(unittest.TestCase):
                 self.assertIsNone(vigilancia_rama.interceptar_chat(frase), frase)
             m_ciclo.assert_not_called()
             m_excel.assert_not_called()
+
+        self.assertEqual(
+            enrutador_intenciones.clasificar_intencion("¿Cómo va el proceso de Jorge?"),
+            "vigilancia_rama",
+        )
 
     def test_ordenes_explicitas_de_revision_si_disparan_vigilancia_rama(self):
         ordenes = (
