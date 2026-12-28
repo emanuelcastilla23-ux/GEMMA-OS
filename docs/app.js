@@ -188,22 +188,17 @@ return {
   };
 
   const INSTALL_BY_OS = {
-    linux: {
-      step2Title: "2. Crear entorno virtual e instalar dependencias Python",
-      cmd2: "python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt",
-      step3Title: "3. Iniciar el HUD dentro del entorno virtual",
-      cmd3: "source venv/bin/activate && ./abrir.sh"
-    },
-    macos: {
-      step2Title: "2. Ejecutar el instalador automático de macOS",
-      cmd2: "./instalar_mac.command",
-      step3Title: "3. Abrir la app creada en Aplicaciones",
-      cmd3: "open \"$HOME/Applications/GEMMA OS.app\""
-    },
     windows: {
       directDownload: true,
+      panelId: "install-windows-direct",
       href: "Instalar_GEMMA_OS.bat",
       label: "Descargar instalador para Windows"
+    },
+    macos: {
+      directDownload: true,
+      panelId: "install-macos-direct",
+      href: "Instalar_GEMMA_OS_macOS.command",
+      label: "Descargar instalador para macOS"
     }
   };
 
@@ -705,15 +700,8 @@ return {
 
   // OS Install Tabs
   const osTabs = Array.from(document.querySelectorAll(".os-tab"));
-  const installStep2Title = document.getElementById("install-step-2-title");
-  const installCmd2 = document.getElementById("install-cmd-2");
-  const installCopy2 = document.getElementById("install-copy-2");
-  const installStep3Title = document.getElementById("install-step-3-title");
-  const installCmd3 = document.getElementById("install-cmd-3");
-  const installCopy3 = document.getElementById("install-copy-3");
-
-  const installSteps = document.getElementById("install-steps");
   const installWindowsDirect = document.getElementById("install-windows-direct");
+  const installMacosDirect = document.getElementById("install-macos-direct");
 
   function selectOS(osKey) {
     const data = INSTALL_BY_OS[osKey];
@@ -725,21 +713,8 @@ return {
       tab.setAttribute("aria-selected", String(active));
     });
 
-    if (data.directDownload) {
-      if (installSteps) installSteps.hidden = true;
-      if (installWindowsDirect) installWindowsDirect.hidden = false;
-      return;
-    }
-
-    if (installSteps) installSteps.hidden = false;
-    if (installWindowsDirect) installWindowsDirect.hidden = true;
-
-    if (installStep2Title) installStep2Title.textContent = data.step2Title;
-    if (installCmd2) installCmd2.textContent = data.cmd2;
-    if (installCopy2) installCopy2.dataset.copy = data.cmd2;
-    if (installStep3Title) installStep3Title.textContent = data.step3Title;
-    if (installCmd3) installCmd3.textContent = data.cmd3;
-    if (installCopy3) installCopy3.dataset.copy = data.cmd3;
+    if (installWindowsDirect) installWindowsDirect.hidden = osKey !== "windows";
+    if (installMacosDirect) installMacosDirect.hidden = osKey !== "macos";
   }
 
   osTabs.forEach((tab) => {

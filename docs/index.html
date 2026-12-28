@@ -412,37 +412,12 @@ if tiene_clave_conciliacion and not _RE_EXPLICACION.match(t):
             <div class="deploy-pane-head">
               <h3>Despliegue rápido por sistema</h3>
               <div class="os-tabs" role="tablist" aria-label="Elegir sistema operativo">
-                <button type="button" class="os-tab is-active" role="tab" aria-selected="true" data-os="linux">Linux</button>
+                <button type="button" class="os-tab is-active" role="tab" aria-selected="true" data-os="windows">Windows</button>
                 <button type="button" class="os-tab" role="tab" aria-selected="false" data-os="macos">macOS</button>
-                <button type="button" class="os-tab" role="tab" aria-selected="false" data-os="windows">Windows</button>
               </div>
             </div>
 
-            <ol class="install-steps" id="install-steps">
-              <li class="install-step">
-                <div class="step-head">
-                  <span class="step-title">1. Clonar el repositorio oficial</span>
-                  <button type="button" class="copy-btn" data-copy="git clone https://github.com/emanuelcastilla23-ux/GEMMA-OS.git && cd GEMMA-OS">Copiar</button>
-                </div>
-                <pre class="step-code"><code>git clone https://github.com/emanuelcastilla23-ux/GEMMA-OS.git &amp;&amp; cd GEMMA-OS</code></pre>
-              </li>
-              <li class="install-step">
-                <div class="step-head">
-                  <span class="step-title" id="install-step-2-title">2. Crear entorno virtual e instalar dependencias Python</span>
-                  <button type="button" class="copy-btn" id="install-copy-2" data-copy="python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt">Copiar</button>
-                </div>
-                <pre class="step-code"><code id="install-cmd-2">python3 -m venv venv &amp;&amp; source venv/bin/activate &amp;&amp; pip install -r requirements.txt</code></pre>
-              </li>
-              <li class="install-step">
-                <div class="step-head">
-                  <span class="step-title" id="install-step-3-title">3. Iniciar el HUD dentro del entorno virtual</span>
-                  <button type="button" class="copy-btn" id="install-copy-3" data-copy="source venv/bin/activate && ./abrir.sh">Copiar</button>
-                </div>
-                <pre class="step-code"><code id="install-cmd-3">source venv/bin/activate &amp;&amp; ./abrir.sh</code></pre>
-              </li>
-            </ol>
-
-            <div class="install-steps" id="install-windows-direct" hidden>
+            <div class="install-steps" id="install-windows-direct">
               <div class="install-step">
                 <div class="step-head">
                   <span class="step-title">Instalación directa sin terminal</span>
@@ -463,6 +438,31 @@ if tiene_clave_conciliacion and not _RE_EXPLICACION.match(t):
                 <span class="step-title">2. Doble clic para instalar o reparar</span>
                 <p class="privacy-desc">
                   Abre el archivo descargado: instalará o reparará el acceso directo y abrirá GEMMA OS automáticamente. Si Windows SmartScreen avisa, pulsa <strong>Más información → Ejecutar de todas formas</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div class="install-steps" id="install-macos-direct" hidden>
+              <div class="install-step">
+                <div class="step-head">
+                  <span class="step-title">Instalación directa sin terminal</span>
+                  <span class="mono-chip">CERO TERMINAL</span>
+                </div>
+                <p class="privacy-desc">
+                  Descarga el instalador oficial para macOS y ábrelo con doble clic. Creará o reparará <code>GEMMA OS.app</code> en tus Aplicaciones sin usar la terminal.
+                </p>
+                <a class="btn btn-primary" id="mac-download-btn" href="Instalar_GEMMA_OS_macOS.command" download="Instalar_GEMMA_OS_macOS.command">
+                  Descargar instalador para macOS
+                </a>
+              </div>
+              <div class="install-step">
+                <span class="step-title">1. Descargar</span>
+                <p class="privacy-desc">Guarda <code>Instalar_GEMMA_OS_macOS.command</code> en tu carpeta de Descargas.</p>
+              </div>
+              <div class="install-step">
+                <span class="step-title">2. Doble clic para instalar o reparar</span>
+                <p class="privacy-desc">
+                  Abre el archivo descargado. Si macOS Gatekeeper muestra un aviso de seguridad, haz <strong>clic derecho → Abrir</strong> y confirma. Se instalará o reparará <code>GEMMA OS.app</code> y se abrirá automáticamente.
                 </p>
               </div>
             </div>
