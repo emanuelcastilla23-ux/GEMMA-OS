@@ -402,4 +402,5 @@ def test_revisor_sin_novedad_misma_version_mismo_sha_o_fallo_red(tmp_path, monke
     rev2.sin_novedad.connect(lambda: sin_nov2.append(True))
     rev2.fallo.connect(lambda e: fallos2.append(e))
     rev2.run()
-    assert sin_nov2 == [True] and nuevas2 == [] and fallos2 == []
+    assert sin_nov2 == [] and nuevas2 == [] and len(fallos2) == 1
+    assert "No se pudo verificar" in fallos2[0]

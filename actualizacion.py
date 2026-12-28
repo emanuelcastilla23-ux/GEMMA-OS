@@ -939,7 +939,7 @@ def commit_local(raiz=None) -> str:
     marcador = base / ARCHIVO_COMMIT_LOCAL
     if marcador.is_file():
         try:
-            sha = marcador.read_text(encoding="utf-8", errors="ignore").strip().lower()
+            sha = marcador.read_text(encoding="utf-8", errors="ignore").strip().lstrip("\ufeff").strip().lower()
             if _RE_SHA_HEX.match(sha):
                 return sha
         except OSError:
@@ -1018,19 +1018,24 @@ class Revisor(QtCore.QThread):
                 return
             if tupla_rem == tupla_loc:
                 sha_loc = commit_local(self._raiz)
-                if not sha_loc:
-                    self.sin_novedad.emit()
-                    return
                 try:
                     c_url = self._url_commit_override or ("https://api.github.com/repos/%s/commits/%s" % (REPO, RAMA))
                     sha_rem, nov_commit = _consultar_commit_remoto(c_url)
-                except Exception:
-                    self.sin_novedad.emit()
+                except Exception as exc:
+                    self.fallo.emit(
+                        f"No se pudo verificar el último parche disponible en GitHub ({type(exc).__name__}). "
+                        "Reintenta más tarde."
+                    )
                     return
-                if not sha_rem or _shas_coinciden(sha_loc, sha_rem):
-                    self.sin_novedad.emit()
+                if not sha_rem:
+                    self.fallo.emit(
+                        "No se pudo verificar el identificador del último parche en GitHub. Reintenta más tarde."
+                    )
                     return
-                self.hay_nueva.emit(remota, nov_commit or ["Parche de estabilización disponible para %s." % remota])
+                if not sha_loc or not _shas_coinciden(sha_loc, sha_rem):
+                    self.hay_nueva.emit(remota, nov_commit or ["Parche de estabilización disponible para %s." % remota])
+                    return
+                self.sin_novedad.emit()
                 return
             novedades = []
             if not self._url_version_override:

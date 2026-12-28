@@ -129,6 +129,20 @@ if (-not $SoloAgentes) {
         "aviso accesos: no se encontro $ScriptAccesos" | Out-File $Log -Append -Encoding utf8
         Say '    Aviso: no se encontro instalador\crear_accesos.ps1 (ver instalacion.log).'
     }
+
+    # ---------- 3b. Semilla de versión de parche (.gemma_commit en UTF-8 sin BOM; no bloqueante)
+    try {
+        $CommitUrl = 'https://api.github.com/repos/emanuelcastilla23-ux/GEMMA-OS/commits/main'
+        $RespCommit = Invoke-RestMethod -UseBasicParsing -TimeoutSec 10 -Headers @{ 'User-Agent' = 'GEMMA-OS-Installer' } -Uri $CommitUrl
+        $ShaCommit = ([string]$RespCommit.sha).Trim().ToLower()
+        if ($ShaCommit -match '^[0-9a-f]{7,40}$') {
+            $RutaCommit = Join-Path $Raiz '.gemma_commit'
+            $Utf8SinBom = [System.Text.UTF8Encoding]::new($false)
+            [System.IO.File]::WriteAllText($RutaCommit, "$ShaCommit`n", $Utf8SinBom)
+        }
+    } catch {
+        "aviso .gemma_commit: $_" | Out-File $Log -Append -Encoding utf8
+    }
 }
 
 # ---------- 4. Agentes de terminal (opcional; un fallo no detiene nada)
