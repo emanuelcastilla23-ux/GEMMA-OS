@@ -387,13 +387,9 @@ def _abrir(ruta):
     if os.environ.get("DEBATE_DOC_NO_ABRIR"):
         return
     try:
-        subprocess.Popen(
-            ["xdg-open", ruta],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except OSError:
+        import plataforma
+        plataforma.abrir(ruta)
+    except Exception:
         pass
 
 

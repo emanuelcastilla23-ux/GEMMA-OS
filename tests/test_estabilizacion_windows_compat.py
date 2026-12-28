@@ -274,3 +274,191 @@ def test_adjuntos_extrae_texto_y_imagenes_con_pymupdf_sin_poppler(tmp_path, monk
 
     data_url = adjuntos._pdf_a_data_url(str(pdf_path))
     assert data_url.startswith("data:image/png;base64,")
+
+
+# ---------------------------------------------------------------------------
+# 6) Lote 2: compatibilidad completa Windows (win32) + macOS (darwin)
+# ---------------------------------------------------------------------------
+
+
+def _eval_qt_guard(ruta_script, plataforma_sim, env_extra=None):
+    """Ejecuta solo la guarda de QT_QPA_PLATFORM de un script en un entorno simulado."""
+    import ast
+    from pathlib import Path
+
+    src = Path(ruta_script).read_text(encoding="utf-8")
+    tree = ast.parse(src, filename=ruta_script)
+    guard_node = None
+    for node in tree.body:
+        if isinstance(node, ast.If) and "QT_QPA_PLATFORM" in ast.unparse(node):
+            guard_node = node
+            break
+    assert guard_node is not None, f"No se encontró guarda QT_QPA_PLATFORM en {ruta_script}"
+    env_sim = dict(env_extra or {})
+    ns = {
+        "os": SimpleNamespace(environ=env_sim),
+        "sys": SimpleNamespace(platform=plataforma_sim),
+    }
+    exec(compile(ast.Module(body=[guard_node], type_ignores=[]), ruta_script, "exec"), ns)
+    return env_sim
+
+
+def test_qt_offscreen_solo_linux_headless():
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for fn in ("descargar_rama.py", "revisar_rama.py"):
+        ruta = os.path.join(raiz, fn)
+        for plat in ("win32", "darwin"):
+            env_res = _eval_qt_guard(ruta, plat)
+            assert "QT_QPA_PLATFORM" not in env_res, f"{fn} no debe fijar offscreen en {plat}"
+        assert _eval_qt_guard(ruta, "linux").get("QT_QPA_PLATFORM") == "offscreen"
+        assert "QT_QPA_PLATFORM" not in _eval_qt_guard(ruta, "linux", {"DISPLAY": ":0"})
+        assert "QT_QPA_PLATFORM" not in _eval_qt_guard(ruta, "linux", {"WAYLAND_DISPLAY": "wayland-0"})
+
+
+def test_resolver_tesseract_y_tessdata_darwin_homebrew_y_usr_local(monkeypatch):
+    for cand in ("/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract"):
+        encontrado = subprocess_compat.resolver_tesseract(
+            plataforma="darwin",
+            env={"PATH": ""},
+            which_fn=lambda _cmd: None,
+            es_archivo_fn=lambda p, target=cand: p == target,
+        )
+        assert encontrado == cand
+
+    for td in ("/opt/homebrew/share/tessdata", "/usr/local/share/tessdata"):
+        monkeypatch.setattr(subprocess_compat.os, "listdir", lambda _d: ["spa.traineddata"])
+        info = subprocess_compat.resolver_tessdata(
+            bin_tesseract="/otro/bin/tesseract",
+            plataforma="darwin",
+            env={},
+            es_dir_fn=lambda d, target=td: d == target,
+            es_archivo_fn=lambda p, target=td: p == os.path.join(target, "spa.traineddata"),
+        )
+        assert info == {"dir": td, "tiene_spa": True}
+
+
+def test_debate_documento_usa_plataforma_abrir_sin_xdg_open(monkeypatch):
+    import debate_documento
+    import plataforma
+
+    src = inspect.getsource(debate_documento._abrir)
+    assert "xdg-open" not in src
+    assert "plataforma.abrir" in src
+
+    abiertos = []
+    monkeypatch.delenv("DEBATE_DOC_NO_ABRIR", raising=False)
+    monkeypatch.setattr(plataforma, "abrir", lambda ruta: abiertos.append(ruta) or True)
+    debate_documento._abrir("/tmp/debate_sintetico.docx")
+    assert abiertos == ["/tmp/debate_sintetico.docx"]
+
+
+def test_cero_os_replace_directo_en_18_archivos():
+    from pathlib import Path
+
+    raiz = Path(__file__).resolve().parent.parent
+    archivos = (
+        "adjuntos_actuaciones.py",
+        "bitacora_ejecucion.py",
+        "calendario_judicial.py",
+        "carpeta_probatoria.py",
+        "casos.py",
+        "correo_credenciales.py",
+        "descargar_rama.py",
+        "hud_prompt.py",
+        "motor.py",
+        "revisar_rama.py",
+        "terminos_rama.py",
+        "vigilancia_rama.py",
+        "avatar.py",
+        "companero_pantalla.py",
+        "copiloto_audiencia.py",
+        "temporizadores.py",
+        "ajedrez_cli.py",
+        "vigia_ajedrez.py",
+    )
+    for fn in archivos:
+        texto = (raiz / fn).read_text(encoding="utf-8")
+        assert "os.replace(" not in texto, f"{fn} aún contiene os.replace("
+
+
+def test_correo_cola_usa_timeout_y_busy_timeout(tmp_path):
+    import correo_cola
+
+    src = inspect.getsource(correo_cola.ColaCorreos._conn)
+    assert "timeout=15.0" in src
+    assert "PRAGMA busy_timeout = 15000" in src
+
+    cola = correo_cola.ColaCorreos(db_path=str(tmp_path / "cola_test.db"))
+    with cola._conn() as c:
+        row = c.execute("PRAGMA busy_timeout").fetchone()
+        assert int(row[0]) == 15000
+
+
+def test_escape_osascript_plataforma_y_lanzar():
+    import ast
+    from pathlib import Path
+    import plataforma
+
+    crudo = 'ruta con espacios C:\\dir\\a "comilla"\nsegunda\rlinea'
+    esperado = 'ruta con espacios C:\\\\dir\\\\a \\"comilla\\" segunda linea'
+    assert plataforma._escapar_osascript(crudo) == esperado
+
+    lanzar_src = (Path(__file__).resolve().parent.parent / "lanzar.pyw").read_text(encoding="utf-8")
+    tree = ast.parse(lanzar_src)
+    fn_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_escapar_osascript")
+    ns = {}
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), "lanzar.pyw", "exec"), ns)
+    assert ns["_escapar_osascript"](crudo) == esperado
+
+
+def test_kwargs_subproceso_oculto():
+    kw_win = subprocess_compat.kwargs_subproceso_oculto("win32")
+    assert "creationflags" in kw_win and kw_win["creationflags"]
+    assert subprocess_compat.kwargs_subproceso_oculto("darwin") == {}
+    assert subprocess_compat.kwargs_subproceso_oculto("linux") == {}
+
+
+def test_proceso_activo_y_terminar_proceso_multiplataforma(monkeypatch):
+    import plataforma
+
+    assert plataforma.proceso_activo(0) is False
+    assert plataforma.proceso_activo(-5) is False
+    assert plataforma.proceso_activo("no_pid") is False
+
+    # Linux/darwin: os.kill(pid, 0)
+    llamadas_kill = []
+    monkeypatch.setattr(plataforma.os, "kill", lambda pid, sig: llamadas_kill.append((pid, sig)))
+    assert plataforma.proceso_activo(1234, plataforma="linux") is True
+    assert plataforma.proceso_activo(1234, plataforma="darwin") is True
+    assert plataforma.terminar_proceso(1234, plataforma="darwin") is True
+    assert (1234, 0) in llamadas_kill
+
+    # win32: usa taskkill (nunca os.kill con SIGTERM)
+    cmds_win = []
+    monkeypatch.setattr(
+        plataforma.subprocess,
+        "run",
+        lambda cmd, **kw: (cmds_win.append((cmd, kw)) or SimpleNamespace(returncode=0, stdout="")),
+    )
+    assert plataforma.terminar_proceso(5678, forzar=True, plataforma="win32") is True
+    assert cmds_win and cmds_win[0][0] == ["taskkill", "/PID", "5678", "/T", "/F"]
+    assert "creationflags" in cmds_win[0][1]
+
+    class _ProcFalso:
+        pid = 4321
+
+        def __init__(self):
+            self.senales = []
+
+        def send_signal(self, sig):
+            self.senales.append(sig)
+
+        def terminate(self):
+            self.senales.append("terminate")
+
+        def kill(self):
+            self.senales.append("kill")
+
+    pf = _ProcFalso()
+    assert plataforma.terminar_proceso(pf, plataforma="linux") is True
+    assert len(pf.senales) == 1

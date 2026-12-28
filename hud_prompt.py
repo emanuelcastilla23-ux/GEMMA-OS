@@ -6,6 +6,8 @@ import zipfile
 from datetime import date, datetime, timedelta
 from xml.etree import ElementTree as ET
 import especialidad
+import plataforma
+import subprocess_compat as subprocess
 
 RUTA_PROMPT = getattr(especialidad, "ARCHIVO", os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt.txt"))
 RUTA_PUBLICACIONES_XLSX = os.path.expanduser(
@@ -427,7 +429,7 @@ def guardar_desde_js(payload, fb="", avisar_fn=None):
         os.makedirs(os.path.dirname(RUTA_PROMPT), exist_ok=True)
         tmp = RUTA_PROMPT + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f: f.write(final)
-        os.replace(tmp, RUTA_PROMPT)
+        plataforma.reemplazar_atomico(tmp, RUTA_PROMPT)
         if avisar_fn: avisar_fn("Prompt actualizado y activo.")
     except OSError as e:
         if avisar_fn: avisar_fn("Error al guardar prompt: " + str(e))
@@ -528,7 +530,7 @@ def contexto_rama(texto="", permitir_memorial=True):
     bloque_doc = ""
     if pide_doc:
         try:
-            out = subprocess.check_output([sys.executable, os.path.join(base_dir, "descargar_rama.py"), texto], timeout=320, text=True)
+            out = subprocess.check_output([sys.executable, os.path.join(base_dir, "descargar_rama.py"), texto], timeout=320, text=True, **subprocess.kwargs_subproceso_oculto())
             bloque_doc = "\n[RESULTADO DE DESCARGA Y LECTURA DE DOCUMENTO JUDICIAL (~/Documentos/Asistente/Descargas_Rama/):\n" + out.strip() + "\nInstrucción estricta: NO abras navegadores ni uses el campo 'enlace' de radicados.json (caduca). Si ok es true, indica la ruta exacta en ~/Documentos/Asistente/Descargas_Rama/ donde quedó guardado el PDF y resume la decisión. Si ok es false, informa exactamente el campo 'mensaje' sin inventar ni abrir Chromium.]\n"
         except Exception as e:
             bloque_doc = f"\n[ERROR AL DESCARGAR DOCUMENTO JUDICIAL: {e}]\n"
@@ -540,7 +542,7 @@ def contexto_rama(texto="", permitir_memorial=True):
     )
     if not pide_doc and not es_pregunta_o_memorial and (agregado or any(a in t for a in acciones)):
         env = dict(os.environ, AVATAR_SIN_AVISO="1", AGENTMEMORY_NO_AUTOSTART="1")
-        subprocess.run([sys.executable, os.path.join(base_dir, "revisar_rama.py")], env=env, timeout=320, check=False)
+        subprocess.run([sys.executable, os.path.join(base_dir, "revisar_rama.py")], env=env, timeout=320, check=False, **subprocess.kwargs_subproceso_oculto())
         try:
             with open(r_json, encoding="utf-8") as f:
                 datos = json.load(f)
@@ -602,7 +604,7 @@ def contexto_rama(texto="", permitir_memorial=True):
     bloque_mem = ""
     if permitir_memorial and (any(k in t for k in mem_kws) or (("redacta" in t or "elabora" in t or "genera" in t or "haz" in t or "crea" in t or "prepara" in t) and any(x in t for x in ("solicitud", "escrito", "oficio", "requerimiento", "proceso", "juzgado", "memorial", "impulso")))):
         try:
-            out_m = subprocess.check_output([sys.executable, os.path.join(base_dir, "generar_memorial.py"), texto], timeout=25, text=True)
+            out_m = subprocess.check_output([sys.executable, os.path.join(base_dir, "generar_memorial.py"), texto], timeout=25, text=True, **subprocess.kwargs_subproceso_oculto())
             bloque_mem = "\n[GENERADOR AUTOMÁTICO DE MEMORIALES DOCX (~/Documentos/Asistente/Memoriales/):\n" + out_m.strip() + "\nInstrucción: PROHIBIDO crear otro archivo .docx o usar plantillas propias; el documento oficial con membrete de la Universidad de San Buenaventura ya fue creado en archivo_docx. Entrega únicamente la ruta exacta de archivo_docx y un breve resumen natural sin escribir encabezados como 'Respuesta al usuario'. Si el firmante aún no tiene cédula/T.P./correo configurados, recuérdale que puede guardarlos diciéndote sus datos una sola vez.]\n"
         except Exception as e:
             bloque_mem = f"\n[ERROR GENERANDO MEMORIAL: {e}]\n"

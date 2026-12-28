@@ -12,6 +12,7 @@ import calendar
 import copy
 import json
 import os
+import plataforma
 import sys
 import tempfile
 from datetime import date, datetime, timedelta, timezone
@@ -206,7 +207,7 @@ def guardar_config_vacancia(cfg, ruta=None):
             json.dump(datos, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp_path, destino)
+        plataforma.reemplazar_atomico(tmp_path, destino)
     except Exception:
         if os.path.exists(tmp_path):
             try:

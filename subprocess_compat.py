@@ -39,8 +39,32 @@ def _rutas_tessdata_windows(env=None):
     return candidatos
 
 
+def _rutas_tesseract_darwin():
+    """Rutas estándar de instalación de Tesseract (Homebrew) en macOS."""
+    return [
+        "/opt/homebrew/bin/tesseract",
+        "/usr/local/bin/tesseract",
+    ]
+
+
+def _rutas_tessdata_darwin():
+    """Carpetas tessdata estándar de Homebrew en macOS."""
+    return [
+        "/opt/homebrew/share/tessdata",
+        "/usr/local/share/tessdata",
+    ]
+
+
+def kwargs_subproceso_oculto(plataforma=None):
+    """Kwargs para ocultar la ventana de consola en Windows (CREATE_NO_WINDOW)."""
+    plat = sys.platform if plataforma is None else str(plataforma)
+    if plat.startswith("win"):
+        return {"creationflags": getattr(_subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    return {}
+
+
 def resolver_tesseract(plataforma=None, env=None, which_fn=None, es_archivo_fn=None):
-    """Resuelve la ruta al ejecutable de Tesseract en PATH, TESSERACT_CMD o rutas estándar Windows."""
+    """Resuelve la ruta al ejecutable de Tesseract en PATH, TESSERACT_CMD o rutas estándar Windows/macOS."""
     plat = sys.platform if plataforma is None else str(plataforma)
     env_map = os.environ if env is None else env
     buscar = shutil.which if which_fn is None else which_fn
@@ -63,6 +87,10 @@ def resolver_tesseract(plataforma=None, env=None, which_fn=None, es_archivo_fn=N
 
     if plat.startswith("win"):
         for ruta in _rutas_tesseract_windows(env_map):
+            if existe(ruta):
+                return ruta
+    elif plat == "darwin":
+        for ruta in _rutas_tesseract_darwin():
             if existe(ruta):
                 return ruta
     return None
@@ -90,6 +118,8 @@ def resolver_tessdata(bin_tesseract=None, plataforma=None, env=None, es_dir_fn=N
     prefijo_env = (env_map.get("TESSDATA_PREFIX") or "").strip()
     if prefijo_env:
         candidatos.append(prefijo_env)
+    if plat == "darwin":
+        candidatos.extend(_rutas_tessdata_darwin())
     if bin_tesseract:
         candidatos.append(os.path.join(os.path.dirname(bin_tesseract), "tessdata"))
     if plat.startswith("win"):

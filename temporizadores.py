@@ -73,7 +73,7 @@ def _guardar_activos_bloqueado(activos):
             json.dump(activos, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temporal, RUTA_ACTIVOS)
+        plataforma.reemplazar_atomico(temporal, RUTA_ACTIVOS)
     except Exception:
         try:
             os.unlink(temporal)
@@ -140,7 +140,7 @@ def _escribir_archivo_atomico(ruta, contenido):
             f.write(contenido)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temporal, ruta)
+        plataforma.reemplazar_atomico(temporal, ruta)
     except Exception:
         try:
             os.unlink(temporal)

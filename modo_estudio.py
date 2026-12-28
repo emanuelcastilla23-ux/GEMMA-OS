@@ -40,7 +40,7 @@ def _extraer_material_archivo(texto):
             contenido = ""
             if shutil.which("pdftotext"):
                 try:
-                    contenido = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], timeout=15, text=True, errors="ignore")
+                    contenido = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], timeout=15, text=True, errors="ignore", **subprocess.kwargs_subproceso_oculto())
                 except Exception:
                     contenido = ""
             if not contenido.strip():

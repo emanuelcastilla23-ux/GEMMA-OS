@@ -1,5 +1,5 @@
 """Observador de partidas de Lichess (ver instalar_vigia_ajedrez.py)."""
-from plataforma import bloquear, python_app, ruta_estado
+from plataforma import bloquear, proceso_activo, python_app, reemplazar_atomico, ruta_estado
 import json
 import os
 import re
@@ -50,11 +50,7 @@ def modo_stockfish():
 def padre_vivo(padre):
     if not padre:
         return True
-    try:
-        os.kill(padre, 0)
-        return True
-    except OSError:
-        return False
+    return proceso_activo(padre)
 
 
 def leer_usuario():
@@ -69,7 +65,7 @@ def escribir_texto(texto):
     tmp = TEXTO + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(texto)
-    os.replace(tmp, TEXTO)
+    reemplazar_atomico(tmp, TEXTO)
 
 
 def consultar(usuario):

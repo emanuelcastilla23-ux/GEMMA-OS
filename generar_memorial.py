@@ -158,7 +158,7 @@ def enriquecer_desde_pdfs(proc):
         txt = ""
         if tiene_pdftotext:
             try:
-                txt = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], timeout=15, text=True, errors="ignore")
+                txt = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], timeout=15, text=True, errors="ignore", **subprocess.kwargs_subproceso_oculto())
             except Exception:
                 txt = ""
         if not txt.strip():

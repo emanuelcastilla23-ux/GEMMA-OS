@@ -14,7 +14,7 @@ import io
 import os
 import re
 import shutil
-import subprocess
+import subprocess_compat as subprocess
 import sys
 import tempfile
 import time
@@ -157,7 +157,7 @@ def _pdf_a_texto(datos):
             f.write(datos)
             ruta = f.name
         try:
-            r = subprocess.run(["pdftotext", "-layout", ruta, "-"], capture_output=True, timeout=300)
+            r = subprocess.run(["pdftotext", "-layout", ruta, "-"], capture_output=True, timeout=300, **subprocess.kwargs_subproceso_oculto())
             if r.returncode == 0:
                 return r.stdout.decode("utf-8", "replace")
         except Exception:

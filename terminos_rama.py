@@ -498,7 +498,7 @@ def _eliminar_terminos_radicado_bloqueado(radicado):
             json.dump(data, archivo, ensure_ascii=False, indent=2)
             archivo.flush()
             os.fsync(archivo.fileno())
-        os.replace(temporal, RUTA_TERMINOS)
+        plataforma.reemplazar_atomico(temporal, RUTA_TERMINOS)
     except Exception:
         if os.path.exists(temporal):
             os.remove(temporal)
@@ -827,7 +827,7 @@ def exportar_excel_terminos(data=None, hoy=None):
         z.writestr("xl/styles.xml", styles_xml)
         z.writestr("xl/worksheets/sheet1.xml", sheet1_xml)
         z.writestr("xl/worksheets/sheet2.xml", sheet2_xml)
-    os.replace(tmp_xlsx, RUTA_XLSX)
+    plataforma.reemplazar_atomico(tmp_xlsx, RUTA_XLSX)
 
     return RUTA_XLSX
 

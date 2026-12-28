@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import calendario_judicial
 import persistencia_json
+import plataforma
 
 RAIZ = os.environ.get("GEMMA_CASOS_DIR") or os.path.expanduser("~/Documentos/Asistente")
 CARPETA_CASOS = os.path.join(RAIZ, "Casos")
@@ -528,7 +529,7 @@ def exportar_ics(ruta=None, dias=365):
                 f.write(contenido)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp_path, destino)
+            plataforma.reemplazar_atomico(tmp_path, destino)
         except Exception:
             if os.path.exists(tmp_path):
                 try:

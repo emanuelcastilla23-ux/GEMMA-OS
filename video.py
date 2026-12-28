@@ -23,7 +23,7 @@ MODELO_WHISPER = "small"  # tiny / base / small / medium (mas grande = mas lento
 
 
 def _run(cmd, tiempo=TIEMPO_MAX):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=tiempo)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=tiempo, **subprocess.kwargs_subproceso_oculto())
 
 
 def _mmss(s):

@@ -234,7 +234,7 @@ def escribir_bytes_atomico(ruta_objetivo: str, datos: bytes) -> None:
             f.write(datos)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, objetivo)
+        plataforma.reemplazar_atomico(tmp, objetivo)
     except Exception:
         if os.path.exists(tmp):
             try:
@@ -256,9 +256,9 @@ def _rotar_bajo_bloqueo(objetivo: str, max_archivos: int) -> None:
         src = f"{objetivo}.{idx}"
         dst = f"{objetivo}.{idx + 1}"
         if os.path.exists(src):
-            os.replace(src, dst)
+            plataforma.reemplazar_atomico(src, dst)
     if os.path.exists(objetivo):
-        os.replace(objetivo, f"{objetivo}.1")
+        plataforma.reemplazar_atomico(objetivo, f"{objetivo}.1")
 
 
 def registrar(

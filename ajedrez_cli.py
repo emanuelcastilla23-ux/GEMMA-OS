@@ -1,5 +1,6 @@
 import io
 import os
+import plataforma
 import re
 import shutil
 import sys
@@ -166,7 +167,7 @@ def dibujar(board):
         tmp = ruta + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(svg)
-        os.replace(tmp, ruta)
+        plataforma.reemplazar_atomico(tmp, ruta)
         print("TABLERO:" + ruta, file=sys.stderr)
     except Exception as e:
         print("No pude dibujar el tablero: " + str(e), file=sys.stderr)

@@ -2053,7 +2053,7 @@ def exportar_excel_publicaciones(hallazgos_recientes=None, retornar_meta=False):
         z.writestr("xl/worksheets/sheet1.xml", sheet1_xml)
         z.writestr("xl/worksheets/sheet2.xml", sheet2_xml)
         z.writestr("xl/worksheets/sheet3.xml", sheet3_xml)
-    os.replace(tmp_xlsx, ruta_xlsx)
+    plataforma.reemplazar_atomico(tmp_xlsx, ruta_xlsx)
 
     alertas_proximas = []
     for p_al in procesos:

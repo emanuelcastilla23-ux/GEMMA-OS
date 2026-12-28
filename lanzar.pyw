@@ -67,6 +67,16 @@ except Exception:
     pass
 
 
+def _escapar_osascript(texto):
+    return (
+        str(texto or "")
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", " ")
+        .replace("\n", " ")
+    )
+
+
 def _avisar(texto):
     try:
         if sys.platform.startswith("win"):
@@ -74,7 +84,7 @@ def _avisar(texto):
             ctypes.windll.user32.MessageBoxW(0, texto, "GEMMA OS", 0x10)
         elif sys.platform == "darwin":
             import subprocess
-            limpio = texto.replace('"', "'").replace("\n", " ")
+            limpio = _escapar_osascript(texto)
             subprocess.run(
                 ["osascript", "-e", 'display alert "GEMMA OS" message "%s"' % limpio]
             )

@@ -79,6 +79,7 @@ def _preparar_ambiente(ffmpeg_bin, tmp_dir, duracion_seg, t_norm):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=True,
+        **subprocess.kwargs_subproceso_oculto(),
     )
     return amb_wav
 
@@ -89,6 +90,7 @@ def _duracion_audio(ffprobe_bin, ruta_audio):
         out = subprocess.check_output(
             [ffprobe_bin, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", ruta_audio],
             text=True,
+            **subprocess.kwargs_subproceso_oculto(),
         ).strip()
         return float(out)
     except Exception:
@@ -130,6 +132,7 @@ def producir_narracion(texto):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=True,
+            **subprocess.kwargs_subproceso_oculto(),
         )
 
         dur_voz = _duracion_audio(ffprobe_bin, voz_mp3)
@@ -148,6 +151,7 @@ def producir_narracion(texto):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=True,
+            **subprocess.kwargs_subproceso_oculto(),
         )
 
     return {

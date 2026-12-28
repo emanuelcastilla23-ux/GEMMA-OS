@@ -218,7 +218,7 @@ def _publicar_en_chat_avatar(item, num_intervencion):
         tmp = f"{RUTA_COLA_COPILOTO}.tmp.{os.getpid()}.{threading.get_ident()}"
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(msg)
-        os.replace(tmp, RUTA_COLA_COPILOTO)
+        plataforma.reemplazar_atomico(tmp, RUTA_COLA_COPILOTO)
     except Exception:
         pass
 
@@ -772,7 +772,7 @@ def _worker_vivo(especialidad, caso, contexto, modo_fuente):
                                         _fe.write(_q_ext_w)
                                         _fe.flush()
                                         os.fsync(_fe.fileno())
-                                    os.replace(_tmp_ext, _dst_ext)
+                                    plataforma.reemplazar_atomico(_tmp_ext, _dst_ext)
                                     _tmp_ext = ""
                                 except Exception:
                                     pass
@@ -1314,7 +1314,7 @@ def actualizar_word_copiloto(est, abrir=False):
 
     tmp_docx = RUTA_WORD_VIVO + ".tmp.docx"
     doc.save(tmp_docx)
-    os.replace(tmp_docx, RUTA_WORD_VIVO)
+    plataforma.reemplazar_atomico(tmp_docx, RUTA_WORD_VIVO)
 
     if abrir:
         try:
@@ -1615,7 +1615,7 @@ def _procesar_audio_vivo(txt, clave_fuente):
                 tmp = f"{RUTA_COLA_COPILOTO}.tmp.{os.getpid()}.{threading.get_ident()}"
                 with open(tmp, "w", encoding="utf-8") as f:
                     f.write(res_man)
-                os.replace(tmp, RUTA_COLA_COPILOTO)
+                plataforma.reemplazar_atomico(tmp, RUTA_COLA_COPILOTO)
             return
 
     esp = est.get("especialidad") or _detectar_especialidad(txt)

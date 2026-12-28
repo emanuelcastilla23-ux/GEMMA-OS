@@ -260,7 +260,7 @@ def establecer_razonamiento(modo_motor, nivel):
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(perfiles, f, ensure_ascii=False, indent=2)
             f.write("\n")
-        os.replace(tmp, ARCHIVO_RAZONAMIENTO)
+        plataforma.reemplazar_atomico(tmp, ARCHIVO_RAZONAMIENTO)
     except OSError as e:
         raise RuntimeError(f"No se pudo guardar razonamiento: {e}") from e
     finally:
@@ -363,6 +363,7 @@ def _preparar_browser_skill(texto):
         r = subprocess.run(
             [bsk, "status", "--json"], cwd=HOME,
             capture_output=True, text=True, timeout=20,
+            **subprocess.kwargs_subproceso_oculto(),
         )
         if r.returncode != 0:
             detalle = (r.stderr or r.stdout or "").strip()
@@ -547,6 +548,7 @@ def _con_codex(texto, rutas, previo, solo_lectura=False, sandbox_restringido=Fal
             text=True,
             timeout=TIEMPO_MAX,
             cwd=carpeta_trabajo,
+            **subprocess.kwargs_subproceso_oculto(),
         )
         _salida = (_r.stdout or "") + "\n" + (_r.stderr or "")
         if registrar_telemetria and (_r.returncode != 0 or not (_r.stdout or "").strip()):
@@ -619,6 +621,7 @@ def _con_copilot(texto, rutas, previo, solo_lectura=False):
         timeout=TIEMPO_MAX,
         cwd=DIRECTORIO_SOLO_LECTURA if solo_lectura else TRABAJO,
         env=entorno,
+        **subprocess.kwargs_subproceso_oculto(),
     )
 
 
@@ -693,7 +696,7 @@ def modelos_agy(timeout=8):
     if c:
         return c
     try:
-        r = subprocess.run([_agy_bin(), "models"], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([_agy_bin(), "models"], capture_output=True, text=True, timeout=timeout, **subprocess.kwargs_subproceso_oculto())
         lista = parsear_modelos_agy(r.stdout) if r.returncode == 0 else []
     except Exception:
         lista = []
@@ -750,6 +753,7 @@ def _con_antigravity(texto, rutas, previo, solo_lectura=False):
         text=True,
         timeout=TIEMPO_MAX,
         cwd=DIRECTORIO_SOLO_LECTURA if solo_lectura else HOME,
+        **subprocess.kwargs_subproceso_oculto(),
     )
 
 
@@ -784,6 +788,7 @@ def _con_claude(texto, rutas, previo, solo_lectura=False):
             text=True,
             timeout=TIEMPO_MAX,
             cwd=DIRECTORIO_SOLO_LECTURA if solo_lectura else TRABAJO,
+            **subprocess.kwargs_subproceso_oculto(),
         )
     print("[gemma] Claude sin ANTHROPIC_API_KEY ni CLI disponible", file=sys.stderr, flush=True)
     return _resultado("Claude no tiene clave de API configurada (.env) ni sesión de Claude CLI activa.")
@@ -827,6 +832,7 @@ def _con_opencode(texto, rutas, previo, modelo=None, solo_lectura=False, registr
             text=True,
             timeout=TIEMPO_MAX,
             cwd=DIRECTORIO_SOLO_LECTURA if solo_lectura else HOME,
+            **subprocess.kwargs_subproceso_oculto(),
         )
     finally:
         transcurrido = time.monotonic() - inicio
@@ -942,6 +948,7 @@ def _run_terminal(command, workdir=None):
         r = subprocess.run(
             ["bash", "-c", command], cwd=carpeta, env=entorno,
             capture_output=True, text=True, timeout=120,
+            **subprocess.kwargs_subproceso_oculto(),
         )
         salida = (r.stdout or "") + ("\n" + r.stderr if r.stderr else "")
         return "código de salida: " + str(r.returncode) + "\n" + salida[-12000:]
@@ -977,6 +984,7 @@ def _ollama_post(datos, iniciar_si_necesario=True):
             [binario, "serve"], stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True,
+            **subprocess.kwargs_subproceso_oculto(),
         )
         limite = time.time() + 30
         while True:

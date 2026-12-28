@@ -329,7 +329,7 @@ def _guardar_indice_locked(carpeta, data):
             json.dump(data, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, ruta_idx)
+        plataforma.reemplazar_atomico(tmp, ruta_idx)
     except Exception:
         if os.path.exists(tmp):
             try:
@@ -358,7 +358,7 @@ def _escribir_archivo_atomico(carpeta_sub, nombre_archivo, raw_bytes, sha):
             f.write(raw_bytes)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, destino)
+        plataforma.reemplazar_atomico(tmp, destino)
     except Exception:
         if os.path.exists(tmp):
             try:

@@ -22,6 +22,7 @@ from html import unescape
 from urllib.parse import unquote, urljoin, urlparse
 
 import cpnu_cache
+import plataforma
 import resiliencia
 import terminos_rama
 
@@ -437,7 +438,7 @@ def _guardar_binario_atomico(carpeta, nombre, raw_bytes, formato):
             f.write(raw_bytes)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, destino)
+        plataforma.reemplazar_atomico(tmp, destino)
     except Exception:
         if os.path.exists(tmp):
             try:

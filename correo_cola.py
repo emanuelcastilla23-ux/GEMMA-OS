@@ -139,7 +139,8 @@ class ColaCorreos:
 
     @contextmanager
     def _conn(self):
-        c = sqlite3.connect(self.db_path)
+        c = sqlite3.connect(self.db_path, timeout=15.0)
+        c.execute("PRAGMA busy_timeout = 15000")
         c.row_factory = sqlite3.Row
         try:
             with c:

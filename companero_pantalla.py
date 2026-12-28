@@ -1,5 +1,6 @@
 import hashlib, json, os, re, shutil, signal, sys, tempfile, time, unicodedata
 import persistencia_json
+import plataforma
 import subprocess_compat as subprocess
 from datetime import datetime
 
@@ -270,7 +271,7 @@ def _publicar_en_globo_y_voz(texto):
             f.write(texto)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp_cola, RUTA_COLA_GLOBO)
+        plataforma.reemplazar_atomico(tmp_cola, RUTA_COLA_GLOBO)
         tmp_cola = ""
     except Exception as e:
         _log(f"Error escribiendo cola_companero: {e}")

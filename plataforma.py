@@ -226,12 +226,23 @@ def abrir(ruta):
         return False
 
 
+def _escapar_osascript(texto):
+    """Escapa barras invertidas, comillas dobles y saltos de línea para osascript."""
+    return (
+        str(texto or "")
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", " ")
+        .replace("\n", " ")
+    )
+
+
 def notificar(titulo, cuerpo="", urgente=False, app="Asistente"):
     """Notificación de escritorio."""
     try:
         if ES_MAC:
-            texto = cuerpo.replace('"', "'")
-            tit = titulo.replace('"', "'")
+            texto = _escapar_osascript(cuerpo)
+            tit = _escapar_osascript(titulo)
             subprocess.Popen(
                 ["osascript", "-e", 'display notification "%s" with title "%s"' % (texto, tit)],
                 **_SILENCIO
@@ -372,6 +383,113 @@ def bloquear(f, no_bloquear=False, timeout=15.0):
                 raise TimeoutError(f"No se pudo adquirir bloqueo de archivo en {limite:.1f}s") from e
             time.sleep(min(espera, max(0.0, fin - time.monotonic())))
             espera = min(espera * 1.5, 0.25)
+
+
+def proceso_activo(pid, plataforma=None):
+    """True si el proceso con PID dado sigue activo, de forma segura en win32/darwin/linux."""
+    try:
+        pid_int = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid_int <= 0:
+        return False
+    plat = sys.platform if plataforma is None else str(plataforma)
+    if plat.startswith("win"):
+        try:
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            SYNCHRONIZE = 0x00100000
+            STILL_ACTIVE = 259
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, pid_int)
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong(0)
+                if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return int(exit_code.value) == STILL_ACTIVE
+                return kernel32.WaitForSingleObject(handle, 0) == 258
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            try:
+                r = subprocess.run(
+                    ["tasklist", "/FI", f"PID eq {pid_int}", "/NH"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    **subprocess.kwargs_subproceso_oculto(plat),
+                )
+                return str(pid_int) in (r.stdout or "")
+            except Exception:
+                return False
+    try:
+        os.kill(pid_int, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def terminar_proceso(pid_o_proc, forzar=False, plataforma=None):
+    """Termina un proceso o Popen de forma segura en win32/darwin/linux."""
+    if pid_o_proc is None:
+        return False
+    plat = sys.platform if plataforma is None else str(plataforma)
+    es_proc = hasattr(pid_o_proc, "terminate") or hasattr(pid_o_proc, "kill")
+    pid = getattr(pid_o_proc, "pid", pid_o_proc)
+    try:
+        pid_int = int(pid)
+    except (TypeError, ValueError):
+        pid_int = 0
+
+    if plat.startswith("win"):
+        if pid_int > 0:
+            cmd = ["taskkill", "/PID", str(pid_int), "/T"]
+            if forzar:
+                cmd.append("/F")
+            try:
+                r = subprocess.run(
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    **subprocess.kwargs_subproceso_oculto(plat),
+                )
+                if r.returncode == 0:
+                    return True
+            except Exception:
+                pass
+        if es_proc:
+            try:
+                (pid_o_proc.kill if forzar else pid_o_proc.terminate)()
+                return True
+            except Exception:
+                return False
+        return False
+
+    import signal as _signal
+    sig = _signal.SIGKILL if forzar else _signal.SIGTERM
+    if es_proc:
+        try:
+            pid_o_proc.send_signal(sig)
+            return True
+        except Exception:
+            try:
+                (pid_o_proc.kill if forzar else pid_o_proc.terminate)()
+                return True
+            except Exception:
+                return False
+    if pid_int <= 0:
+        return False
+    try:
+        os.kill(pid_int, sig)
+        return True
+    except OSError:
+        return False
 
 
 def desbloquear(f):

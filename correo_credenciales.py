@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import plataforma
 import tempfile
 import time
 import contextlib
@@ -159,7 +160,7 @@ class AlmacenCuentas:
                 json.dump(datos, f, ensure_ascii=False, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, self.ruta)
+            plataforma.reemplazar_atomico(tmp, self.ruta)
         finally:
             try:
                 os.unlink(tmp)

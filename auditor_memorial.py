@@ -80,7 +80,7 @@ def _extraer_texto_docx(ruta):
 def _extraer_texto_pdf(ruta):
     if shutil.which("pdftotext"):
         try:
-            out = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], stderr=subprocess.DEVNULL, timeout=15)
+            out = subprocess.check_output(["pdftotext", "-layout", ruta, "-"], stderr=subprocess.DEVNULL, timeout=15, **subprocess.kwargs_subproceso_oculto())
             txt = out.decode("utf-8", "ignore")
             if txt.strip():
                 return txt
@@ -107,7 +107,7 @@ def _leer_documento(ruta):
 def _ventana_activa():
     for cmd in (["xdotool", "getactivewindow", "getwindowname"], ["kdotool", "getactivewindow", "getwindowname"]):
         try:
-            return subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=2).decode("utf-8", "ignore").strip()
+            return subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=2, **subprocess.kwargs_subproceso_oculto()).decode("utf-8", "ignore").strip()
         except Exception:
             continue
     return ""

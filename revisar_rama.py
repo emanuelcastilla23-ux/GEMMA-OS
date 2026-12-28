@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from html import unescape
 from urllib.parse import quote, urlencode, urljoin
 
-if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtCore import QEventLoop, QObject, QTimer, QUrl, Signal
@@ -4230,7 +4230,7 @@ def _guardar_pdf_ocr_pendiente(raw_pdf):
             tmp = f"{destino}.tmp.{os.getpid()}"
             with open(tmp, "wb") as f_out:
                 f_out.write(datos)
-            os.replace(tmp, destino)
+            plataforma.reemplazar_atomico(tmp, destino)
             tmp = ""
         _podar_ocr_pendientes(carpeta, proteger=destino)
         return destino

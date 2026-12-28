@@ -8,7 +8,7 @@ import terminos_rama
 import base64, json, os, re, sys, tempfile, unicodedata
 from datetime import datetime, timedelta
 
-if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtCore import QEventLoop, QTimer, QUrl
@@ -260,7 +260,7 @@ def guardar_pdf_atomico(ruta_dest, raw_bytes):
         valido_arch, motivo_arch = validar_archivo_pdf(tmp_path)
         if not valido_arch:
             return False, motivo_arch
-        os.replace(tmp_path, ruta_abs)
+        plataforma.reemplazar_atomico(tmp_path, ruta_abs)
         tmp_path = None
         return True, ""
     except OSError as exc:
@@ -283,7 +283,7 @@ def promover_tmp_pdf_atomico(tmp_path, ruta_dest):
         if not valido_pdf:
             return False, motivo_pdf
         os.makedirs(os.path.dirname(ruta_abs) or ".", exist_ok=True)
-        os.replace(tmp_path, ruta_abs)
+        plataforma.reemplazar_atomico(tmp_path, ruta_abs)
         tmp_path = None
         return True, ""
     except OSError as exc:

@@ -214,12 +214,14 @@ def preparar_voz(texto):
         subprocess.run(
             cmd_tts + ["--voice", VOZ, "--text", limpio, "--write-media", mp3],
             check=True, capture_output=True, timeout=60,
+            **subprocess.kwargs_subproceso_oculto(),
         )
         ms = max(1200, len(limpio) * 58)
         if _shutil.which("ffprobe"):
             d = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp3],
                 capture_output=True, text=True, timeout=10,
+                **subprocess.kwargs_subproceso_oculto(),
             )
             if d.returncode == 0 and d.stdout.strip():
                 ms = int(float(d.stdout.strip()) * 1000)
@@ -235,11 +237,13 @@ def _reproducir_original(mp3):
             AUDIO["p"] = subprocess.Popen(
                 ["mpv", "--no-video", "--really-quiet", mp3],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                **subprocess.kwargs_subproceso_oculto(),
             )
         elif _shutil.which("ffplay"):
             AUDIO["p"] = subprocess.Popen(
                 ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", mp3],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                **subprocess.kwargs_subproceso_oculto(),
             )
         else:
             AUDIO["p"] = plataforma.reproducir(mp3)
@@ -594,7 +598,7 @@ def programar_limite(p):
     def detener():
         if ESCUCHA["p"] is p and p.poll() is None:
             decir_sin_voz("Llegué al límite de 1 hora de escucha. Detengo y termino de transcribir...")
-            p.send_signal(signal.SIGTERM)
+            plataforma.terminar_proceso(p)
 
     def avisar_pronto():
         if ESCUCHA["p"] is p and p.poll() is None:
@@ -611,7 +615,7 @@ def programar_limite(p):
 def alternar_escucha(modo):
     p = ESCUCHA["p"]
     if p is not None and p.poll() is None:
-        p.send_signal(signal.SIGTERM)
+        plataforma.terminar_proceso(p)
         decir_sin_voz("Deteniendo y terminando de transcribir...")
         return
     if modo not in ("mic", "conversar", "sistema", "ambos"):
@@ -628,6 +632,7 @@ def alternar_escucha(modo):
             stderr=log,
             text=True,
             cwd=BASE,
+            **subprocess.kwargs_subproceso_oculto(),
         )
     except Exception as e:
         decir_sin_voz("No pude iniciar la escucha: " + str(e))
@@ -643,7 +648,7 @@ def alternar_escucha(modo):
 def cerrar_escucha():
     p = ESCUCHA["p"]
     if p is not None and p.poll() is None:
-        p.send_signal(signal.SIGTERM)
+        plataforma.terminar_proceso(p)
 
 
 def cambiar_motor():
@@ -1499,8 +1504,7 @@ def main():
             if os.path.exists(_pid_cop):
                 try:
                     with open(_pid_cop, encoding="utf-8") as _fpid:
-                        os.kill(int(_fpid.read().strip()), 0)
-                    _vivo_ok = True
+                        _vivo_ok = plataforma.proceso_activo(int(_fpid.read().strip()))
                 except Exception:
                     pass
             if not _vivo_ok:
@@ -1522,6 +1526,7 @@ def main():
                     stdout=open(os.path.join(BASE, "copiloto_vivo.log"), "a", encoding="utf-8"),
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
+                    **subprocess.kwargs_subproceso_oculto(),
                 )
     except Exception:
         pass
@@ -1534,7 +1539,7 @@ def main():
             _log_vig = os.path.join(BASE, "vigia_ajedrez.log")
             try:
                 if os.path.isfile(_log_vig) and os.path.getsize(_log_vig) > 2 * 1024 * 1024:
-                    os.replace(_log_vig, _log_vig + ".1")
+                    plataforma.reemplazar_atomico(_log_vig, _log_vig + ".1")
             except OSError:
                 pass
             subprocess.Popen(
@@ -1543,6 +1548,7 @@ def main():
                 stdout=open(_log_vig, "a", encoding="utf-8"),
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                **subprocess.kwargs_subproceso_oculto(),
             )
     except Exception as _e:
         print("[vigia ajedrez] " + str(_e), flush=True)

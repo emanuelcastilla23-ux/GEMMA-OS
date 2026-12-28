@@ -185,6 +185,7 @@ def _pdf_a_data_url(ruta):
                      "-singlefile", ruta, base],
                     capture_output=True,
                     timeout=30,
+                    **subprocess.kwargs_subproceso_oculto(),
                 )
                 with open(base + ".png", "rb") as f:
                     return "data:image/png;base64," + base64.b64encode(f.read()).decode()
@@ -353,6 +354,7 @@ def _idioma_ocr():
             text=True,
             timeout=10,
             env=_entorno_tesseract(bin_tess),
+            **subprocess.kwargs_subproceso_oculto(),
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -378,6 +380,7 @@ def _ocr_imagen(ruta):
             text=True,
             timeout=30,
             env=_entorno_tesseract(bin_tess),
+            **subprocess.kwargs_subproceso_oculto(),
         )
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -420,6 +423,7 @@ def _ocr_pdf(ruta):
                 capture_output=True,
                 text=True,
                 timeout=15,
+                **subprocess.kwargs_subproceso_oculto(),
             )
             coincidencia = re.search(r"^Pages:\s*(\d+)\s*$", info.stdout or "", re.M)
             total = int(coincidencia.group(1)) if coincidencia else None
@@ -441,6 +445,7 @@ def _ocr_pdf(ruta):
                         ],
                         capture_output=True,
                         timeout=30,
+                        **subprocess.kwargs_subproceso_oculto(),
                     )
                     if render.returncode != 0:
                         continue
@@ -493,6 +498,7 @@ def pdf_a_imagenes(ruta, directorio, max_paginas=MAX_PAGINAS_OCR):
             capture_output=True,
             text=True,
             timeout=15,
+            **subprocess.kwargs_subproceso_oculto(),
         )
         coincidencia = re.search(r"^Pages:\s*(\d+)\s*$", info.stdout or "", re.M)
         total = int(coincidencia.group(1)) if coincidencia else None
@@ -509,6 +515,7 @@ def pdf_a_imagenes(ruta, directorio, max_paginas=MAX_PAGINAS_OCR):
             ],
             capture_output=True,
             timeout=max(30, limite * 3),
+            **subprocess.kwargs_subproceso_oculto(),
         )
     except (OSError, subprocess.SubprocessError):
         return [], "No pude convertir el PDF escaneado a imágenes."
@@ -535,6 +542,7 @@ def texto_pdf(ruta):
                 capture_output=True,
                 text=True,
                 timeout=60,
+                **subprocess.kwargs_subproceso_oculto(),
             )
             texto = r.stdout if r.returncode == 0 else ""
         except (OSError, subprocess.SubprocessError):
