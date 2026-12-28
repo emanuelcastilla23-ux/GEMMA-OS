@@ -61,7 +61,7 @@ echo fin correcto >> "%LOG%"
 echo.
 choice /c SN /n /m "  ¿Abrir GEMMA OS ahora? (S/N): "
 if errorlevel 2 goto fin
-start "" wscript.exe "%RAIZ%\instalador\lanzar_gemma.vbs"
+start "" /D "%RAIZ%" "%RAIZ%\.venv\Scripts\pythonw.exe" -X utf8 "%RAIZ%\lanzar.pyw"
 :fin
 endlocal
 exit /b 0

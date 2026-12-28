@@ -116,14 +116,19 @@ if (-not $SoloAgentes) {
         Say '    Aviso: fallo no crítico al verificar Tesseract OCR (ver instalacion.log).'
     }
 
-    # ---------- 3. Acceso directo (con el icono propio)
-    Say '[4/4] Acceso directo en el escritorio...'
-    $s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop') + '\GEMMA OS.lnk')
-    $s.TargetPath = Join-Path $Raiz '.venv\Scripts\pythonw.exe'
-    $s.Arguments = '-X utf8 lanzar.pyw'
-    $s.WorkingDirectory = $Raiz
-    $s.IconLocation = Join-Path $Raiz 'assets\gemma_os.ico'
-    $s.Save()
+    # ---------- 3. Acceso directo (fuente única: instalador/crear_accesos.ps1)
+    Say '[4/4] Acceso directo en el escritorio y menú inicio...'
+    $ScriptAccesos = Join-Path $Raiz 'instalador\crear_accesos.ps1'
+    if (Test-Path -LiteralPath $ScriptAccesos) {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $ScriptAccesos *>> $Log
+        if ($LASTEXITCODE -ne 0) {
+            "aviso accesos: crear_accesos.ps1 devolvio codigo $LASTEXITCODE" | Out-File $Log -Append -Encoding utf8
+            Say '    Aviso: no se pudo crear/reparar el acceso directo (ver instalacion.log).'
+        }
+    } else {
+        "aviso accesos: no se encontro $ScriptAccesos" | Out-File $Log -Append -Encoding utf8
+        Say '    Aviso: no se encontro instalador\crear_accesos.ps1 (ver instalacion.log).'
+    }
 }
 
 # ---------- 4. Agentes de terminal (opcional; un fallo no detiene nada)

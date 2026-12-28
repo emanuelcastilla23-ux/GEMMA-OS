@@ -387,6 +387,45 @@ def _verificar_permisos_escritura(raiz: Path) -> tuple[bool, str]:
         return False, f"Sin permisos de escritura en {raiz}: {exc}"
 
 
+def _construir_comando_reparar_accesos(raiz=None) -> list[str] | None:
+    """Construye el comando PowerShell seguro para reparar accesos directos en Windows."""
+    base = Path(raiz).resolve() if raiz else RAIZ
+    script = base / "instalador" / "crear_accesos.ps1"
+    if not script.is_file():
+        return None
+    return [
+        "powershell",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        str(script),
+    ]
+
+
+def reparar_accesos_windows(raiz=None) -> bool:
+    """Repara silenciosamente y sin bloquear los accesos directos GEMMA OS.lnk en Windows."""
+    if sys.platform != "win32":
+        return False
+    cmd = _construir_comando_reparar_accesos(raiz)
+    if not cmd:
+        return False
+    base = Path(raiz).resolve() if raiz else RAIZ
+    kwargs = {
+        "cwd": str(base),
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "stdin": subprocess.DEVNULL,
+        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+    }
+    try:
+        subprocess.Popen(cmd, **kwargs)
+        return True
+    except Exception as exc:
+        _registrar_advertencia(f"No se pudo iniciar la reparación de accesos directos: {exc}")
+        return False
+
+
 def _actualizar_manifiesto_post_install(raiz: Path, nueva_ver: str) -> list[str]:
     """Regenera sistema_manifiesto.json con la nueva versión y firmas de módulos actualizadas."""
     advertencias: list[str] = []
@@ -843,6 +882,8 @@ def aplicar_actualizacion_en_sitio(
     global __version__
     __version__ = nueva_ver
     advertencias.extend(_actualizar_manifiesto_post_install(base, nueva_ver) or [])
+    if sys.platform == "win32":
+        reparar_accesos_windows(base)
     try:
         sha_nuevo = ""
         if (base / ".git").exists() and shutil.which("git"):
