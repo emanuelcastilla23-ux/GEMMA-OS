@@ -2,8 +2,8 @@
   "use strict";
 
   const REPO_SLUG = "emanuelcastilla23-ux/GEMMA-OS";
-  const DEFAULT_VERSION = "1.3.4";
-  // Notas v1.3.4: compatibilidad reforzada en Windows (OCR con detección automática de Tesseract y respaldo PyMuPDF sin Poppler, guardado atómico tolerante a bloqueos, avisos claros cuando falta OCR en lugar de error del portal y detección automática de parches dentro de 1.3.4). Rama Judicial: consulta integrada de últimas actuaciones en CPNU, cobertura retrospectiva en vacancia judicial y actualización en vivo desde el botón Consultar.
+  const DEFAULT_VERSION = "1.3.5";
+  // Notas v1.3.5: Mapa Procesal interactivo cronológico y grafo estilo Obsidian con notas locales en la carpeta del caso, auto-ingesta de Estados/Traslados/CPNU/Términos/PDFs, descarga corregida de providencias con radicado corto y URLs Liferay, y motor judicial estabilizado para Windows y macOS.
   const GITHUB_API_HEADERS = {
     Accept: "application/vnd.github+json"
   };

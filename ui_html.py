@@ -53,6 +53,10 @@ class _Aviso(QObject):
     listo = Signal(str, str)
 
 
+class _SenalMapaProcesal(QObject):
+    refresco_listo = Signal(object)
+
+
 def _fecha_es(iso):
     m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(iso or ""))
     if not m or not 1 <= int(m.group(2)) <= 12:
@@ -1180,6 +1184,19 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         else:
             self._cola_js.append(codigo)
 
+    def _js_mapa_procesal(self, metodo, *args):
+        if not self._web_ok:
+            return
+        codigo = "if(window.MapaProcesal&&window.MapaProcesal.%s)window.MapaProcesal.%s(%s);" % (
+            metodo,
+            metodo,
+            ",".join(json.dumps(a, ensure_ascii=False) for a in args),
+        )
+        if self._web_listo:
+            self._pagina.runJavaScript(codigo)
+        else:
+            self._cola_js.append(codigo)
+
     def _js_estado(self, funcion, *args):
         """Como _js, pero omite el envío si el estado no cambió (se sincroniza cada segundo)."""
         if not self._web_ok:
@@ -1439,6 +1456,14 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._instalar_actualizacion()
             elif accion == "update_later":
                 self._posponer_actualizacion()
+            elif accion == "mapa_procesal_cargar":
+                self._mapa_procesal_cargar(d)
+            elif accion == "mapa_procesal_guardar":
+                self._mapa_procesal_guardar(d)
+            elif accion == "mapa_procesal_refrescar_rama":
+                self._mapa_procesal_refrescar_rama(d)
+            elif accion == "mapa_procesal_abrir_pdf":
+                self._mapa_procesal_abrir_pdf(d)
         except Exception as error:
             print("[ui_html] error en '%s': %s" % (accion, error), flush=True)
             self._js("toast", "No pude completar la acción (%s)" % accion, "accent")
@@ -1774,6 +1799,103 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             if hasattr(self, "_resumen"):
                 self._resumen()
         return quitadas
+
+    # ------------------------------------------------------------------ mapa procesal
+    def _mapa_procesal_cargar(self, d):
+        import mapa_procesal as _mp
+
+        rad = str((d or {}).get("rad", "")).strip()
+        if rad and bool((d or {}).get("marcar_vista")):
+            self._marcar_novedad_vista(rad)
+        datos = _mp.cargar_mapa_procesal(rad, ui_en_curso=self._revision_en_curso())
+        self._js_mapa_procesal("recibirDatos", datos)
+
+    def _mapa_procesal_guardar(self, d):
+        import mapa_procesal as _mp
+
+        rad = str((d or {}).get("rad", "")).strip()
+        payload = (d or {}).get("datos")
+        if payload is None:
+            payload = (d or {}).get("payload")
+        if payload is None:
+            payload = d if isinstance(d, dict) else {}
+        res = _mp.guardar_mapa_procesal(rad, payload)
+        self._js_mapa_procesal("recibirGuardado", res)
+
+    def _mapa_procesal_refrescar_rama(self, d):
+        import threading
+        import mapa_procesal as _mp
+
+        rad = str((d or {}).get("rad", "")).strip()
+        if _mp.vigilancia_activa(ui_en_curso=self._revision_en_curso()):
+            self._js_mapa_procesal(
+                "recibirRefresco",
+                {
+                    "estado": "en_cola_vigilancia",
+                    "vigilancia_en_curso": True,
+                    "radicado": _mp._digitos(rad),
+                },
+            )
+            return
+
+        en_curso = getattr(self, "_mapa_procesal_refrescando", None)
+        if en_curso is None:
+            en_curso = set()
+            self._mapa_procesal_refrescando = en_curso
+        rad_dig = _mp._digitos(rad)
+        if not rad_dig:
+            self._js_mapa_procesal(
+                "recibirRefresco",
+                {
+                    "ok": False,
+                    "estado": "error",
+                    "vigilancia_en_curso": False,
+                    "radicado": "",
+                    "error": "Radicado inválido.",
+                },
+            )
+            return
+        if rad_dig in en_curso:
+            return
+        en_curso.add(rad_dig)
+
+        if not hasattr(self, "_mapa_procesal_senal"):
+            self._mapa_procesal_senal = _SenalMapaProcesal(self)
+            self._mapa_procesal_senal.refresco_listo.connect(self._mapa_procesal_refresco_fin)
+        senal = self._mapa_procesal_senal
+
+        def _worker():
+            try:
+                res = _mp.refrescar_radicado_puntual(rad_dig, ui_en_curso=False)
+            except Exception as exc:
+                res = {
+                    "ok": False,
+                    "estado": "error",
+                    "vigilancia_en_curso": False,
+                    "radicado": rad_dig,
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "mapa": _mp.cargar_mapa_procesal(rad_dig, ui_en_curso=False),
+                }
+            senal.refresco_listo.emit(res)
+
+        threading.Thread(target=_worker, daemon=True, name=f"mapa_refresco_{rad_dig[-6:]}").start()
+
+    def _mapa_procesal_refresco_fin(self, res):
+        en_curso = getattr(self, "_mapa_procesal_refrescando", None)
+        if isinstance(en_curso, set) and isinstance(res, dict):
+            en_curso.discard(str(res.get("radicado") or ""))
+        self._js_mapa_procesal("recibirRefresco", res)
+
+    def _mapa_procesal_abrir_pdf(self, d):
+        import mapa_procesal as _mp
+
+        rad = str((d or {}).get("rad", "")).strip()
+        ruta_sol = str((d or {}).get("ruta", "")).strip()
+        ruta_segura = _mp.resolver_pdf_seguro(rad, ruta_sol)
+        if ruta_segura:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(ruta_segura))
+        else:
+            self._js("toast", "Archivo PDF no disponible o fuera de la carpeta del caso.", "accent")
 
     VIGILANCIA_MAX_PARED_S = 900.0
     VIGILANCIA_WATCHDOG_MS = 5000
