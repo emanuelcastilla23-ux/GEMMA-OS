@@ -67,12 +67,13 @@ def _fecha_iso_valida(fecha_iso):
         return None
 
 
-def _novedad_en_rango(fecha_iso, hoy=None):
-    fecha = _fecha_iso_valida(fecha_iso)
-    if fecha is None:
-        return False
-    diferencia = ((hoy or datetime.now().date()) - fecha).days
-    return 0 <= diferencia <= 3
+def cargar_novedades_pendientes_ui(ruta_estado=None):
+    """Lee la lista única novedades_pendientes desde estado_vigilancia.json (fuente 1C)."""
+    try:
+        import vigilancia_rama as _vr
+        return _vr.obtener_novedades_pendientes(ruta_estado=ruta_estado)
+    except Exception:
+        return []
 
 
 _CAMPOS_VERIF_PUBLICACION = ("fase", "despacho_confirmado", "radicado_completo", "verificado_en")
@@ -168,7 +169,7 @@ def _resumen_rama_proceso(proceso):
             "tipoActuacion": "actuacion",
             "estadoActuacion": "cpnu",
             "fuente": "CPNU",
-            "conNovedad": _novedad_en_rango(cpnu_fecha) if cpnu_fecha_val else False,
+            "conNovedad": False,
             "etiquetaEstado": f"CPNU · {fecha_cpnu_txt}" if fecha_cpnu_txt else "CPNU",
             "numeroEstado": "",
             "fechaDetectada": str(ult_cpnu.get("fecha_consulta") or "").strip()[:10],
@@ -222,7 +223,7 @@ def _resumen_rama_proceso(proceso):
             "tipoActuacion": "publicacion" if es_pub else "actuacion",
             "estadoActuacion": "consulta_actual",
             "fuente": "Publicaciones",
-            "conNovedad": (not es_pub) and _novedad_en_rango(fecha),
+            "conNovedad": False,
             "etiquetaEstado": "Publicación" if es_pub else "Última actuación",
             "numeroEstado": numero_estado,
             "fechaDetectada": fecha_det if _fecha_iso_valida(fecha_det) else "",
@@ -289,7 +290,8 @@ def _resumen_rama_proceso(proceso):
             or "Proceso privado en CPNU (actuaciones restringidas; vigilancia vía Publicaciones Procesales)"
         )
         return {
-            "actuacion": nota_priv,
+            "actuacion": "No hay actuaciones registradas",
+            "cpnuNota": nota_priv,
             "fechaISO": "",
             "fecha": "",
             "tipoActuacion": "ninguna",
@@ -375,7 +377,6 @@ def _formatear_publicacion_ui(resumen_rama):
     resumen["etiquetaEstado"] = etiqueta
     resumen["fechaISO"] = fecha_iso if fecha_valida else ""
     resumen["fecha"] = _fecha_es(fecha_iso) if fecha_valida else ""
-    resumen["conNovedad"] = False
     return resumen
 
 
@@ -803,11 +804,15 @@ def obtener_revisiones_recientes(ruta_bitacora=None, limite=5):
                     no_conf = _extraer_int_msg(mensaje, "no_confirmadas")
                 if not no_conf:
                     no_conf = int(ctx.get("errores_portal", 0) or 0) + int(ctx.get("reintentos_pendientes", 0) or 0)
-                parciales = int(ctx.get("revisiones_parciales", _extraer_int_msg(mensaje, "parciales")) or 0)
+                parciales = int(ctx.get("parciales", ctx.get("revisiones_parciales", _extraer_int_msg(mensaje, "parciales"))) or 0)
                 activos = int(activos or 0)
                 novedades = int(novedades or 0)
                 no_conf = int(no_conf or 0)
-                verificados = max(0, activos - no_conf) if activos > 0 else 0
+                if ctx.get("completos") is not None:
+                    completos = max(0, int(ctx.get("completos") or 0))
+                else:
+                    completos = max(0, activos - no_conf - parciales) if activos > 0 else 0
+                verificados = completos
 
                 crudo_estado = (
                     f"{ctx.get('causa_real') or ''} {ctx.get('detalle_error') or ''} {ctx.get('error') or ''} {mensaje}"
@@ -816,15 +821,26 @@ def obtener_revisiones_recientes(ruta_bitacora=None, limite=5):
                     k in crudo_estado
                     for k in ("ocr pendiente", "tesseract", "pdf escaneado", "sin motor ocr", "motor ocr", "sin ocr")
                 )
+                es_presupuesto_local = (
+                    bool(ctx.get("presupuesto_agotado"))
+                    or str(ctx.get("motivo_ciclo") or "").strip().lower() == "presupuesto_agotado"
+                    or any(
+                        k in crudo_estado
+                        for k in (
+                            "presupuesto_agotado", "límite de tiempo local", "limite de tiempo local",
+                            "cuota local", "leyendo pdfs", "leyendo pdf",
+                        )
+                    )
+                )
                 estado_raw = str(ctx.get("estado_revision") or "").strip().lower()
                 if estado_raw in ("ok", "novedades", "parcial", "error_externo", "cancelada"):
-                    if estado_raw == "error_externo" and es_ocr_parcial and (parciales > 0 or no_conf == 0):
+                    if estado_raw == "error_externo" and (es_ocr_parcial or es_presupuesto_local) and (parciales > 0 or no_conf == 0):
                         estado = "parcial"
                     else:
                         estado = estado_raw
                 elif "cancelad" in mensaje.lower():
                     estado = "cancelada"
-                elif es_ocr_parcial and (parciales > 0 or no_conf < activos or activos == 0):
+                elif (es_ocr_parcial or es_presupuesto_local) and (parciales > 0 or no_conf < activos or activos == 0):
                     estado = "parcial"
                 elif nivel == "ERROR" or (ctx.get("revisar_ok") is False and activos > 0 and no_conf >= activos):
                     estado = "error_externo"
@@ -864,9 +880,12 @@ def obtener_revisiones_recientes(ruta_bitacora=None, limite=5):
                     "fecha": _formatear_fecha_bitacora(ts_raw),
                     "estado": estado,
                     "verificados": verificados,
+                    "completos": completos,
+                    "parciales": parciales,
                     "activos": activos,
                     "no_confirmadas": no_conf,
                     "novedades": novedades,
+                    "causa_real": str(ctx.get("causa_real") or "").strip(),
                     "explicacion": expl,
                 }))
     except OSError:
@@ -1377,7 +1396,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 import terminos_rama
                 terminos_rama.cambiar_estado_termino(d.get("id"), d.get("estado"))
                 self._listar_terminos_ui()
-                self._cargar_novedades()
+            elif accion == "marcar_novedad_vista":
+                self._marcar_novedad_vista(str(d.get("rad", "")), str(d.get("clave", "")))
             elif accion == "terminos_eliminar":
                 import terminos_rama
                 terminos_rama.eliminar_termino(d.get("id"))
@@ -1493,9 +1513,18 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             vr = None
         self._rad_original = {}
         salida = []
-        from datetime import date, datetime, timedelta
-        nov = self._cargar_novedades()
-        hace_24h = (datetime.now() - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
+        from datetime import datetime
+        novedades_pend = cargar_novedades_pendientes_ui()
+        nov_por_rad = {}
+        for item_n in novedades_pend:
+            if not isinstance(item_n, dict):
+                continue
+            r_raw = str(item_n.get("radicado") or "").strip()
+            r_dig = re.sub(r"\D", "", r_raw) or r_raw
+            if r_raw and r_raw not in nov_por_rad:
+                nov_por_rad[r_raw] = item_n
+            if r_dig and r_dig not in nov_por_rad:
+                nov_por_rad[r_dig] = item_n
         import casos as _c
         _prox = {}
         _sem_por_rad = {}
@@ -1560,6 +1589,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 _sem_etq = str(_sem_proc.get("etiqueta") or "").strip().lower()
                 if _sem_etq and _alerta_txt.strip().lower().startswith(_sem_etq):
                     _alerta_txt = ""
+            nov_pend_proc = nov_por_rad.get(digitos) or nov_por_rad.get(clave_rad) or nov_por_rad.get(crudo)
             salida.append({
                 "radicado": clave_rad,
                 "activo": bool(p.get("activo", True)),
@@ -1570,10 +1600,12 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 "tipoActuacion": resumen_rama["tipoActuacion"],
                 "estadoActuacion": resumen_rama["estadoActuacion"],
                 "etiquetaEstado": resumen_rama["etiquetaEstado"],
+                "cpnuNota": str(resumen_rama.get("cpnuNota") or ""),
                 "fuenteActuacion": resumen_rama.get("fuente", ""),
                 "fecha": _fecha_es(fecha),
                 "fechaISO": fecha[:10] if _fecha_iso_valida(fecha) else "",
-                "conNovedad": bool(resumen_rama["conNovedad"]) and resumen_rama["tipoActuacion"] == "actuacion",
+                "conNovedad": bool(nov_pend_proc),
+                "novedadPendiente": nov_pend_proc,
                 "prioridad": _c.get_meta(digitos)["prioridad"],
                 "proximo": _prox.get(digitos, ""),
                 "semaforo": _sem_proc,
@@ -1729,16 +1761,19 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             if modo != "auto" and hasattr(self, "_js"):
                 self._js("toast", "No se pudo completar el reproceso OCR.", "danger")
 
-    def _cargar_novedades(self):
-        import persistencia_json
-        datos, ok = persistencia_json.leer_json_seguro(
-            os.path.join(BASE, "novedades_ui.json"),
-            dict,
-            tipo_esperado=dict,
-            respaldar_corrupto=True,
-            usar_lock=True,
-        )
-        return datos if ok and isinstance(datos, dict) else {}
+    def _marcar_novedad_vista(self, radicado, clave=""):
+        """Limpia la novedad pendiente del proceso en la fuente única (1C) y refresca la UI."""
+        try:
+            import vigilancia_rama as _vr
+            quitadas = _vr.marcar_novedad_vista(radicado, clave=clave)
+        except Exception:
+            quitadas = 0
+        if quitadas > 0:
+            if hasattr(self, "_js") and hasattr(self, "_lista_procesos"):
+                self._js("procesos", self._lista_procesos())
+            if hasattr(self, "_resumen"):
+                self._resumen()
+        return quitadas
 
     VIGILANCIA_MAX_PARED_S = 900.0
     VIGILANCIA_WATCHDOG_MS = 5000
@@ -2032,28 +2067,10 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                     self._js("revision_terminada", False)
                 self._notificar_escritorio_async("Rama Judicial", msg_ok)
             return
-        ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        claves_nov = [re.sub(r"\D", "", str(h.get("radicado", ""))) for h in hallazgos]
-        try:
-            import persistencia_json
-
-            def _mutar_nov(nov):
-                for clave in claves_nov:
-                    nov[clave] = ahora
-
-            persistencia_json.actualizar_json_atomico(
-                os.path.join(BASE, "novedades_ui.json"),
-                _mutar_nov,
-                dict,
-                tipo_esperado=dict,
-                respaldar_corrupto=True,
-                indent=2,
-                ensure_ascii=False,
-            )
-        except Exception:
-            pass
         self._js("revision_en_curso", False)
         self._js("procesos", self._lista_procesos())
+        if hasattr(self, "_resumen"):
+            self._resumen()
         self._js("toast", "Novedad: %s" % hallazgos[0].get("nombre", "proceso"), "active")
         if callable(getattr(self, "_notificar_sonido_revision", None)):
             self._notificar_sonido_revision(True)
@@ -2112,6 +2129,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             return
 
         crudo = self._rad_original.get(digitos, digitos)
+        self._marcar_novedad_vista(crudo or digitos)
         self.append_assistant(
             "Descargando la providencia de la última actuación de %s... (puede tardar unos minutos)" % crudo,
             source="Rama Judicial",
@@ -2309,6 +2327,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             self._js("casoDatos", payload)
 
         if accion == "caso_get":
+            if rad:
+                self._marcar_novedad_vista(rad)
             _enviar_caso()
         elif accion == "caso_set":
             c.set_meta(rad, **(d.get("campos") or {}))
@@ -2431,6 +2451,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
 
     def consultar_rama(self, rad):
         import gestion_radicados as g
+        self._marcar_novedad_vista(rad)
         nombre = ""
         for p in g.cargar_db().get("procesos", []):
             if re.sub(r"\D", "", str(p.get("radicado", ""))) == rad:
@@ -2441,9 +2462,12 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         from datetime import date, datetime
         import gestion_radicados as g
 
+        novedades_pend = cargar_novedades_pendientes_ui()
         out = {
-            "portal_ok": 0, "portal_total": 0, "revision": "", "c7": 0, "c14": 0,
+            "portal_ok": 0, "portal_total": 0, "portal_parciales": 0, "revision": "", "c7": 0, "c14": 0,
             "motor": {}, "semaforo_terminos": {}, "alertas_terminos": [], "revisiones_recientes": [],
+            "novedades_pendientes": novedades_pend,
+            "novedades_pendientes_count": len(novedades_pend),
         }
         try:
             out["revisiones_recientes"] = obtener_revisiones_recientes(limite=5)
@@ -2462,12 +2486,18 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         try:
             ps = [p for p in g.cargar_db().get("procesos", []) if p.get("activo", True) is not False]
             out["portal_total"] = len(ps)
+            out["portal_parciales"] = sum(
+                1 for p in ps
+                if str(p.get("estado_consulta", "")).strip().lower() == "revision_parcial"
+                or bool(p.get("pdfs_ocr_pendientes"))
+            )
             out["portal_ok"] = sum(
                 1 for p in ps
                 if (
                     str(p.get("estado_consulta", "")).strip().lower().startswith("ok")
                     or str(p.get("estado_consulta", "")).strip().lower() == "posible_coincidencia"
                 )
+                and not bool(p.get("pdfs_ocr_pendientes"))
             )
             rev_est = ""
             ruta_est = os.path.join(BASE, "estado_vigilancia.json")
