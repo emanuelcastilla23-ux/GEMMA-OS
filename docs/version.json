@@ -1,4 +1,4 @@
 {
-  "version": "1.3.5",
-  "notas": "Versión estable 1.3.5: Mapa Procesal interactivo cronológico y grafo estilo Obsidian con notas locales en la carpeta del caso, auto-ingesta de Estados, Traslados, CPNU, Términos y PDFs, descarga corregida de providencias con radicado corto y URLs Liferay, y motor judicial estabilizado para Windows y macOS."
+  "version": "1.3.5.1",
+  "notas": "Parche de estabilidad 1.3.5.1: descarga de providencias con capas resilientes, presupuesto de 85s y triple blindaje; sobre base 1.3.5 con Mapa Procesal interactivo cronológico y grafo estilo Obsidian, auto-ingesta de Estados/Traslados/CPNU/Términos/PDFs y motor judicial estabilizado para Windows y macOS."
 }

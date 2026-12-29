@@ -2,8 +2,8 @@
   "use strict";
 
   const REPO_SLUG = "emanuelcastilla23-ux/GEMMA-OS";
-  const DEFAULT_VERSION = "1.3.5";
-  // Notas v1.3.5: Mapa Procesal interactivo cronológico y grafo estilo Obsidian con notas locales en la carpeta del caso, auto-ingesta de Estados/Traslados/CPNU/Términos/PDFs, descarga corregida de providencias con radicado corto y URLs Liferay, y motor judicial estabilizado para Windows y macOS.
+  const DEFAULT_VERSION = "1.3.5.1";
+  // Notas v1.3.5.1: Parche de estabilidad en descarga de providencias (capas resilientes, presupuesto de 85s y triple blindaje), sobre base 1.3.5 con Mapa Procesal interactivo, auto-ingesta y motor judicial estabilizado para Windows y macOS.
   const GITHUB_API_HEADERS = {
     Accept: "application/vnd.github+json"
   };
@@ -754,7 +754,7 @@ return {
   function cleanVersion(raw) {
     if (typeof raw !== "string") return "";
     const trimmed = raw.trim().replace(/^v+/i, "");
-    return /^\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$/.test(trimmed) ? trimmed : "";
+    return /^\d+\.\d+(?:\.\d+)*(?:[-+][\w.-]+)?$/.test(trimmed) ? trimmed : "";
   }
 
   function compareVersions(a, b) {
