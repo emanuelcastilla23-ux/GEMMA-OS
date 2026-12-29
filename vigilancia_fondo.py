@@ -50,6 +50,15 @@ def explicar_error_externo(raw_msg, estado=""):
         return "Revisión cancelada manualmente antes de terminar."
 
     if any(k in low for k in (
+        "presupuesto_agotado", "límite de tiempo local", "limite de tiempo local",
+        "cuota local", "leyendo pdfs", "leyendo pdf",
+    )):
+        return (
+            "Revisión parcial: se alcanzó el límite de tiempo local leyendo PDFs "
+            "(el portal respondió; el siguiente ciclo continuará desde la caché)."
+        )
+
+    if any(k in low for k in (
         "timeout", "timed out", "read timed out", "connect timeout",
         "deadline", "tiempo de espera", "superó el límite de tiempo",
     )):
@@ -347,11 +356,16 @@ def main():
         except Exception:
             pass
     revisar_ok = bool(est.get("revisar_ok", False))
-    fallos_fondo = (
-        int(_leer_estado_vigilancia().get("fallos_consecutivos_fondo", 0) or 0)
-        if en_curso
-        else _actualizar_fallos_fondo(fallo=not revisar_ok)
+    motivo_ciclo = str(est.get("motivo_ciclo") or "").strip().lower()
+    presupuesto_agotado = bool(est.get("presupuesto_agotado", False)) or (motivo_ciclo == "presupuesto_agotado")
+    no_conf_count = int(est.get("no_confirmadas", est.get("procesos_no_confirmados_count", 0)) or 0)
+    es_solo_presupuesto_local = bool(
+        presupuesto_agotado and errores == 0 and no_conf_count == 0 and bool(est.get("cpnu_ok", True))
     )
+    if en_curso or es_solo_presupuesto_local:
+        fallos_fondo = int(_leer_estado_vigilancia().get("fallos_consecutivos_fondo", 0) or 0)
+    else:
+        fallos_fondo = _actualizar_fallos_fondo(fallo=not revisar_ok)
     payload = {
         "ok": revisar_ok,
         "ultima_revision": str(est.get("ultima_revision") or ""),
@@ -359,6 +373,10 @@ def main():
         "aviso": aviso,
         "degradado": bool(est.get("degradado", False)),
         "reanudable": bool(est.get("reanudable", False)),
+        "motivo_ciclo": motivo_ciclo,
+        "presupuesto_agotado": presupuesto_agotado,
+        "completos": int(est.get("completos", 0) or 0),
+        "parciales": int(est.get("parciales", 0) or 0),
         "causa_real": str(est.get("causa_real") or "")[:320],
         "errores_portal": errores,
         "fallos_consecutivos_fondo": fallos_fondo,
@@ -366,6 +384,7 @@ def main():
         "procesos_no_confirmados": est.get("procesos_no_confirmados") or [],
         "procesos_activos": int(est.get("procesos_activos", 0) or 0),
         "hallazgos": h,
+        "novedades_pendientes": est.get("novedades_pendientes") or [],
         "alertas_terminos": alertas_term,
         "alertas_terminos_items": alertas_term_items,
         "detalle_error": str(est.get("detalle_error") or "")[:400],

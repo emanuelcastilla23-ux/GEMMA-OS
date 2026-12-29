@@ -1271,17 +1271,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       return Math.floor((h-f)/86400000);
     }
     function novedadReciente(p) {
-      if (!p || p.tipoActuacion !== 'actuacion' || p.conNovedad === false || p.estadoActuacion === 'publicacion_estado' || p.estadoActuacion === 'sin_actuaciones') return false;
-      var tsRaw = p.fechaActuacionISO || p.timestamp || p.fechaHora || p.fechaISO || '';
-      if (/[T ]\d{2}:\d{2}/.test(String(tsRaw))) {
-        var tsMs = Date.parse(String(tsRaw).trim());
-        if (!isNaN(tsMs)) {
-          var diffMs = Date.now() - tsMs;
-          return diffMs >= 0 && diffMs <= 86400000;
-        }
-      }
-      var d = diferenciaDiasProceso(p);
-      return d !== null && d >= 0 && d <= 1;
+      return Boolean(p && p.conNovedad);
     }
     function publicacionReciente(p) {
       if (!p || p.tipoActuacion !== 'publicacion') return false;
@@ -1362,11 +1352,11 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         const novedadRecienteProceso = novedadReciente(p);
         const esPublicacion = p.tipoActuacion === 'publicacion';
         const etiquetaChip = p.etiquetaEstado || (esPublicacion ? 'Publicación sin fecha' : 'Última actuación');
-        const textoChip = esPublicacion || p.estadoActuacion === 'publicacion_estado' || p.estadoActuacion === 'sin_actuaciones' || p.estadoActuacion === 'cpnu' || p.estadoActuacion === 'consulta_parcial' || p.estadoActuacion === 'proceso_privado'
-          ? etiquetaChip
-          : novedadRecienteProceso
-            ? 'Nueva actuación' + (p.fecha ? ' · ' + p.fecha : '')
-            : (fechaProcesoAntigua(p) ? 'Última actuación · ' + (p.fecha || '') : 'Última actuación');
+        const textoChip = novedadRecienteProceso
+          ? (esPublicacion ? ('Nueva publicación' + (p.fecha ? ' · ' + p.fecha : '')) : ('Nueva actuación' + (p.fecha ? ' · ' + p.fecha : '')))
+          : (esPublicacion || p.estadoActuacion === 'publicacion_estado' || p.estadoActuacion === 'sin_actuaciones' || p.estadoActuacion === 'cpnu' || p.estadoActuacion === 'consulta_parcial' || p.estadoActuacion === 'proceso_privado'
+            ? etiquetaChip
+            : (fechaProcesoAntigua(p) ? 'Última actuación · ' + (p.fecha || '') : 'Última actuación'));
         const rutaCarpeta = (p.carpetaProbatoria && p.carpetaProbatoria.ruta) ? p.carpetaProbatoria.ruta : 'Abrir carpeta probatoria';
         const totalDocs = (p.carpetaProbatoria && p.carpetaProbatoria.total_documentos) ? ' (' + esc(p.carpetaProbatoria.total_documentos) + ')' : '';
         return `
@@ -1376,7 +1366,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
                 <span class="font-mono text-[12.5px] font-semibold tracking-tight" style="color: var(--text-primary);">${esc(formatRadicado(p.radicado))}</span>
                 <span class="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">${esc(p.clase || '')}</span>
                 ${typeof badgeSemaforo === 'function' ? badgeSemaforo(p.semaforo) : ''}
-                ${!esPublicacion && novedadRecienteProceso && p.estadoActuacion === 'consulta_actual' ? `
+                ${novedadRecienteProceso ? `
                   <span class="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-md" style="background-color: var(--active-soft); color: var(--active-state); border: 1px solid var(--active-border);">
                     <span class="w-1 h-1 rounded-full" style="background-color: var(--active-state);"></span>
                     ${esc(textoChip)}
@@ -1407,6 +1397,10 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
+              ${novedadRecienteProceso ? `
+              <button type="button" data-action="marcarNovedadVista" data-rad="${radEsc}" class="text-[11px] font-medium px-2 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--active-soft); color: var(--active-state); border: 1px solid var(--active-border);" title="Marcar novedad como revisada">
+                Revisado
+              </button>` : ''}
               <button type="button" data-action="abrirFicha" data-rad="${radEsc}" class="text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg transition-colors duration-150" style="background-color: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border-hairline);">
                 Ficha
               </button>
@@ -1450,6 +1444,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         const action = btn.dataset.action || '';
         const rad = btn.dataset.rad || '';
         if (action === 'abrirFicha' && typeof abrirFicha === 'function') abrirFicha(rad);
+        else if (action === 'marcarNovedadVista' && typeof window.marcarNovedadVista === 'function') window.marcarNovedadVista(rad);
         else if (action === 'abrirCarpetaProbatoria' && typeof abrirCarpetaProbatoria === 'function') abrirCarpetaProbatoria(rad);
         else if (action === 'consultarExpedienteEnAsistente' && typeof window.consultarExpedienteEnAsistente === 'function') window.consultarExpedienteEnAsistente(rad);
         else if (action === 'descargarProvidencia' && typeof window.descargarProvidencia === 'function') window.descargarProvidencia(rad);
@@ -1459,9 +1454,15 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       });
     }
 
+    window.marcarNovedadVista = function(radicado) {
+      if (!radicado) return;
+      send({ a: 'marcar_novedad_vista', rad: radicado });
+    };
+
     window.consultarExpedienteEnAsistente = function(radicado) {
       const proc = procesos.find(p => p.radicado === radicado);
       if (!proc) return;
+      if (proc.conNovedad) send({ a: 'marcar_novedad_vista', rad: proc.radicado });
       switchTab('asistente');
       sendUserCommand(`Revisar en vivo el estado y última actuación del radicado ${formatRadicado(proc.radicado)} (${proc.despacho})`);
     };
@@ -2564,7 +2565,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           '<section class="space-y-1.5"><p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Estado de consulta CPNU</p>' +
           '<div class="px-3 py-2 rounded-lg space-y-1" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
           '<span class="text-[10.5px] font-mono px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">' + esc(p.etiquetaEstado || 'Proceso privado en CPNU') + '</span>' +
-          '<p class="text-[11.5px]" style="color: var(--text-muted);">' + esc(p.actuacion || 'Proceso privado en CPNU (actuaciones restringidas; vigilancia vía Publicaciones Procesales)') + '</p>' +
+          '<p class="text-[11.5px]" style="color: var(--text-muted);">' + esc(p.cpnuNota || 'Proceso privado en CPNU (actuaciones restringidas; vigilancia vía Publicaciones Procesales)') + '</p>' +
           '</div></section>'
           : p.estadoActuacion === 'consulta_parcial' ?
           '<section class="space-y-1.5"><p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Estado de consulta</p>' +
@@ -2937,9 +2938,11 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     return (m[1] + '-' + m[2] + '-' + m[3] === iso ? 'hoy' : m[3] + '/' + m[2]) + ' ' + m[4];
   }
   function kpiRender() {
-    var nov = procesos.filter(novedadReciente).sort(compararPorFechaReciente);
+    var novPend = Array.isArray(kpiR.novedades_pendientes)
+      ? kpiR.novedades_pendientes
+      : procesos.filter(novedadReciente).sort(compararPorFechaReciente);
     kpiSet('kpiProcesos', String(procesos.length));
-    kpiSet('kpiNovedades', nov.length ? nov.length + ' con novedad (24 h)' : 'Sin novedades (24 h)');
+    kpiSet('kpiNovedades', novPend.length ? novPend.length + ' con novedad' : 'Sin novedades pendientes');
     if (kpiR.c7 !== null) {
       kpiSet('kpiConsultas', String(kpiR.c7));
       var dl = 'Sin semana previa para comparar';
@@ -3003,23 +3006,24 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         });
       }
       box.appendChild(mkAct('p', 'text-[11.5px] font-medium', 'color: var(--text-secondary);', 'Actividad reciente'));
-      if (nov.length) {
-        nov.slice(0, 4).forEach(function (p) {
+      if (novPend.length) {
+        novPend.slice(0, 4).forEach(function (item) {
+          var radItem = String(item.radicado || '');
           var rowN = mkAct('div', 'flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg cursor-pointer', 'background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);');
-          rowN.setAttribute('data-act', String(p.radicado || ''));
+          rowN.setAttribute('data-act', radItem);
           var leftN = mkAct('div', 'min-w-0');
-          leftN.appendChild(mkAct('p', 'text-[12px] truncate', 'color: var(--text-primary);', p.partes || formatRadicado(p.radicado)));
-          leftN.appendChild(mkAct('p', 'text-[11px] truncate', 'color: var(--text-muted);', p.actuacion || ''));
+          leftN.appendChild(mkAct('p', 'text-[12px] truncate', 'color: var(--text-primary);', item.nombre || item.partes || formatRadicado(radItem)));
+          leftN.appendChild(mkAct('p', 'text-[11px] truncate', 'color: var(--text-muted);', item.titulo || item.actuacion || ''));
           rowN.appendChild(leftN);
-          rowN.appendChild(mkAct('span', 'text-[10.5px] font-mono shrink-0', 'color: var(--active-state);', p.fecha || ''));
+          rowN.appendChild(mkAct('span', 'text-[10.5px] font-mono shrink-0', 'color: var(--active-state);', item.fecha || item.fecha_iso || ''));
           box.appendChild(rowN);
         });
       } else {
-        box.appendChild(mkAct('p', 'text-[12px]', 'color: var(--text-muted);', 'Sin novedades en las últimas 24 horas.'));
+        box.appendChild(mkAct('p', 'text-[12px]', 'color: var(--text-muted);', 'Sin novedades pendientes.'));
       }
       var revsR = Array.isArray(kpiR.revisiones_recientes) ? kpiR.revisiones_recientes.slice(0, 5) : [];
       if (revsR.length) {
-        box.appendChild(mkAct('p', 'text-[11px] font-medium pt-1', 'color: var(--text-secondary);', 'Últimas revisiones'));
+        box.appendChild(mkAct('p', 'text-[11.5px] font-medium pt-1', 'color: var(--text-secondary);', 'Últimas revisiones'));
         revsR.forEach(function (rv) {
           var st = estiloEstadoRev(rv && rv.estado);
           var rowR = mkAct('div', 'px-2.5 py-1.5 rounded-lg space-y-0.5', 'background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);');
@@ -3027,10 +3031,12 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           var leftH = mkAct('div', 'flex items-center gap-1.5 min-w-0');
           leftH.appendChild(mkAct('span', 'text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0', 'background-color: ' + st.bg + '; color: ' + st.fg + '; border: 1px solid ' + st.bd + ';', st.label));
           var activosN = Number((rv && rv.activos) || 0);
-          var verifN = Number((rv && rv.verificados) || 0);
+          var verifN = Number((rv && (rv.completos != null ? rv.completos : rv.verificados)) || 0);
+          var parcN = Number((rv && rv.parciales) || 0);
           var noConfN = Number((rv && rv.no_confirmadas) || 0);
           var novN = Number((rv && rv.novedades) || 0);
-          var resumenN = activosN > 0 ? (verifN + '/' + activosN + ' verificados') : '0 verificados';
+          var resumenN = activosN > 0 ? (verifN + '/' + activosN + (parcN > 0 ? ' completos' : ' verificados')) : '0 verificados';
+          if (parcN > 0) resumenN += ' · ' + parcN + ' parcial(es)';
           if (noConfN > 0) resumenN += ' · ' + noConfN + ' sin confirmar';
           if (novN > 0) resumenN += ' · ' + novN + ' nov.';
           leftH.appendChild(mkAct('span', 'text-[10.5px] truncate', 'color: var(--text-muted);', resumenN));

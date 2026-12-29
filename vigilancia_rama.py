@@ -36,8 +36,9 @@ RUTA_LOCK = _ruta_lock_global()
 RUTA_CHAT_LOCK = os.path.join(BASE, ".vigilancia_chat.lock")
 CARPETA_INFORMES = plataforma.carpeta_asistente("Informes_Rama")
 
-ESPERAS_REINTENTO_CICLO_S = (120, 300)
 MAX_PRESUPUESTO_PARED_CICLO_S = 900.0
+MAX_DIAS_HABILES_DESCARGA_AUTO = 7
+MAX_NOVEDADES_VISTAS_HIST = 500
 _LOCK_CICLO_MEMORIA = threading.Lock()
 _PROC_ACTIVO_LOCK = threading.Lock()
 _PROC_ACTIVO = None
@@ -287,23 +288,202 @@ def cargar_procesos():
     return []
 
 
-def _huella_procesos(procesos):
-    huellas = {}
-    for p in procesos:
-        rad = str(p.get("radicado", "")).strip()
+def _clave_novedad_pendiente(radicado, fuente, fecha_pub, titulo):
+    rad_dig = re.sub(r"\D", "", str(radicado or "")) or str(radicado or "").strip()
+    fnt = _norm(fuente or "publicaciones")
+    f_iso = _validar_fecha_iso(fecha_pub) or str(fecha_pub or "").strip()[:10]
+    tit = _norm(titulo or "")[:160]
+    return f"{rad_dig}|{fnt}|{f_iso}|{tit}"
+
+
+def es_avance_reciente_descargable(item, hoy=None, max_dias_habiles=MAX_DIAS_HABILES_DESCARGA_AUTO):
+    """Solo permite auto-descarga Playwright para avances nuevos recientes (<= 7 días hábiles)."""
+    if not isinstance(item, dict):
+        return False
+    if item.get("es_historico") is True:
+        return False
+    if item.get("tiene_providencia_suelta") is False:
+        return False
+    fuente = _norm(item.get("fuente") or "")
+    if fuente == "cpnu":
+        return False
+    hoy_iso = _validar_fecha_iso(hoy) or calendario_judicial.hoy_bogota().isoformat()
+    fecha_pub = _validar_fecha_iso(
+        item.get("fecha_publicacion") or item.get("fecha_iso") or item.get("fecha")
+    )
+    if fecha_pub:
+        return dias_habiles_retraso(fecha_pub, hoy_iso) <= int(max_dias_habiles)
+    retraso = int(item.get("retraso_dias") or 0)
+    return retraso <= int(max_dias_habiles)
+
+
+def obtener_novedades_pendientes(ruta_estado=None):
+    """Fuente única de verdad (1C): lee novedades_pendientes desde estado_vigilancia.json."""
+    import persistencia_json
+
+    ruta = ruta_estado or RUTA_ESTADO
+    if not ruta or not os.path.exists(ruta):
+        return []
+    data, ok = persistencia_json.leer_json_seguro(
+        ruta, dict, tipo_esperado=dict, respaldar_corrupto=False
+    )
+    if not ok or not isinstance(data, dict):
+        return []
+    raw = data.get("novedades_pendientes")
+    if not isinstance(raw, list):
+        return []
+    return [dict(x) for x in raw if isinstance(x, dict)]
+
+
+def marcar_novedad_vista(radicado, clave=None, ruta_estado=None):
+    """Marca como vistas las novedades pendientes de un radicado (o una clave específica)."""
+    import persistencia_json
+
+    ruta = ruta_estado or RUTA_ESTADO
+    rad_obj = re.sub(r"\D", "", str(radicado or "")) or str(radicado or "").strip()
+    clave_obj = str(clave or "").strip()
+    if not ruta or (not rad_obj and not clave_obj):
+        return 0
+    eliminadas = {"n": 0}
+
+    def _mutar(est):
+        pend = est.get("novedades_pendientes")
+        pend_lista = [x for x in pend if isinstance(x, dict)] if isinstance(pend, list) else []
+        vistas = est.get("novedades_vistas")
+        vistas_lista = [str(v) for v in vistas if str(v).strip()] if isinstance(vistas, list) else []
+        vistas_set = set(vistas_lista)
+        restantes = []
+        for item in pend_lista:
+            rad_i = re.sub(r"\D", "", str(item.get("radicado") or "")) or str(item.get("radicado") or "").strip()
+            cl_i = str(item.get("clave") or "").strip() or _clave_novedad_pendiente(
+                item.get("radicado"), item.get("fuente"), item.get("fecha_publicacion") or item.get("fecha"), item.get("titulo")
+            )
+            coincide = (clave_obj and cl_i == clave_obj) or (rad_obj and rad_i == rad_obj)
+            if coincide:
+                eliminadas["n"] += 1
+                if cl_i and cl_i not in vistas_set:
+                    vistas_lista.append(cl_i)
+                    vistas_set.add(cl_i)
+            else:
+                restantes.append(item)
+        est["novedades_pendientes"] = restantes
+        est["novedades_pendientes_count"] = len(restantes)
+        est["novedades_vistas"] = vistas_lista[-MAX_NOVEDADES_VISTAS_HIST:]
+
+    try:
+        persistencia_json.actualizar_json_atomico(
+            ruta,
+            _mutar,
+            dict,
+            tipo_esperado=dict,
+            respaldar_corrupto=True,
+            indent=2,
+            ensure_ascii=False,
+        )
+    except Exception:
+        return 0
+    return eliminadas["n"]
+
+
+def _extraer_avances_nuevos_ciclo(procesos_post, res_cpnu, vistas_prev=None, pendientes_prev=None, hoy_iso=None):
+    """Construye la lista de avances reales nuevos del ciclo desde revisar_rama.py + CPNU (excluye históricos)."""
+    vistas_set = set(vistas_prev or [])
+    pend_claves = {
+        str(x.get("clave") or "").strip()
+        for x in (pendientes_prev or [])
+        if isinstance(x, dict) and str(x.get("clave") or "").strip()
+    }
+    hoy_ref = _validar_fecha_iso(hoy_iso) or calendario_judicial.hoy_bogota().isoformat()
+    hallazgos = []
+    claves_ciclo = set()
+
+    por_rad_cpnu = (res_cpnu or {}).get("por_radicado") if isinstance(res_cpnu, dict) else {}
+    if not isinstance(por_rad_cpnu, dict):
+        por_rad_cpnu = {}
+
+    for p in procesos_post or []:
+        if not isinstance(p, dict) or p.get("activo", True) is False:
+            continue
+        rad = str(p.get("radicado") or "").strip()
         if not rad:
             continue
-        items = (p.get("novedades") or []) + (p.get("historial_portal") or [])
-        claves = sorted({
-            f"{it.get('fecha_iso', '')}|{it.get('titulo', '')}"
-            for it in items if isinstance(it, dict)
-        })
-        huellas[rad] = {
-            "nombre": p.get("nombre", ""),
-            "despacho": p.get("despacho", ""),
-            "claves": claves,
-        }
-    return huellas
+        rad_dig = re.sub(r"\D", "", rad) or rad
+        nombre = str(p.get("nombre") or rad).strip()
+        despacho = str(p.get("despacho") or "").strip()
+
+        # 1) Publicaciones verificadas nuevas (de revisar_rama.py -> avances_nuevos)
+        for it in (p.get("avances_nuevos") or []):
+            if not isinstance(it, dict) or it.get("es_historico") is True:
+                continue
+            titulo = str(it.get("titulo") or it.get("archivo") or "Publicación procesal").strip()
+            fecha_pub = _validar_fecha_iso(it.get("fecha_publicacion") or it.get("fecha_iso") or it.get("fecha"))
+            fecha_det = _validar_fecha_iso(it.get("fecha_deteccion") or it.get("fecha_detectada")) or hoy_ref
+            clave = _clave_novedad_pendiente(rad, "publicaciones", fecha_pub, titulo)
+            if clave in vistas_set or clave in pend_claves or clave in claves_ciclo:
+                continue
+            claves_ciclo.add(clave)
+            retraso = dias_habiles_retraso(fecha_pub, fecha_det) if (fecha_pub and fecha_det) else int(it.get("retraso_dias") or 0)
+            hallazgos.append({
+                "clave": clave,
+                "nombre": nombre,
+                "radicado": rad,
+                "despacho": despacho,
+                "fuente": "Publicaciones",
+                "tipo": "publicacion",
+                "fecha": fecha_pub,
+                "fecha_iso": fecha_pub,
+                "fecha_publicacion": fecha_pub,
+                "fecha_deteccion": fecha_det,
+                "fecha_publicacion_conocida": bool(fecha_pub),
+                "retraso_dias": retraso,
+                "titulo": titulo,
+                "es_historico": False,
+                "tiene_providencia_suelta": it.get("tiene_providencia_suelta"),
+            })
+
+        # 2) Actuaciones nuevas de CPNU (excluyendo anteriores a ultimo_avance_confirmado)
+        info_c = por_rad_cpnu.get(rad_dig) or {}
+        ult_conf = p.get("ultimo_avance_confirmado") if isinstance(p.get("ultimo_avance_confirmado"), dict) else {}
+        fecha_conf = _validar_fecha_iso(
+            p.get("ultima_fecha_confirmada") or ult_conf.get("fecha_iso") or ult_conf.get("fecha_publicacion")
+        )
+        for act in (info_c.get("nuevas_cpnu") or []):
+            if not isinstance(act, dict):
+                continue
+            act_txt = str(act.get("actuacion") or "").strip()
+            anot_txt = str(act.get("anotacion") or "").strip()
+            if not act_txt:
+                continue
+            fecha_act = _validar_fecha_iso(act.get("fecha_actuacion") or act.get("fecha_registro"))
+            if fecha_conf and fecha_act and fecha_act < fecha_conf:
+                continue
+            titulo_c = f"{act_txt} — {anot_txt}" if anot_txt and anot_txt.lower() != act_txt.lower() else act_txt
+            if len(titulo_c) > 180:
+                titulo_c = titulo_c[:177].rstrip() + "..."
+            clave = _clave_novedad_pendiente(rad, "cpnu", fecha_act, act_txt)
+            if clave in vistas_set or clave in pend_claves or clave in claves_ciclo:
+                continue
+            claves_ciclo.add(clave)
+            retraso = dias_habiles_retraso(fecha_act, hoy_ref) if fecha_act else 0
+            hallazgos.append({
+                "clave": clave,
+                "nombre": nombre,
+                "radicado": rad,
+                "despacho": despacho,
+                "fuente": "CPNU",
+                "tipo": "actuacion",
+                "fecha": fecha_act,
+                "fecha_iso": fecha_act,
+                "fecha_publicacion": fecha_act,
+                "fecha_deteccion": hoy_ref,
+                "fecha_publicacion_conocida": bool(fecha_act),
+                "retraso_dias": retraso,
+                "titulo": titulo_c,
+                "es_historico": False,
+                "tiene_providencia_suelta": False,
+            })
+
+    return ordenar_por_fecha_reciente(hallazgos)
 
 
 def _presupuesto_pared_ciclo(valor=None):
@@ -699,8 +879,13 @@ def _persistir_estado_vigilancia(estado):
         resultado["procesos_activos"] = len(activos)
         resultado["hallazgos_nuevos"] = [
             item for item in estado.get("hallazgos_nuevos", [])
-            if re.sub(r"\D", "", str(item.get("radicado", ""))) in activos
+            if isinstance(item, dict) and re.sub(r"\D", "", str(item.get("radicado", ""))) in activos
         ]
+        resultado["novedades_pendientes"] = [
+            item for item in estado.get("novedades_pendientes", [])
+            if isinstance(item, dict) and re.sub(r"\D", "", str(item.get("radicado", ""))) in activos
+        ]
+        resultado["novedades_pendientes_count"] = len(resultado["novedades_pendientes"])
         resultado["radicados_pendientes"] = [
             rad for rad in estado.get("radicados_pendientes", [])
             if re.sub(r"\D", "", str(rad)) in activos
@@ -739,7 +924,12 @@ def _persistir_estado_vigilancia(estado):
 
         def _mutar_estado(prev_est):
             if isinstance(prev_est, dict):
-                for clave_pres in ("alertas_terminos_notificadas", "ultimo_aviso_atraso_ts", "fallos_consecutivos_fondo"):
+                for clave_pres in (
+                    "alertas_terminos_notificadas",
+                    "ultimo_aviso_atraso_ts",
+                    "fallos_consecutivos_fondo",
+                    "novedades_vistas",
+                ):
                     if clave_pres not in resultado and clave_pres in prev_est:
                         resultado[clave_pres] = prev_est[clave_pres]
             return resultado
@@ -977,17 +1167,21 @@ def _consultar_cpnu_procesos(
             }
 
         acts = res.get("actuaciones") or []
+        nuevas_cpnu = [
+            c for c in (_compactar_actuacion_cpnu(a, fecha_consulta=ahora_iso) for a in (res.get("nuevas") or []))
+            if c
+        ]
         ult_compacta = _compactar_actuacion_cpnu(acts[0], fecha_consulta=ahora_iso) if acts else None
         ultimas_3 = [c for c in (_compactar_actuacion_cpnu(a, fecha_consulta=ahora_iso) for a in acts[:3]) if c]
-        es_privado = bool(res.get("proceso_privado")) or str(res.get("estado") or "").strip().lower() == "proceso_privado"
-        cpnu_nota = str(res.get("nota") or res.get("cpnu_nota") or "").strip() if es_privado else ""
-        if not res.get("ok"):
+        es_privado = bool(res.get("proceso_privado") or str(res.get("estado") or "").strip().lower() == "proceso_privado")
+        cpnu_nota = str(res.get("nota") or res.get("mensaje_usuario") or "").strip()
+        if es_privado:
+            estado_cpnu = "proceso_privado"
+            err_msg = ""
+        elif not res.get("ok"):
             estado_cpnu = "error_cpnu"
             err_msg = str(res.get("causa_real") or res.get("error") or "Error consultando CPNU").strip()
             errores.append({"radicado": rad_raw or rad_dig, "error": err_msg})
-        elif es_privado:
-            estado_cpnu = "proceso_privado"
-            err_msg = ""
         elif ult_compacta:
             estado_cpnu = "ok"
             err_msg = ""
@@ -996,17 +1190,18 @@ def _consultar_cpnu_procesos(
             err_msg = ""
 
         por_radicado[rad_dig] = {
-            "ok": bool(res.get("ok")),
-            "degradado": bool(res.get("degradado") or not res.get("ok")),
+            "ok": True if es_privado else bool(res.get("ok")),
+            "degradado": False if es_privado else bool(res.get("degradado") or not res.get("ok")),
             "estado_cpnu": estado_cpnu,
-            "proceso_privado_cpnu": es_privado,
-            "cpnu_nota": cpnu_nota,
+            "proceso_privado": es_privado,
+            "nota": cpnu_nota,
             "error": err_msg,
             "desde_cache": bool(res.get("desde_cache")),
             "total_cache": int(res.get("total_cache") or len(acts)),
             "fecha_consulta": ahora_iso,
             "ultima_actuacion_cpnu": ult_compacta,
             "ultimas_actuaciones_cpnu": ultimas_3,
+            "nuevas_cpnu": nuevas_cpnu,
         }
 
     if guardar_radicados and por_radicado:
@@ -1023,26 +1218,25 @@ def _consultar_cpnu_procesos(
                     if not info_c:
                         continue
                     p["estado_cpnu"] = info_c["estado_cpnu"]
-                    p["proceso_privado_cpnu"] = bool(info_c.get("proceso_privado_cpnu"))
-                    p["cpnu_nota"] = info_c.get("cpnu_nota") or ""
+                    p["proceso_privado_cpnu"] = bool(info_c["proceso_privado"])
+                    p["cpnu_nota"] = info_c["nota"]
                     p["cpnu_ultima_consulta"] = info_c["fecha_consulta"]
                     p["cpnu_error"] = info_c["error"]
                     p["cpnu_desde_cache"] = info_c["desde_cache"]
                     if info_c["ultima_actuacion_cpnu"]:
                         ult_reg = dict(info_c["ultima_actuacion_cpnu"])
                         ult_reg["estado_consulta"] = info_c["estado_cpnu"]
+                        ult_reg["proceso_privado"] = bool(info_c["proceso_privado"])
+                        ult_reg["nota"] = info_c["nota"]
                         ult_reg["error"] = info_c["error"]
-                        ult_reg["proceso_privado"] = bool(info_c.get("proceso_privado_cpnu"))
-                        if info_c.get("cpnu_nota"):
-                            ult_reg["nota"] = info_c["cpnu_nota"]
                         p["ultima_actuacion_cpnu"] = ult_reg
                         p["ultimas_actuaciones_cpnu"] = info_c["ultimas_actuaciones_cpnu"]
                     elif isinstance(p.get("ultima_actuacion_cpnu"), dict):
                         p["ultima_actuacion_cpnu"]["estado_consulta"] = info_c["estado_cpnu"]
+                        p["ultima_actuacion_cpnu"]["proceso_privado"] = bool(info_c["proceso_privado"])
+                        p["ultima_actuacion_cpnu"]["nota"] = info_c["nota"]
                         p["ultima_actuacion_cpnu"]["error"] = info_c["error"]
                         p["ultima_actuacion_cpnu"]["fecha_consulta"] = info_c["fecha_consulta"]
-                        p["ultima_actuacion_cpnu"]["proceso_privado"] = bool(info_c.get("proceso_privado_cpnu"))
-                        p["ultima_actuacion_cpnu"]["nota"] = info_c.get("cpnu_nota") or ""
                     else:
                         p["ultima_actuacion_cpnu"] = {
                             "fecha_actuacion": "",
@@ -1051,8 +1245,8 @@ def _consultar_cpnu_procesos(
                             "fecha_registro": "",
                             "fecha_consulta": info_c["fecha_consulta"],
                             "estado_consulta": info_c["estado_cpnu"],
-                            "proceso_privado": bool(info_c.get("proceso_privado_cpnu")),
-                            "nota": info_c.get("cpnu_nota") or "",
+                            "proceso_privado": bool(info_c["proceso_privado"]),
+                            "nota": info_c["nota"],
                             "error": info_c["error"],
                         }
                     cambio = True
@@ -1074,14 +1268,29 @@ def _ciclo_vigilancia_bloqueado(
     forzar_completo=False,
     solo_pendientes=False,
     esperas_reintento_ciclo=None,
-    sleep_fn=time.sleep,
+    sleep_fn=None,
     presupuesto_pared_s=None,
 ):
-    antes = _huella_procesos(cargar_procesos())
+    del esperas_reintento_ciclo, sleep_fn  # Sin sleep bloqueante en el ciclo activo
+    import persistencia_json
+
+    est_prev, _ = persistencia_json.leer_json_seguro(
+        RUTA_ESTADO, dict, tipo_esperado=dict, respaldar_corrupto=False
+    )
+    est_prev = est_prev if isinstance(est_prev, dict) else {}
+    pendientes_prev = [
+        dict(x) for x in (est_prev.get("novedades_pendientes") or [])
+        if isinstance(x, dict)
+    ]
+    vistas_prev = [
+        str(v) for v in (est_prev.get("novedades_vistas") or [])
+        if str(v).strip()
+    ]
+
     presupuesto_eff = _presupuesto_pared_ciclo(presupuesto_pared_s)
     limite_pared = time.time() + presupuesto_eff
 
-    # 1. Revisar publicaciones en el portal (completa o reanudando solo pendientes degradados)
+    # 1. Revisar publicaciones en el portal (sin bloqueos sleep(120); si queda parcial, el siguiente tick continúa desde caché)
     args_rev = ["--solo-pendientes"] if solo_pendientes else []
     restante_ini = limite_pared - time.time()
     if restante_ini <= 0:
@@ -1095,38 +1304,6 @@ def _ciclo_vigilancia_bloqueado(
         )
 
     procesos_post_rev = cargar_procesos()
-
-    # Reintentos a los 2 y 5 minutos antes del siguiente ciclo para procesos que aún no completan 3 fallos
-    if esperas_reintento_ciclo is None:
-        esperas_ciclo = () if solo_pendientes else ESPERAS_REINTENTO_CICLO_S
-    else:
-        esperas_ciclo = tuple(float(x) for x in esperas_reintento_ciclo)
-
-    for espera_s in esperas_ciclo:
-        rads_reintento = _radicados_con_reintento_ciclo(procesos_post_rev)
-        if not rads_reintento and ok_rev:
-            break
-        restante = limite_pared - time.time()
-        if restante <= 0:
-            break
-        if espera_s > 0:
-            pausa = min(espera_s, restante)
-            if pausa > 0:
-                sleep_fn(pausa)
-        restante = limite_pared - time.time()
-        if restante <= 0:
-            break
-        args_retry = ["--radicados", ",".join(rads_reintento)] if rads_reintento else ["--solo-pendientes"]
-        ok_rev_i, sal_rev_i = _ejecutar_script(
-            "revisar_rama.py",
-            args=args_retry,
-            timeout=min(720.0, restante),
-            deadline_pared=limite_pared,
-        )
-        ok_rev = ok_rev_i
-        if sal_rev_i:
-            salida_rev = sal_rev_i
-        procesos_post_rev = cargar_procesos()
 
     # 1b. Consultar últimas actuaciones en CPNU (con caché SQLite y timeout acotado)
     try:
@@ -1146,55 +1323,39 @@ def _ciclo_vigilancia_bloqueado(
             "errores": [{"radicado": "", "error": f"{type(exc_cpnu).__name__}: {exc_cpnu}"}],
         }
 
-    despues = _huella_procesos(procesos_post_rev)
+    # Fuente única de verdad (1C): solo avances reales nuevos (PDF verificados + CPNU), nunca hallazgos históricos
+    hallazgos = _extraer_avances_nuevos_ciclo(
+        procesos_post_rev,
+        res_cpnu,
+        vistas_prev=vistas_prev,
+        pendientes_prev=pendientes_prev,
+    )
 
-    proc_post_por_rad = {
-        str(p.get("radicado") or "").strip(): p
-        for p in procesos_post_rev
-        if isinstance(p, dict) and str(p.get("radicado") or "").strip()
-    }
-    hallazgos = []
-    for rad, info in despues.items():
-        prev_claves = set(antes.get(rad, {}).get("claves", []))
-        nuevas = [c for c in info["claves"] if c not in prev_claves]
-        proc_post = proc_post_por_rad.get(rad) or {}
-        items_post = (proc_post.get("novedades") or []) + (proc_post.get("historial_portal") or [])
-        for n in nuevas:
-            fecha_iso, titulo = (n.split("|", 1) + [""])[:2]
-            it_match = next(
-                (
-                    it for it in items_post
-                    if isinstance(it, dict)
-                    and (it.get("fecha_iso") or "") == fecha_iso
-                    and (it.get("titulo") or "") == titulo
-                ),
-                {},
-            )
-            fecha_pub = _validar_fecha_iso(it_match.get("fecha_publicacion") or fecha_iso)
-            fecha_det = _validar_fecha_iso(it_match.get("fecha_deteccion") or it_match.get("fecha_detectada"))
-            retraso = dias_habiles_retraso(fecha_pub, fecha_det) if (fecha_pub and fecha_det) else int(it_match.get("retraso_dias") or 0)
-            hallazgos.append({
-                "nombre": info["nombre"],
-                "radicado": rad,
-                "despacho": info["despacho"],
-                "fecha": fecha_pub,
-                "fecha_publicacion": fecha_pub,
-                "fecha_deteccion": fecha_det,
-                "fecha_publicacion_conocida": bool(fecha_pub),
-                "retraso_dias": retraso,
-                "titulo": titulo,
-                "tiene_providencia_suelta": it_match.get("tiene_providencia_suelta"),
-            })
+    # Lista única acumulada novedades_pendientes (sin límite arbitrario de 24 h; persiste hasta revisión del usuario)
+    novedades_pendientes_map = {}
+    for it in pendientes_prev:
+        cl = str(it.get("clave") or "").strip() or _clave_novedad_pendiente(
+            it.get("radicado"), it.get("fuente"), it.get("fecha_publicacion") or it.get("fecha"), it.get("titulo")
+        )
+        if cl and cl not in set(vistas_prev):
+            novedades_pendientes_map[cl] = dict(it, clave=cl)
+    for it in hallazgos:
+        cl = str(it.get("clave") or "").strip()
+        if cl:
+            novedades_pendientes_map[cl] = dict(it)
+    novedades_pendientes = ordenar_por_fecha_reciente(list(novedades_pendientes_map.values()))
 
-    # 2. Descargar PDFs para cada hallazgo nuevo + reanudar descargas que quedaron pendientes
+    # 2. Descargar PDFs vía Playwright SOLO para avances_nuevos recientes (<= 7 días hábiles); nunca históricos
     chk_desc_prev = degradacion_servicios.obtener_checkpoint("vigilancia_rama:descargas")
     pend_desc_prev = []
     for item_p in (chk_desc_prev or {}).get("pendientes") or []:
         if isinstance(item_p, str) and "|" in item_p:
             r_p, f_p = item_p.split("|", 1)
-            pend_desc_prev.append({"radicado": r_p, "fecha": f_p})
+            cand_p = {"radicado": r_p, "fecha": f_p, "fecha_publicacion": f_p, "fuente": "Publicaciones"}
+            if es_avance_reciente_descargable(cand_p):
+                pend_desc_prev.append(cand_p)
 
-    cola_descargas = [h for h in hallazgos if h.get("tiene_providencia_suelta") is not False] + pend_desc_prev
+    cola_descargas = [h for h in hallazgos if es_avance_reciente_descargable(h)] + pend_desc_prev
     hubo_descargas = False
     ok_desc = True
     descargas_fallidas = []
@@ -1238,29 +1399,45 @@ def _ciclo_vigilancia_bloqueado(
     elif chk_desc_prev:
         degradacion_servicios.limpiar_checkpoint("vigilancia_rama:descargas")
 
-    # 3. Evaluar términos y actualizar Control_Terminos_Procesales_USB.xlsx
+    # 3. Evaluar términos y clasificar conteos reales (completos vs parciales vs no confirmados)
     hubo_terminos = True
     try:
         ok_term, alertas_terminos, _ = _recopilar_alertas_terminos()
     except Exception:
         ok_term, alertas_terminos = False, []
 
+    activos_post = [
+        p for p in procesos_post_rev
+        if isinstance(p, dict) and p.get("activo", True) is not False
+    ]
+    total_activos = len(activos_post)
+    no_conf_procs = [
+        p for p in activos_post
+        if p.get("estado_consulta") in ("error_portal", "reintento_pendiente")
+    ]
+    parciales_procs = [
+        p for p in activos_post
+        if p.get("estado_consulta") == "revision_parcial"
+        or (
+            p.get("estado_consulta") in ("ok_con_resultados", "ok_sin_resultados", "posible_coincidencia")
+            and bool(p.get("pdfs_ocr_pendientes"))
+        )
+    ]
+    completos_n = max(0, total_activos - len(no_conf_procs) - len(parciales_procs))
+    parciales_n = len(parciales_procs)
+    no_conf_eff = len(no_conf_procs)
+
     rad_pendientes_portal = [
         str(p.get("radicado") or "").strip()
-        for p in procesos_post_rev
-        if p.get("activo", True) is not False
-        and (
-            p.get("estado_consulta") in ("error_portal", "reintento_pendiente", "revision_parcial")
-            or bool(p.get("pdfs_ocr_pendientes"))
-        )
+        for p in (no_conf_procs + parciales_procs)
+        if str(p.get("radicado") or "").strip()
     ]
     procesos_no_conf = construir_procesos_no_confirmados(procesos_post_rev)
     radicados_no_conf = [x["radicado"] for x in procesos_no_conf]
     pdfs_ocr_pend = construir_pdfs_ocr_pendientes(procesos_post_rev)
     reintentos_pend_n = sum(
-        1 for p in procesos_post_rev
-        if p.get("activo", True) is not False
-        and p.get("estado_consulta") == "reintento_pendiente"
+        1 for p in activos_post
+        if p.get("estado_consulta") == "reintento_pendiente"
     )
     cpnu_ok = bool(res_cpnu.get("ok", True))
     cpnu_degradado = bool(res_cpnu.get("degradado"))
@@ -1269,23 +1446,44 @@ def _ciclo_vigilancia_bloqueado(
         err0 = (res_cpnu.get("errores") or [{}])[0]
         causa_cpnu = str(err0.get("error") or "CPNU sin respuesta o con timeout").strip()
 
+    hay_presupuesto_local = any(
+        bool(p.get("presupuesto_agotado")) or str(p.get("causa_parcial") or "").strip().lower() == "presupuesto_agotado"
+        for p in parciales_procs
+    )
+    hay_error_portal = (not ok_rev) or (no_conf_eff > 0) or (not cpnu_ok)
+    presupuesto_agotado_ciclo = bool(hay_presupuesto_local and not hay_error_portal)
+
     causa_real_ciclo = ""
     if not ok_rev:
         diag_rev = degradacion_servicios.diagnosticar_fallo_externo(
             salida_rev or "Fallo al ejecutar revisar_rama.py", servicio="rama_portal"
         )
         causa_real_ciclo = diag_rev["causa_real"]
-    elif rad_pendientes_portal:
-        det_p = next(
+    elif presupuesto_agotado_ciclo:
+        causa_real_ciclo = (
+            "presupuesto_agotado: límite de tiempo local leyendo PDFs del despacho "
+            "(el portal respondió; el siguiente ciclo continuará desde caché)."
+        )
+    elif no_conf_procs:
+        det_nc = next(
             (
                 (p.get("causa_degradacion") or p.get("detalle_estado"))
-                for p in procesos_post_rev
-                if str(p.get("radicado") or "").strip() in set(rad_pendientes_portal)
-                and (p.get("causa_degradacion") or p.get("detalle_estado"))
+                for p in no_conf_procs
+                if (p.get("causa_degradacion") or p.get("detalle_estado"))
             ),
-            "Consultas parciales o sin respuesta del portal.",
+            "Sin respuesta confirmada del portal.",
         )
-        causa_real_ciclo = degradacion_servicios.diagnosticar_fallo_externo(det_p, servicio="rama_portal")["causa_real"]
+        causa_real_ciclo = degradacion_servicios.diagnosticar_fallo_externo(det_nc, servicio="rama_portal")["causa_real"]
+    elif parciales_procs:
+        det_p = next(
+            (
+                (p.get("causa_parcial") or p.get("detalle_estado"))
+                for p in parciales_procs
+                if (p.get("causa_parcial") or p.get("detalle_estado"))
+            ),
+            "Revisión parcial en el despacho.",
+        )
+        causa_real_ciclo = limpiar_jerga_detalle_rama(det_p)
     elif not ok_desc and diag_desc:
         causa_real_ciclo = diag_desc["causa_real"]
 
@@ -1294,16 +1492,39 @@ def _ciclo_vigilancia_bloqueado(
             causa_real_ciclo = f"Publicaciones Procesales: {causa_real_ciclo} | CPNU falló: {causa_cpnu}"
         else:
             causa_real_ciclo = f"Publicaciones Procesales respondió, pero CPNU falló: {causa_cpnu}"
-    elif causa_real_ciclo and cpnu_ok and int(res_cpnu.get("consultados") or 0) > 0:
+    elif causa_real_ciclo and hay_error_portal and cpnu_ok and int(res_cpnu.get("consultados") or 0) > 0:
         causa_real_ciclo = f"CPNU respondió, pero Publicaciones Procesales falló: {causa_real_ciclo}"
 
-    degradado_ciclo = bool(
-        (not ok_rev) or (not ok_desc) or cpnu_degradado or rad_pendientes_portal or pdfs_ocr_pend
-    )
-    revisar_ok_ciclo = bool(ok_rev and cpnu_ok and not rad_pendientes_portal and not pdfs_ocr_pend)
+    if not ok_rev or (total_activos > 0 and no_conf_eff >= total_activos):
+        estado_rev = "error_externo"
+        motivo_ciclo = "error_portal"
+    elif presupuesto_agotado_ciclo:
+        estado_rev = "parcial"
+        motivo_ciclo = "presupuesto_agotado"
+    elif no_conf_eff > 0 or not cpnu_ok:
+        estado_rev = "parcial"
+        motivo_ciclo = "error_portal"
+    elif parciales_n > 0 or pdfs_ocr_pend or not ok_desc:
+        estado_rev = "parcial"
+        motivo_ciclo = "ocr_pendiente" if pdfs_ocr_pend else "parcial"
+    elif len(hallazgos) > 0:
+        estado_rev = "novedades"
+        motivo_ciclo = "novedades"
+    else:
+        estado_rev = "ok"
+        motivo_ciclo = "ok"
+
+    degradado_ciclo = estado_rev in ("error_externo", "parcial")
+    revisar_ok_ciclo = bool(ok_rev and cpnu_ok and no_conf_eff == 0 and parciales_n == 0 and not pdfs_ocr_pend)
     estado = {
         "ultima_revision": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "procesos_activos": sum(1 for p in procesos_post_rev if p.get("activo", True)),
+        "procesos_activos": total_activos,
+        "completos": completos_n,
+        "parciales": parciales_n,
+        "no_confirmadas": no_conf_eff,
+        "estado_revision": estado_rev,
+        "motivo_ciclo": motivo_ciclo,
+        "presupuesto_agotado": presupuesto_agotado_ciclo,
         "revisar_ok": revisar_ok_ciclo,
         "descargar_ok": ok_desc,
         "terminos_ok": ok_term,
@@ -1324,12 +1545,15 @@ def _ciclo_vigilancia_bloqueado(
         "pdfs_ocr_pendientes_count": len(pdfs_ocr_pend),
         "causa_real": causa_real_ciclo,
         "hallazgos_nuevos": hallazgos,
+        "novedades_pendientes": novedades_pendientes,
+        "novedades_pendientes_count": len(novedades_pendientes),
         "alertas_terminos": alertas_terminos[:8],
         "detalle_error": causa_real_ciclo if causa_real_ciclo else ("" if revisar_ok_ciclo else (salida_rev or "Fallo o revisión incompleta en revisar_rama.py")[-400:]),
     }
 
     estado = _persistir_estado_vigilancia(estado)
     hallazgos = estado["hallazgos_nuevos"]
+    novedades_pendientes = estado["novedades_pendientes"]
     alertas_terminos = estado["alertas_terminos"]
     procesos_no_conf = estado.get("procesos_no_confirmados") or []
     txt_no_conf = formatear_alerta_no_confirmados(procesos_no_conf)
@@ -1350,10 +1574,8 @@ def _ciclo_vigilancia_bloqueado(
         pass
 
     parciales_post = ordenar_por_fecha_reciente([
-        p for p in procesos_post_rev
-        if p.get("activo", True) is not False
-        and p.get("estado_consulta") == "revision_parcial"
-        and str(p.get("radicado") or "").strip() in set(estado["radicados_pendientes"])
+        p for p in parciales_procs
+        if str(p.get("radicado") or "").strip() in set(estado["radicados_pendientes"])
     ])
     hallazgos_ord = ordenar_por_fecha_reciente(hallazgos)
     bloques_alerta = []
@@ -1412,39 +1634,37 @@ def _ciclo_vigilancia_bloqueado(
 
     try:
         err_meta = int(meta_resumen.get("errores_portal", 0))
-        parc_meta = int(meta_resumen.get("revisiones_parciales", 0))
-        no_conf_eff = err_meta + reintentos_pend_n
-        niv_vig = "INFO" if (revisar_ok_ciclo and not degradado_ciclo and no_conf_eff == 0 and parc_meta == 0) else ("WARN" if ok_rev else "ERROR")
-        if not ok_rev or (not revisar_ok_ciclo and estado["procesos_activos"] > 0 and no_conf_eff >= estado["procesos_activos"]):
-            estado_rev = "error_externo"
-        elif degradado_ciclo or no_conf_eff > 0 or parc_meta > 0 or not revisar_ok_ciclo:
-            estado_rev = "parcial"
-        elif len(hallazgos) > 0:
-            estado_rev = "novedades"
-        else:
-            estado_rev = "ok"
+        niv_vig = "INFO" if estado_rev in ("ok", "novedades") else ("WARN" if estado_rev == "parcial" else "ERROR")
         explicacion_rev = ""
         if estado_rev in ("error_externo", "parcial"):
             try:
                 from vigilancia_fondo import explicar_error_externo
-                causa_raw = str(estado.get("causa_real") or estado.get("detalle_error") or meta_resumen.get("error") or "").strip()
+                causa_raw = str(estado.get("causa_real") or estado.get("detalle_error") or "").strip()
                 explicacion_rev = explicar_error_externo(causa_raw, estado=estado_rev)
             except Exception:
-                explicacion_rev = ""
+                explicacion_rev = str(estado.get("causa_real") or "")
         elif estado_rev == "novedades":
             explicacion_rev = f"Revisión completada con {len(hallazgos)} novedad(es) en {estado['procesos_activos']} proceso(s)."
         else:
-            explicacion_rev = f"Revisión completada: {estado['procesos_activos']} proceso(s) verificado(s) sin novedades."
+            explicacion_rev = f"Revisión completada: {completos_n}/{estado['procesos_activos']} proceso(s) completo(s) sin novedades."
         bitacora_ejecucion.registrar(
             niv_vig,
             "vigilancia_rama",
-            f"Ciclo vigilancia completado: activos={estado['procesos_activos']}, novedades={len(hallazgos)}, no_confirmadas={no_conf_eff}, parciales={parc_meta}",
+            f"Ciclo vigilancia completado: activos={estado['procesos_activos']}, completos={completos_n}, parciales={parciales_n}, no_confirmadas={no_conf_eff}, novedades={len(hallazgos)}",
             evento="ciclo_vigilancia",
             contexto={
                 "estado_revision": estado_rev,
+                "motivo_ciclo": motivo_ciclo,
+                "presupuesto_agotado": presupuesto_agotado_ciclo,
+                "causa_real": causa_real_ciclo,
                 "explicacion": explicacion_rev,
                 "activos": int(estado["procesos_activos"]),
+                "completos": completos_n,
+                "verificados": completos_n,
+                "parciales": parciales_n,
+                "revisiones_parciales": parciales_n,
                 "novedades": len(hallazgos),
+                "novedades_pendientes_count": len(novedades_pendientes),
                 "no_confirmadas": no_conf_eff,
                 "revisar_ok": revisar_ok_ciclo,
                 "descargar_ok": ok_desc,
@@ -1452,7 +1672,6 @@ def _ciclo_vigilancia_bloqueado(
                 "degradado": degradado_ciclo,
                 "errores_portal": err_meta,
                 "reintentos_pendientes": reintentos_pend_n,
-                "revisiones_parciales": parc_meta,
                 "pdfs_ocr_pendientes": len(pdfs_ocr_pend),
             },
         )
@@ -1463,8 +1682,8 @@ def _ciclo_vigilancia_bloqueado(
         bitacora_consultorio.registrar_evento(
             modulo="Vigilancia Rama Judicial",
             accion="Verificación de publicaciones procesales",
-            detalle=f"Procesos monitoreados: {estado['procesos_activos']} | Novedades: {len(hallazgos)} | Consultas no confirmadas: {meta_resumen.get('errores_portal', 0)}",
-            nivel="INFO" if ok_rev else "WARN",
+            detalle=f"Procesos monitoreados: {estado['procesos_activos']} | Completos: {completos_n} | Parciales: {parciales_n} | Novedades: {len(hallazgos)} | Sin confirmar: {no_conf_eff}",
+            nivel="INFO" if estado_rev in ("ok", "novedades") else "WARN",
         )
     except Exception:
         pass
