@@ -5,7 +5,7 @@ import plataforma
 import radicado_flexible
 import resiliencia
 import terminos_rama
-import base64, json, os, re, sys, tempfile, unicodedata
+import base64, json, os, re, sys, tempfile, unicodedata, urllib.parse
 from datetime import datetime, timedelta
 
 if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
@@ -598,7 +598,11 @@ JS_COLLECT_DOCS = r"""(function() {
     if (!href || /infografia\+publicaciones|utdi_portales_abc/i.test(href)) return;
     const txt = (a.innerText || '').trim();
     const title = (a.getAttribute('title') || a.getAttribute('download') || '').trim();
-    const pathSeg = decodeURIComponent((href.split('?')[0].split('/').pop() || '')).trim();
+    const segs = href.split('?')[0].split('#')[0].split('/').filter(Boolean).map(s => {
+      try { return decodeURIComponent(s).trim(); } catch (_) { return s.trim(); }
+    }).filter(Boolean);
+    const pdfSeg = [...segs].reverse().find(s => reExt.test(s)) || '';
+    const pathSeg = pdfSeg || (segs.length ? segs[segs.length - 1] : '');
     const nombre = (reExt.test(title) ? title : (reExt.test(txt) ? txt : (reExt.test(pathSeg) ? pathSeg : (txt || title || pathSeg))));
     if (!nombre || /^(ver instructivo|ver abc)$/i.test(nombre)) return;
     if (!reExt.test(nombre) && !reExt.test(href) && !/get_file|\/documents\//i.test(href)) return;
@@ -622,7 +626,7 @@ JS_FILTER_DOCS = r"""(function(q) {
   return true;
 })"""
 
-def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""):
+def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada="", enlace_directo=""):
     filtros = derivar_filtros(proc)
     rad = filtros["radicado"]
     fecha_obj = _validar_fecha_iso(fecha_obj)
@@ -657,11 +661,16 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
     page = QWebEnginePage(profile)
     page.settings().setAttribute(QWebEngineSettings.WebAttribute.PdfViewerEnabled, False)
 
+    enlace_directo_norm = _normalizar_url_portal(enlace_directo)
+    es_directo_pdf = bool(enlace_directo_norm and _es_enlace_pdf_directo(enlace_directo_norm))
     st = {
-        "profile": profile, "page": page, "fase": "inicio", "done": False, "err": "",
+        "profile": profile, "page": page,
+        "fase": "directo_pdf" if es_directo_pdf else ("directo_detalle" if enlace_directo_norm else "inicio"),
+        "done": False, "err": "",
         "resultado": None, "descarga_dest": "", "descarga_ok": False, "recargado": False,
         "paso_filtro": 0, "reintentos_paso": 0, "docs_tabla": [], "busqueda_interna_hecha": False,
         "cat_clicks": 0, "tmps_activos": set(),
+        "despacho_confirmado": bool(enlace_directo_norm),
     }
     tmp_estado_dir = tempfile.TemporaryDirectory(prefix="gemma_estado_")
 
@@ -776,6 +785,8 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
         def tras_paso(res):
             if isinstance(res, str) and res.startswith("OK:"):
                 log(f"Filtro {etiq} -> {res}")
+                if etiq == "DESPACHO":
+                    st["despacho_confirmado"] = True
                 st["paso_filtro"] += 1
                 st["reintentos_paso"] = 0
                 QTimer.singleShot(1600, ejecutar_paso_filtro)
@@ -854,9 +865,21 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
     def recolectar_docs_detalle(intentos=0):
         def tras_docs(raw):
             try:
-                docs = json.loads(raw or "[]")
+                raw_docs = json.loads(raw or "[]")
             except Exception:
-                docs = []
+                raw_docs = []
+            docs = []
+            for d in raw_docs if isinstance(raw_docs, list) else []:
+                if not isinstance(d, dict):
+                    continue
+                href_d = str(d.get("href") or "").strip()
+                nom_d = str(d.get("nombre") or "").strip()
+                if href_d and not nom_d.lower().endswith(".pdf"):
+                    nom_url = _nombre_desde_url_portal(href_d)
+                    if nom_url.lower().endswith(".pdf"):
+                        nom_d = nom_url
+                if nom_d:
+                    docs.append({"nombre": nom_d, "href": href_d})
             if not docs and intentos < (4 if st["busqueda_interna_hecha"] else 30):
                 QTimer.singleShot(1500, lambda: recolectar_docs_detalle(intentos + 1))
                 return
@@ -865,7 +888,7 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
             elif not docs:
                 terminar("Abrí el detalle de la publicación pero no aparecieron PDFs adjuntos.")
                 return
-            pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})" if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad)
+            despacho_confirmado = bool(st.get("despacho_confirmado"))
             solo_estados_sin_paginar = (
                 bool(docs)
                 and len(docs) < 10
@@ -873,16 +896,18 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
                 and not st["busqueda_interna_hecha"]
             )
             ya_esta_auto = any(
-                re.search(pat_rad, _norm(d["nombre"])) and not es_documento_estado_general(d["nombre"])
+                bool(_coincide_radicado_archivo(d["nombre"], rad, permitir_corto=despacho_confirmado))
+                and not es_documento_estado_general(d["nombre"])
                 for d in docs
             )
             if not solo_estados_sin_paginar:
-                if not ya_esta_auto and not st["busqueda_interna_hecha"] and filtros["consecutivo"]:
+                termino_cons = filtros.get("consecutivo_sin_ceros") or filtros.get("consecutivo")
+                if not ya_esta_auto and not st["busqueda_interna_hecha"] and termino_cons:
                     st["busqueda_interna_hecha"] = True
                     st["docs_tabla"] = docs
-                    log(f"Filtrando tabla interna por consecutivo {filtros['consecutivo']}...")
+                    log(f"Filtrando tabla interna por consecutivo {termino_cons}...")
                     page.runJavaScript(
-                        f"{JS_FILTER_DOCS}({json.dumps(filtros['consecutivo'])})",
+                        f"{JS_FILTER_DOCS}({json.dumps(termino_cons)})",
                         lambda ok: QTimer.singleShot(2500 if ok else 300, lambda: recolectar_docs_detalle(0))
                     )
                     return
@@ -934,8 +959,14 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
 
         nombres_visibles = [d["nombre"] for d in st["docs_tabla"]]
         candidatos_sueltos = [d for d in st["docs_tabla"] if not es_documento_estado_general(d["nombre"])]
-        pat_rad = rf"(?:{re.escape(filtros['anio'])}[\s._-]*0*{re.escape(filtros['consecutivo_sin_ceros'])}\b|\b0*{re.escape(filtros['consecutivo_sin_ceros'])}[\s._-]+{re.escape(filtros['anio'])}\b|{re.escape(rad)})" if filtros["anio"] and filtros["consecutivo_sin_ceros"] else re.escape(rad)
-        if _debe_abortar_radicado_ausente_en_estado(estado_pdf_leido, fila, candidatos_sueltos, pat_rad):
+        despacho_confirmado = bool(st.get("despacho_confirmado") or estado_pdf_leido)
+        if _debe_abortar_radicado_ausente_en_estado(
+            estado_pdf_leido,
+            fila,
+            candidatos_sueltos,
+            rad,
+            despacho_confirmado=despacho_confirmado,
+        ):
             st["radicado_no_en_estado"] = True
             terminar(
                 f"El proceso con radicado {rad} no aparece en esta publicación/estado del despacho."
@@ -953,25 +984,14 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
             )
             return
 
-        pistas = set(_norm(anotacion + " " + palabras_extra).split())
-        pistas -= {"AUTO", "DE", "DEL", "LA", "EL", "LOS", "LAS", "POR", "CON", "PARA", "QUE", "DOCUMENTO", "DESCARGA", "RESUMEN"}
-        apellidos = [w for w in _norm(proc.get("nombre", "")).split() if len(w) >= 4]
-
-        mejor_doc, mejor_pts = None, -999
-        for d in candidatos_sueltos:
-            u = _norm(d["nombre"])
-            pts = 0
-            if re.search(pat_rad, u):
-                pts += 130
-            if any(ap in u for ap in apellidos):
-                pts += 60
-            for p in pistas:
-                if len(p) >= 4 and p in u:
-                    pts += 35
-            if "AUTO" in u:
-                pts += 15
-            if pts > mejor_pts:
-                mejor_pts, mejor_doc = pts, d
+        mejor_doc, mejor_pts = _seleccionar_mejor_auto(
+            candidatos_sueltos,
+            rad,
+            proc,
+            anotacion=anotacion,
+            palabras_extra=palabras_extra,
+            despacho_confirmado=despacho_confirmado,
+        )
 
         if not mejor_doc or mejor_pts < 40:
             st["sin_providencia_suelta"] = True
@@ -1028,6 +1048,13 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
         bajar_archivo(mejor_doc["href"], ruta_final, al_bajar_auto)
 
     def on_load_inicio(ok):
+        if st["fase"] == "directo_detalle":
+            if not ok:
+                terminar("No se pudo abrir el enlace verificado de la publicación.")
+                return
+            st["fase"] = "detalle"
+            QTimer.singleShot(1500, recolectar_docs_detalle)
+            return
         if st["fase"] != "inicio":
             return
         if not ok:
@@ -1052,7 +1079,53 @@ def navegar_y_descargar_auto(proc, fecha_obj, palabras_extra, fecha_detectada=""
     page.loadFinished.connect(on_load_inicio)
     QTimer.singleShot(300000, lambda: terminar("Tiempo máximo de 5 minutos agotado navegando Publicaciones Procesales."))
     try:
-        page.load(QUrl(URL_INICIO))
+        if es_directo_pdf:
+            nombre_url = _nombre_desde_url_portal(enlace_directo_norm, fallback="auto_rama.pdf") or "auto_rama.pdf"
+            fecha_tag = fecha_obj or "sin_fecha"
+            nombre_final = f"{_slug(proc['nombre'])}_{fecha_tag}_{_slug(re.sub(r'\.pdf$', '', nombre_url, flags=re.I))}.pdf"
+            ruta_final = os.path.join(CARPETA_DESCARGAS, nombre_final)
+
+            def al_bajar_directo(ok):
+                if not ok:
+                    terminar(f"No se pudo descargar el enlace verificado '{nombre_url}'.")
+                    return
+                valido_pdf, motivo_pdf = validar_archivo_pdf(ruta_final)
+                if not valido_pdf:
+                    if os.path.exists(ruta_final):
+                        try:
+                            os.remove(ruta_final)
+                        except OSError:
+                            pass
+                    detalle = f" ({motivo_pdf})" if motivo_pdf else ""
+                    terminar(f"El enlace verificado '{nombre_url}' no entregó un PDF válido{detalle}.")
+                    return
+                contenido = leer_pdf_completo(ruta_final)
+                terms = terminos_rama.registrar_desde_pdf(proc.get("nombre", ""), rad, proc.get("despacho", ""), fecha_obj, contenido, nombre_url)
+                info_prob = registrar_descarga_probatoria(
+                    rad,
+                    ruta_final,
+                    nombre_doc=nombre_url,
+                    fecha_publicacion=fecha_obj,
+                    descripcion="",
+                )
+                st["resultado"] = {
+                    "terminos_detectados_y_calculados": terms,
+                    "ok": True, "modo": "incognito", "proceso": proc.get("nombre"), "radicado": rad,
+                    "despacho": proc.get("despacho"), "fecha_publicacion": fecha_obj,
+                    "anotacion_en_estado": "No especificada", "fila_en_estado": "",
+                    "documento_descargado": nombre_url, "archivo_guardado": ruta_final,
+                    "registro_probatorio": info_prob.get("registro_probatorio"),
+                    "carpeta_probatoria": info_prob.get("carpeta_probatoria"),
+                    "alertas_terminos": info_prob.get("alertas_terminos") or [],
+                    "contenido_completo_pdf": contenido[:9000],
+                }
+                terminar("")
+
+            QTimer.singleShot(0, lambda: bajar_archivo(enlace_directo_norm, ruta_final, al_bajar_directo))
+        elif enlace_directo_norm:
+            page.load(QUrl(enlace_directo_norm))
+        else:
+            page.load(QUrl(URL_INICIO))
         app.exec()
         if st["resultado"]:
             degradacion_servicios.limpiar_checkpoint(f"descargar_rama:{rad}")
@@ -1187,12 +1260,77 @@ def registrar_descarga_probatoria(
     }
 
 
-def _debe_abortar_radicado_ausente_en_estado(estado_pdf_leido, fila, candidatos_sueltos, pat_rad):
+def _coincide_radicado_archivo(nombre_archivo, radicado, permitir_corto=True):
+    """Retorna 'completo' | 'corto' | '' si nombre_archivo corresponde al radicado (vía radicado_flexible)."""
+    txt = str(nombre_archivo or "").strip()
+    rad_str = str(radicado or "").strip()
+    if not txt or not rad_str:
+        return ""
+    nivel = radicado_flexible.coincide(txt, rad_str)
+    if nivel == "completo":
+        return "completo"
+    if nivel == "corto":
+        return "corto" if permitir_corto else ""
+    if radicado_flexible.crear_reglas(rad_str) is None:
+        if re.search(rf"(?<!\d){re.escape(_norm(rad_str))}(?!\d)", _norm(txt)):
+            return "completo"
+    return ""
+
+
+def _seleccionar_mejor_auto(
+    candidatos_sueltos,
+    radicado,
+    proc,
+    anotacion="",
+    palabras_extra="",
+    despacho_confirmado=True,
+):
+    """Puntúa y selecciona el mejor PDF de providencia suelta para el proceso."""
+    pistas = set(_norm(f"{anotacion} {palabras_extra}").split())
+    pistas -= {
+        "AUTO", "DE", "DEL", "LA", "EL", "LOS", "LAS", "POR", "CON",
+        "PARA", "QUE", "DOCUMENTO", "DESCARGA", "RESUMEN",
+    }
+    apellidos = [w for w in _norm((proc or {}).get("nombre", "")).split() if len(w) >= 4]
+    permitir_corto = bool(despacho_confirmado)
+
+    mejor_doc, mejor_pts = None, -999
+    for d in (candidatos_sueltos or []):
+        if not isinstance(d, dict):
+            continue
+        nombre_doc = str(d.get("nombre", "") or "")
+        u = _norm(nombre_doc)
+        pts = 0
+        nivel_rad = _coincide_radicado_archivo(nombre_doc, radicado, permitir_corto=permitir_corto)
+        if nivel_rad == "completo":
+            pts += 150
+        elif nivel_rad == "corto":
+            pts += 130
+        if any(ap in u for ap in apellidos):
+            pts += 60
+        for p in pistas:
+            if len(p) >= 4 and p in u:
+                pts += 35
+        if "AUTO" in u:
+            pts += 15
+        if pts > mejor_pts:
+            mejor_pts, mejor_doc = pts, d
+    return mejor_doc, mejor_pts
+
+
+def _debe_abortar_radicado_ausente_en_estado(
+    estado_pdf_leido,
+    fila,
+    candidatos_sueltos,
+    radicado,
+    despacho_confirmado=True,
+):
     """Retorna True si el estado PDF fue leído, el radicado no figura en él y no hay adjunto directo por radicado."""
     if not estado_pdf_leido or str(fila or "").strip():
         return False
+    permitir_corto = bool(despacho_confirmado)
     hay_adjunto_por_radicado = any(
-        re.search(pat_rad, _norm(d.get("nombre", "")).replace("_", " "))
+        bool(_coincide_radicado_archivo(d.get("nombre", ""), radicado, permitir_corto=permitir_corto))
         for d in (candidatos_sueltos or [])
         if isinstance(d, dict)
     )
@@ -1206,6 +1344,83 @@ def _publicacion_despacho_verificado(pub):
     if pub.get("despacho_confirmado") is not True:
         return False
     return bool(str(pub.get("fase") or "").strip() or str(pub.get("verificado_en") or "").strip())
+
+
+def _normalizar_url_portal(url):
+    u = str(url or "").strip()
+    if not u:
+        return ""
+    if u.startswith("/"):
+        return "https://publicacionesprocesales.ramajudicial.gov.co" + u
+    if u.startswith("https://") or u.startswith("http://"):
+        return u
+    return ""
+
+
+def _nombre_desde_url_portal(url, fallback=""):
+    """Extrae el nombre .pdf desde una URL Liferay (/documents/.../<archivo>.pdf/<uuid>)."""
+    u = str(url or "").strip()
+    fb = str(fallback or "").strip()
+    if not u:
+        return fb
+    try:
+        path = urllib.parse.urlsplit(u).path or ""
+    except Exception:
+        path = u.split("?", 1)[0].split("#", 1)[0]
+    segmentos = [
+        seg_dec
+        for seg in path.split("/")
+        for seg_dec in (urllib.parse.unquote(seg).strip(),)
+        if seg_dec
+    ]
+    for seg in reversed(segmentos):
+        if seg.lower().endswith(".pdf"):
+            return seg
+    if fb:
+        return fb
+    return segmentos[-1] if segmentos else ""
+
+
+def _es_enlace_pdf_directo(url):
+    u = str(url or "").strip()
+    if not u:
+        return False
+    try:
+        base_path = (urllib.parse.urlsplit(u).path or "").lower()
+    except Exception:
+        base_path = u.split("?", 1)[0].split("#", 1)[0].lower()
+    tiene_seg_pdf = _nombre_desde_url_portal(u).lower().endswith(".pdf")
+    return base_path.endswith(".pdf") or tiene_seg_pdf or "/documents/" in base_path or "get_file" in u.lower()
+
+
+def _extraer_enlace_verificado(proc, fecha_obj=""):
+    """Retorna el enlace verificado más reciente en historial_portal (despacho_confirmado=True) si es utilizable."""
+    if not isinstance(proc, dict):
+        return ""
+    rad = derivar_filtros(proc).get("radicado") or str(proc.get("radicado") or "").strip()
+    fecha_req = _validar_fecha_iso(fecha_obj)
+    candidatos = []
+    for idx, pub in enumerate(proc.get("historial_portal") or []):
+        if not _publicacion_despacho_verificado(pub):
+            continue
+        enlace = _normalizar_url_portal(pub.get("enlace") or pub.get("url") or pub.get("detail_url"))
+        if not enlace or enlace.rstrip("/") == URL_INICIO.rstrip("/"):
+            continue
+        f_pub = _validar_fecha_iso(pub.get("fecha_iso") or pub.get("fecha"))
+        if fecha_req and f_pub and f_pub != fecha_req:
+            continue
+        if _es_enlace_pdf_directo(enlace):
+            nombre_url = _nombre_desde_url_portal(enlace, fallback=pub.get("titulo", ""))
+            if es_documento_estado_general(nombre_url):
+                continue
+            if nombre_url and not _coincide_radicado_archivo(nombre_url, rad, permitir_corto=True):
+                continue
+        f_ord = f_pub or _validar_fecha_iso(pub.get("fecha_detectada") or pub.get("fecha_deteccion")) or ""
+        candidatos.append((f_ord, -idx, enlace))
+    if not candidatos:
+        return ""
+    candidatos.sort(reverse=True)
+    return candidatos[0][2]
 
 
 def ejecutar_solicitud(consulta):
@@ -1235,6 +1450,20 @@ def ejecutar_solicitud(consulta):
         if fechas:
             fecha_obj = fechas[0]
     fecha_detectada = "" if fecha_obj else extraer_fecha_detectada(proc)
+    enlace_directo = _extraer_enlace_verificado(proc, fecha_obj=fecha_obj)
+    if enlace_directo:
+        res_directo = navegar_y_descargar_auto(
+            proc,
+            fecha_obj,
+            consulta,
+            fecha_detectada=fecha_detectada,
+            enlace_directo=enlace_directo,
+        )
+        if isinstance(res_directo, dict) and (
+            res_directo.get("ok") or res_directo.get("sin_providencia_suelta")
+        ):
+            return res_directo
+        log("Enlace verificado no entregó descarga; aplicando fallback a URL_INICIO.", nivel="INFO")
     return navegar_y_descargar_auto(proc, fecha_obj, consulta, fecha_detectada=fecha_detectada)
 
 if __name__ == "__main__":

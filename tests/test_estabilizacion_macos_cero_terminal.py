@@ -124,7 +124,7 @@ def test_docs_cero_terminal_windows_y_macos():
     js = (RAIZ / "docs" / "app.js").read_text(encoding="utf-8")
     ver = json.loads((RAIZ / "docs" / "version.json").read_text(encoding="utf-8"))
 
-    assert ver["version"] == "1.3.4"
+    assert ver["version"] == "1.3.5"
 
     # Pestaña inicial Windows, macOS al lado, sin terminal como principal
     assert 'class="os-tab is-active" role="tab" aria-selected="true" data-os="windows"' in html

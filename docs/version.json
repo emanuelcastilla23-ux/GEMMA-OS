@@ -1,4 +1,4 @@
 {
-  "version": "1.3.4",
-  "notas": "Experiencia 100% cero-terminal en Windows y macOS: instaladores de doble clic sin Git ni terminal (Instalar_GEMMA_OS.bat y Instalar_GEMMA_OS_macOS.command), acceso directo unificado en pythonw.exe (Windows) y GEMMA OS.app (macOS) con autorreparación tras actualizar, flujo automático sin choice en Windows, OCR con detección automática de Tesseract y respaldo PyMuPDF sin Poppler, guardado atómico tolerante a bloqueos y detección automática de parches dentro de 1.3.4. Rama Judicial: consulta integrada de últimas actuaciones en CPNU, cobertura retrospectiva en vacancia judicial y actualización en vivo desde el botón Consultar."
+  "version": "1.3.5",
+  "notas": "Versión estable 1.3.5: Mapa Procesal interactivo cronológico y grafo estilo Obsidian con notas locales en la carpeta del caso, auto-ingesta de Estados, Traslados, CPNU, Términos y PDFs, descarga corregida de providencias con radicado corto y URLs Liferay, y motor judicial estabilizado para Windows y macOS."
 }

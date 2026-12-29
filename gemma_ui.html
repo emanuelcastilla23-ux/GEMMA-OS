@@ -346,6 +346,614 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10);
 }
 .g-range { width: 100%; accent-color: var(--accent); }
+
+/* ===== Mapa Procesal (Obsidian Overlay — aislado con prefijo .mp-) ===== */
+#mpOverlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  flex-direction: column;
+  background-color: var(--bg-backdrop);
+  color: var(--text-primary);
+  font-family: Inter, system-ui, sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+#mpOverlay.mp-open {
+  display: flex;
+}
+.mp-topbar {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-base);
+  border-bottom: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+.mp-tabstrip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px 0 10px;
+  background-color: var(--bg-backdrop);
+  border-bottom: 1px solid var(--border-hairline);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mp-tabstrip::-webkit-scrollbar { display: none; }
+.mp-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 210px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 7px 7px 0 0;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.mp-tab:hover { color: var(--text-primary); background-color: var(--bg-card); }
+.mp-tab.mp-active {
+  color: var(--text-primary);
+  background-color: var(--bg-base);
+  border-color: var(--border-hairline);
+  position: relative;
+  top: 1px;
+}
+.mp-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-tab-dot { width: 7px; height: 7px; border-radius: 9999px; flex-shrink: 0; }
+.mp-tab-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.mp-tab-x:hover { color: var(--text-primary); background-color: var(--bg-elevated); }
+.mp-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+}
+.mp-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.mp-head-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mp-head-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+.mp-rad {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.mp-sep { color: var(--text-muted); }
+.mp-head-desp {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mp-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+.mp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.mp-pill-dot { width: 6px; height: 6px; border-radius: 9999px; flex-shrink: 0; }
+.mp-pill-priv {
+  background-color: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #f59e0b;
+  cursor: help;
+}
+.mp-pill-term {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.mp-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.mp-seg {
+  display: inline-flex;
+  align-items: center;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+.mp-seg-btn {
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.mp-seg-btn:hover { color: var(--text-primary); }
+.mp-seg-btn.mp-on {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+.mp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border-radius: 8px;
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  cursor: pointer;
+  transition: opacity 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+  white-space: nowrap;
+}
+.mp-btn:hover { border-color: var(--accent-border); }
+.mp-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.mp-btn-accent {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+.mp-btn-solid {
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+}
+.mp-btn-danger {
+  background-color: rgba(248, 113, 113, 0.12);
+  color: var(--danger);
+  border-color: rgba(248, 113, 113, 0.35);
+}
+.mp-btn-icon {
+  padding: 5px 7px;
+  font-size: 12px;
+  line-height: 1;
+}
+.mp-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  font-size: 11.5px;
+  background-color: var(--active-soft);
+  color: var(--active-state);
+  border-bottom: 1px solid var(--active-border);
+  flex-shrink: 0;
+}
+.mp-banner.mp-show { display: flex; }
+.mp-banner-warn {
+  background-color: rgba(245, 158, 11, 0.12);
+  color: #f59e0b;
+  border-bottom-color: rgba(245, 158, 11, 0.32);
+}
+.mp-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+.mp-sidebar {
+  width: 280px;
+  min-width: 240px;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-base);
+  border-right: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.mp-sidebar.mp-collapsed { display: none; }
+.mp-side-head {
+  padding: 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mp-input {
+  width: 100%;
+  padding: 6px 9px;
+  font-size: 12px;
+  border-radius: 7px;
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  outline: none;
+  user-select: text;
+}
+.mp-input:focus { border-color: var(--accent-border); }
+.mp-textarea {
+  width: 100%;
+  min-height: 110px;
+  padding: 8px 9px;
+  font-size: 12px;
+  line-height: 1.5;
+  border-radius: 7px;
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  outline: none;
+  resize: vertical;
+  user-select: text;
+  font-family: Inter, system-ui, sans-serif;
+}
+.mp-textarea:focus { border-color: var(--accent-border); }
+.mp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.mp-chip {
+  padding: 3px 7px;
+  font-size: 10.5px;
+  font-weight: 500;
+  border-radius: 9999px;
+  background-color: var(--bg-card);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-hairline);
+  cursor: pointer;
+}
+.mp-chip:hover { color: var(--text-primary); border-color: var(--accent-border); }
+.mp-chip.mp-on {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+.mp-node-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mp-node-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background-color: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.mp-node-item:hover { background-color: var(--bg-card); }
+.mp-node-item.mp-selected {
+  background-color: var(--bg-elevated);
+  border-color: var(--accent-border);
+}
+.mp-node-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.mp-node-item-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.35;
+}
+.mp-side-foot {
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  gap: 6px;
+}
+.mp-side-foot .mp-btn { flex: 1 1 0; justify-content: center; }
+.mp-canvas-wrap {
+  flex: 1 1 auto;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg-backdrop);
+  background-image: radial-gradient(var(--border-hairline) 1px, transparent 1px);
+  background-size: 22px 22px;
+  min-width: 0;
+}
+.mp-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+.mp-svg.mp-grabbing { cursor: grabbing; }
+.mp-svg.mp-connecting { cursor: crosshair; }
+.mp-edge-label-tip {
+  position: absolute;
+  pointer-events: none;
+  display: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--shadow-window);
+  z-index: 12;
+  max-width: 240px;
+}
+.mp-connect-hint {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  background-color: var(--bg-elevated);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--shadow-window);
+  z-index: 10;
+}
+.mp-connect-hint.mp-show { display: inline-flex; }
+.mp-canvas-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 8;
+}
+.mp-gear-wrap {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  z-index: 11;
+}
+.mp-settings-pop {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: 34px;
+  width: 240px;
+  padding: 12px;
+  border-radius: 10px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-window);
+  flex-direction: column;
+  gap: 10px;
+  font-size: 11.5px;
+}
+.mp-settings-pop.mp-show { display: flex; }
+.mp-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+.mp-settings-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-secondary);
+}
+.mp-empty-state {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 6;
+  pointer-events: none;
+}
+.mp-empty-state.mp-show { display: flex; }
+.mp-empty-card {
+  pointer-events: auto;
+  max-width: 380px;
+  padding: 22px;
+  border-radius: 12px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-window);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mp-loading {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background-color: color-mix(in srgb, var(--bg-backdrop) 72%, transparent);
+  z-index: 15;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.mp-loading.mp-show { display: flex; }
+.mp-inspector {
+  width: 340px;
+  min-width: 280px;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-base);
+  border-left: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.mp-inspector.mp-collapsed { display: none; }
+.mp-insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.mp-insp-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  user-select: text;
+}
+.mp-card {
+  padding: 10px;
+  border-radius: 9px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mp-section-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.mp-kv {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.mp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+}
+.mp-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 11px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+.mp-tag button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 1px;
+}
+.mp-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  font-size: 11px;
+}
+.mp-doc-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.mp-doc-btn:hover { border-color: var(--accent-border); color: var(--accent); }
+.mp-save-ind { font-size: 10.5px; font-weight: 500; color: var(--text-muted); }
+.mp-save-ind.mp-saving { color: var(--accent); }
+.mp-save-ind.mp-saved { color: var(--active-state); }
+.mp-save-ind.mp-err { color: var(--danger); }
   </style>
 </head>
 <body class="h-screen overflow-hidden">
@@ -1459,12 +2067,26 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       send({ a: 'marcar_novedad_vista', rad: radicado });
     };
 
+    window.__analizarExpedienteEnAsistente = function(radicado, despachoFallback) {
+      const proc = procesos.find(p => p.radicado === radicado);
+      const rad = proc ? proc.radicado : radicado;
+      const desp = (proc && proc.despacho) || despachoFallback || 'Despacho judicial';
+      if (!rad) return;
+      if (proc && proc.conNovedad && typeof console !== 'undefined') {
+        try { console.log('__GEMMA__' + JSON.stringify({ a: 'marcar_novedad_vista', rad: proc.radicado })); } catch (e) {}
+      }
+      switchTab('asistente');
+      sendUserCommand(`Revisar en vivo el estado y última actuación del radicado ${formatRadicado(rad)} (${desp})`);
+    };
+
     window.consultarExpedienteEnAsistente = function(radicado) {
       const proc = procesos.find(p => p.radicado === radicado);
+      if (window.MapaProcesal && typeof window.MapaProcesal.abrir === 'function') {
+        window.MapaProcesal.abrir(radicado, { marcarVista: Boolean(proc && proc.conNovedad), procesoLocal: proc || null });
+        return;
+      }
       if (!proc) return;
-      if (proc.conNovedad) send({ a: 'marcar_novedad_vista', rad: proc.radicado });
-      switchTab('asistente');
-      sendUserCommand(`Revisar en vivo el estado y última actuación del radicado ${formatRadicado(proc.radicado)} (${proc.despacho})`);
+      window.__analizarExpedienteEnAsistente(proc.radicado, proc.despacho);
     };
 
     window.descargarProvidencia = function(radicado) {
@@ -3150,6 +3772,1557 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   send({ a: 'listo' });
 })();
 
+</script>
+
+<!-- Overlay Mapa Procesal (Obsidian — 100% encapsulado .mp- / window.MapaProcesal) -->
+<div id="mpOverlay" role="dialog" aria-modal="true" aria-label="Mapa Cronológico y Grafo Procesal">
+  <div class="mp-topbar">
+    <div id="mpTabs" class="mp-tabstrip" role="tablist"></div>
+    <div class="mp-header">
+      <div class="mp-head-left">
+        <button type="button" id="mpToggleLeft" class="mp-btn mp-btn-icon" title="Mostrar/ocultar explorador lateral">☰</button>
+        <div class="mp-head-meta">
+          <div id="mpSub" class="mp-head-sub"></div>
+          <div id="mpDesp" class="mp-head-desp"></div>
+          <div id="mpPills" class="mp-pills"></div>
+        </div>
+      </div>
+      <div class="mp-head-actions">
+        <div class="mp-seg" role="group" aria-label="Modo de visualización">
+          <button type="button" id="mpModeChrono" class="mp-seg-btn mp-on" title="Vista cronológica (atajo 1)">Cronológico</button>
+          <button type="button" id="mpModeGraph" class="mp-seg-btn" title="Vista grafo estilo Obsidian (atajo 2)">Grafo</button>
+        </div>
+        <button type="button" id="mpRefreshBtn" class="mp-btn" title="Consultar actuaciones recientes en Rama Judicial">Actualizar desde Rama</button>
+        <button type="button" id="mpAskAssistantBtn" class="mp-btn" title="Cerrar mapa y consultar este radicado en el Asistente">Analizar en Asistente</button>
+        <button type="button" id="mpToggleRight" class="mp-btn mp-btn-icon" title="Mostrar/ocultar inspector derecho">◨</button>
+        <button type="button" id="mpCloseBtn" class="mp-btn mp-btn-accent" title="Cerrar mapa (Esc)">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="mpVigBanner" class="mp-banner" role="status">
+    <span id="mpVigText">Revisión de la Rama Judicial en curso. El mapa no duplicará peticiones; puedes seguir leyendo y editando notas con normalidad.</span>
+    <button type="button" id="mpVigDismiss" class="mp-tab-x" title="Ocultar aviso">×</button>
+  </div>
+
+  <div class="mp-workspace">
+    <!-- Barra lateral izquierda plegable -->
+    <aside id="mpLeft" class="mp-sidebar">
+      <div class="mp-side-head">
+        <input id="mpSearch" type="search" class="mp-input" placeholder="Buscar actuaciones, notas o fechas..." autocomplete="off" />
+        <div id="mpTypeFilters" class="mp-chips">
+          <button type="button" class="mp-chip mp-on" data-mp-type="todos">Todos</button>
+          <button type="button" class="mp-chip" data-mp-type="estado">Estados</button>
+          <button type="button" class="mp-chip" data-mp-type="traslado">Traslados</button>
+          <button type="button" class="mp-chip" data-mp-type="actuacion">CPNU</button>
+          <button type="button" class="mp-chip" data-mp-type="manual">Notas</button>
+          <button type="button" class="mp-chip" data-mp-type="archivado">Archivados</button>
+        </div>
+        <div id="mpTagFilters" class="mp-chips"></div>
+      </div>
+      <div id="mpNodeList" class="mp-node-list"></div>
+      <div class="mp-side-foot">
+        <button type="button" id="mpNewNoteBtn" class="mp-btn mp-btn-accent">+ Nueva nota</button>
+        <button type="button" id="mpConnectBtn" class="mp-btn">Conectar nodos</button>
+      </div>
+    </aside>
+
+    <!-- Lienzo interactivo central -->
+    <main id="mpCanvasWrap" class="mp-canvas-wrap">
+      <svg id="mpSvg" class="mp-svg" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="mpArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"></path>
+          </marker>
+          <marker id="mpArrowDim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--text-muted)"></path>
+          </marker>
+        </defs>
+        <g id="mpViewport"></g>
+      </svg>
+
+      <div id="mpEdgeTip" class="mp-edge-label-tip"></div>
+      <div id="mpConnectHint" class="mp-connect-hint">
+        <span id="mpConnectHintText">Modo enlace: selecciona el nodo origen</span>
+        <button type="button" id="mpConnectCancel" class="mp-tab-x" title="Cancelar conexión">×</button>
+      </div>
+
+      <div id="mpGearWrap" class="mp-gear-wrap">
+        <button type="button" id="mpGearBtn" class="mp-btn mp-btn-icon" title="Ajustes de vista y grafo">⚙</button>
+        <div id="mpSettingsPop" class="mp-settings-pop">
+          <div class="mp-section-title"><span>Capas visibles</span></div>
+          <label class="mp-settings-row"><span>Estados</span><input type="checkbox" data-mp-layer="estado" checked /></label>
+          <label class="mp-settings-row"><span>Traslados</span><input type="checkbox" data-mp-layer="traslado" checked /></label>
+          <label class="mp-settings-row"><span>Actuaciones CPNU</span><input type="checkbox" data-mp-layer="actuacion" checked /></label>
+          <label class="mp-settings-row"><span>Notas manuales</span><input type="checkbox" data-mp-layer="manual" checked /></label>
+          <label class="mp-settings-row"><span>Archivados</span><input type="checkbox" data-mp-layer="archivado" checked /></label>
+          <label class="mp-settings-row"><span>Mostrar etiquetas</span><input type="checkbox" id="mpOptLabels" checked /></label>
+          <div class="mp-settings-col">
+            <div class="mp-settings-row"><span>Repulsión</span><span id="mpRepVal">420</span></div>
+            <input type="range" id="mpOptRepulsion" class="g-range" min="140" max="900" step="20" value="420" />
+          </div>
+          <div class="mp-settings-col">
+            <div class="mp-settings-row"><span>Distancia de enlace</span><span id="mpDistVal">150</span></div>
+            <input type="range" id="mpOptDistance" class="g-range" min="70" max="300" step="10" value="150" />
+          </div>
+        </div>
+      </div>
+
+      <div class="mp-canvas-controls">
+        <button type="button" id="mpZoomOut" class="mp-btn mp-btn-icon" title="Alejar">−</button>
+        <button type="button" id="mpZoomIn" class="mp-btn mp-btn-icon" title="Acercar">+</button>
+        <button type="button" id="mpRecenter" class="mp-btn" title="Recentrar vista">Recentrar</button>
+      </div>
+
+      <div id="mpEmptyState" class="mp-empty-state">
+        <div class="mp-empty-card">
+          <div style="font-size:14px;font-weight:600;color:var(--text-primary);">No hay actuaciones registradas</div>
+          <p style="font-size:12px;color:var(--text-secondary);line-height:1.45;">Puedes crear una nota manual para comenzar a estructurar el caso o consultar las actuaciones directamente en la Rama Judicial.</p>
+          <div style="display:flex;justify-content:center;gap:8px;margin-top:4px;">
+            <button type="button" id="mpEmptyNewNote" class="mp-btn mp-btn-accent">+ Nueva nota</button>
+            <button type="button" id="mpEmptyRefresh" class="mp-btn">Actualizar desde Rama</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="mpLoading" class="mp-loading">Cargando mapa procesal...</div>
+    </main>
+
+    <!-- Inspector / Editor lateral derecho plegable -->
+    <aside id="mpRight" class="mp-inspector mp-collapsed">
+      <div class="mp-insp-head">
+        <span style="font-size:12px;font-weight:600;color:var(--text-primary);">Inspector de nodo</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span id="mpSaveState" class="mp-save-ind"></span>
+          <button type="button" id="mpCloseRight" class="mp-tab-x" title="Cerrar inspector">×</button>
+        </div>
+      </div>
+      <div id="mpInspBody" class="mp-insp-body"></div>
+    </aside>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var PREFIJO = '__GEMMA__';
+  function mpSend(o) {
+    try { console.log(PREFIJO + JSON.stringify(o)); } catch (e) {}
+  }
+  function mpEsc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function mpHoyIso() {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function mpTrunc(s, max) {
+    var str = String(s || '').trim();
+    return str.length > max ? str.slice(0, max - 1) + '…' : str;
+  }
+
+  var TIPO_COLOR = {
+    estado: '#34d399',
+    traslado: '#f59e0b',
+    actuacion: '#38bdf8',
+    manual: '#c084fc',
+    archivado: '#94a3b8'
+  };
+  var TIPO_LABEL = {
+    estado: 'Estado',
+    traslado: 'Traslado',
+    actuacion: 'CPNU',
+    manual: 'Nota manual',
+    archivado: 'Archivado'
+  };
+  var TAG_SUGERIDAS = ['#recurso', '#prueba', '#término', '#estrategia', '#urgente'];
+
+  var el = {
+    overlay: document.getElementById('mpOverlay'),
+    tabs: document.getElementById('mpTabs'),
+    sub: document.getElementById('mpSub'),
+    desp: document.getElementById('mpDesp'),
+    pills: document.getElementById('mpPills'),
+    modeChrono: document.getElementById('mpModeChrono'),
+    modeGraph: document.getElementById('mpModeGraph'),
+    refreshBtn: document.getElementById('mpRefreshBtn'),
+    askAssistantBtn: document.getElementById('mpAskAssistantBtn'),
+    closeBtn: document.getElementById('mpCloseBtn'),
+    toggleLeft: document.getElementById('mpToggleLeft'),
+    toggleRight: document.getElementById('mpToggleRight'),
+    vigBanner: document.getElementById('mpVigBanner'),
+    vigText: document.getElementById('mpVigText'),
+    vigDismiss: document.getElementById('mpVigDismiss'),
+    left: document.getElementById('mpLeft'),
+    right: document.getElementById('mpRight'),
+    closeRight: document.getElementById('mpCloseRight'),
+    search: document.getElementById('mpSearch'),
+    typeFilters: document.getElementById('mpTypeFilters'),
+    tagFilters: document.getElementById('mpTagFilters'),
+    nodeList: document.getElementById('mpNodeList'),
+    newNoteBtn: document.getElementById('mpNewNoteBtn'),
+    connectBtn: document.getElementById('mpConnectBtn'),
+    canvasWrap: document.getElementById('mpCanvasWrap'),
+    svg: document.getElementById('mpSvg'),
+    viewport: document.getElementById('mpViewport'),
+    edgeTip: document.getElementById('mpEdgeTip'),
+    connectHint: document.getElementById('mpConnectHint'),
+    connectHintText: document.getElementById('mpConnectHintText'),
+    connectCancel: document.getElementById('mpConnectCancel'),
+    gearBtn: document.getElementById('mpGearBtn'),
+    settingsPop: document.getElementById('mpSettingsPop'),
+    optLabels: document.getElementById('mpOptLabels'),
+    optRepulsion: document.getElementById('mpOptRepulsion'),
+    optDistance: document.getElementById('mpOptDistance'),
+    repVal: document.getElementById('mpRepVal'),
+    distVal: document.getElementById('mpDistVal'),
+    zoomOut: document.getElementById('mpZoomOut'),
+    zoomIn: document.getElementById('mpZoomIn'),
+    recenter: document.getElementById('mpRecenter'),
+    emptyState: document.getElementById('mpEmptyState'),
+    emptyNewNote: document.getElementById('mpEmptyNewNote'),
+    emptyRefresh: document.getElementById('mpEmptyRefresh'),
+    loading: document.getElementById('mpLoading'),
+    inspBody: document.getElementById('mpInspBody'),
+    saveState: document.getElementById('mpSaveState')
+  };
+
+  var state = {
+    abierto: false,
+    cargando: false,
+    refrescando: false,
+    rad: '',
+    procesoLocal: null,
+    schemaVersion: 1,
+    vista: 'linea_tiempo',
+    proceso: {},
+    resumen: {},
+    vigilanciaEnCurso: false,
+    vigBannerDismissed: false,
+    nodos: [],
+    enlaces: [],
+    posiciones: {},
+    selectedId: null,
+    hoveredId: null,
+    openTabs: [],
+    activeTab: '__mapa__',
+    searchQuery: '',
+    typeFilter: 'todos',
+    tagFilter: '',
+    connectMode: false,
+    connectOrigin: null,
+    layers: { estado: true, traslado: true, actuacion: true, manual: true, archivado: true },
+    showLabels: true,
+    repulsion: 420,
+    linkDistance: 150,
+    transform: { tx: 40, ty: 40, k: 1 },
+    saveTimer: null,
+    dirty: false,
+    editingDraft: {},
+    simNodes: {},
+    simAlpha: 0,
+    simRaf: 0,
+    dragNodeId: null,
+    dragMoved: false,
+    panning: false,
+    panStart: { x: 0, y: 0, tx: 0, ty: 0 }
+  };
+
+  function getNode(id) {
+    for (var i = 0; i < state.nodos.length; i++) {
+      if (state.nodos[i].id === id) return state.nodos[i];
+    }
+    return null;
+  }
+
+  function colorTipo(tipo) {
+    return TIPO_COLOR[tipo] || '#94a3b8';
+  }
+
+  function setSaveStatus(cls, text) {
+    if (!el.saveState) return;
+    el.saveState.className = 'mp-save-ind' + (cls ? ' ' + cls : '');
+    el.saveState.textContent = text || '';
+  }
+
+  function buildPayloadGuardado() {
+    var notasPorNodo = {};
+    var etiquetasPorNodo = {};
+    var nodosManuales = [];
+    for (var i = 0; i < state.nodos.length; i++) {
+      var n = state.nodos[i];
+      var notaTxt = String(n.nota || '').trim();
+      if (notaTxt) notasPorNodo[n.id] = notaTxt;
+      if (Array.isArray(n.etiquetas) && n.etiquetas.length) {
+        etiquetasPorNodo[n.id] = n.etiquetas.slice();
+      }
+      if (n.manual) {
+        nodosManuales.push({
+          id: n.id,
+          tipo: 'manual',
+          fecha_iso: n.fecha_iso || '',
+          titulo: n.titulo || 'Nota manual',
+          detalle: n.detalle || '',
+          nota: notaTxt,
+          etiquetas: Array.isArray(n.etiquetas) ? n.etiquetas.slice() : []
+        });
+      }
+    }
+    return {
+      schema_version: state.schemaVersion || 1,
+      vista_preferida: state.vista === 'grafo' ? 'grafo' : 'linea_tiempo',
+      notas_por_nodo: notasPorNodo,
+      etiquetas_por_nodo: etiquetasPorNodo,
+      nodos_manuales: nodosManuales,
+      enlaces: state.enlaces.map(function (e) {
+        return { id: e.id, origen: e.origen, destino: e.destino, etiqueta: e.etiqueta || '' };
+      }),
+      posiciones: state.posiciones
+    };
+  }
+
+  function flushSave() {
+    if (state.saveTimer) {
+      clearTimeout(state.saveTimer);
+      state.saveTimer = null;
+    }
+    if (!state.rad) return;
+    state.dirty = false;
+    setSaveStatus('mp-saving', 'Guardando...');
+    mpSend({ a: 'mapa_procesal_guardar', rad: state.rad, datos: buildPayloadGuardado() });
+  }
+
+  function scheduleSave() {
+    state.dirty = true;
+    setSaveStatus('mp-saving', 'Guardando...');
+    if (state.saveTimer) clearTimeout(state.saveTimer);
+    state.saveTimer = setTimeout(flushSave, 600);
+  }
+
+  function getFilteredNodes() {
+    var q = state.searchQuery.trim().toLowerCase();
+    return state.nodos.filter(function (n) {
+      if (!state.layers[n.tipo] && state.typeFilter === 'todos') return false;
+      if (state.typeFilter !== 'todos' && n.tipo !== state.typeFilter) return false;
+      if (state.tagFilter) {
+        var tags = Array.isArray(n.etiquetas) ? n.etiquetas : [];
+        if (tags.indexOf(state.tagFilter) === -1) return false;
+      }
+      if (q) {
+        var hay = (
+          String(n.titulo || '') + ' ' +
+          String(n.detalle || '') + ' ' +
+          String(n.nota || '') + ' ' +
+          String(n.fecha_iso || '') + ' ' +
+          String(n.fuente || '') + ' ' +
+          (Array.isArray(n.etiquetas) ? n.etiquetas.join(' ') : '')
+        ).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderTabs() {
+    var html = '<button type="button" class="mp-tab' + (state.activeTab === '__mapa__' ? ' mp-active' : '') + '" data-mp-tab="__mapa__">' +
+      '<span class="mp-tab-dot" style="background:var(--accent);"></span>' +
+      '<span class="mp-tab-label">Mapa procesal</span>' +
+      '</button>';
+    for (var i = 0; i < state.openTabs.length; i++) {
+      var id = state.openTabs[i];
+      var n = getNode(id);
+      if (!n) continue;
+      var active = state.activeTab === id ? ' mp-active' : '';
+      html += '<div class="mp-tab' + active + '" data-mp-tab="' + mpEsc(id) + '" role="tab">' +
+        '<span class="mp-tab-dot" style="background:' + colorTipo(n.tipo) + ';"></span>' +
+        '<span class="mp-tab-label" title="' + mpEsc(n.titulo) + '">' + mpEsc(mpTrunc(n.titulo || 'Nodo', 24)) + '</span>' +
+        '<button type="button" class="mp-tab-x" data-mp-close-tab="' + mpEsc(id) + '" title="Cerrar pestaña">×</button>' +
+        '</div>';
+    }
+    el.tabs.innerHTML = html;
+  }
+
+  function renderHeader() {
+    var p = state.proceso || {};
+    var r = state.resumen || {};
+    var radOrig = p.radicado_original || state.rad || '';
+    var nom = p.nombre || (state.procesoLocal && (state.procesoLocal.partes || state.procesoLocal.nombre)) || '';
+    var desp = p.despacho || (state.procesoLocal && state.procesoLocal.despacho) || '';
+
+    var subHtml = '<span class="mp-rad">' + mpEsc(radOrig) + '</span>';
+    if (nom) subHtml += '<span class="mp-sep">·</span><span>' + mpEsc(nom) + '</span>';
+    el.sub.innerHTML = subHtml;
+    el.desp.textContent = desp || 'Expediente judicial';
+
+    var cEstados = state.nodos.filter(function (n) { return n.tipo === 'estado'; }).length;
+    var cTraslados = state.nodos.filter(function (n) { return n.tipo === 'traslado'; }).length;
+    var cCpnu = state.nodos.filter(function (n) { return n.tipo === 'actuacion'; }).length;
+    var cManuales = state.nodos.filter(function (n) { return n.manual; }).length;
+    var cTerm = Number(r.terminos_activos || 0);
+    var esPriv = Boolean(p.proceso_privado_cpnu || r.proceso_privado_cpnu);
+    var cpnuNota = String(p.cpnu_nota || r.cpnu_nota || 'Proceso marcado como privado en CPNU.').trim();
+
+    var pillsHtml = '' +
+      '<span class="mp-pill"><span class="mp-pill-dot" style="background:#34d399;"></span>Estados: ' + cEstados + '</span>' +
+      '<span class="mp-pill"><span class="mp-pill-dot" style="background:#f59e0b;"></span>Traslados: ' + cTraslados + '</span>' +
+      '<span class="mp-pill"><span class="mp-pill-dot" style="background:#38bdf8;"></span>CPNU: ' + cCpnu + '</span>' +
+      '<span class="mp-pill"><span class="mp-pill-dot" style="background:#c084fc;"></span>Notas: ' + cManuales + '</span>' +
+      '<span class="mp-pill' + (cTerm > 0 ? ' mp-pill-term' : '') + '">Términos activos: ' + cTerm + '</span>';
+    if (esPriv) {
+      pillsHtml += '<span class="mp-pill mp-pill-priv" title="' + mpEsc(cpnuNota) + '">Privado en CPNU</span>';
+    }
+    el.pills.innerHTML = pillsHtml;
+
+    el.modeChrono.classList.toggle('mp-on', state.vista !== 'grafo');
+    el.modeGraph.classList.toggle('mp-on', state.vista === 'grafo');
+    el.refreshBtn.disabled = state.refrescando;
+    el.refreshBtn.textContent = state.refrescando ? 'Actualizando...' : 'Actualizar desde Rama';
+
+    var showVig = state.vigilanciaEnCurso && !state.vigBannerDismissed;
+    el.vigBanner.classList.toggle('mp-show', showVig);
+  }
+
+  function renderSidebar() {
+    el.typeFilters.querySelectorAll('[data-mp-type]').forEach(function (btn) {
+      btn.classList.toggle('mp-on', btn.dataset.mpType === state.typeFilter);
+    });
+
+    var tagMap = {};
+    for (var i = 0; i < state.nodos.length; i++) {
+      var tags = state.nodos[i].etiquetas || [];
+      for (var j = 0; j < tags.length; j++) tagMap[tags[j]] = (tagMap[tags[j]] || 0) + 1;
+    }
+    var allTags = Object.keys(tagMap).sort();
+    if (state.tagFilter && !tagMap[state.tagFilter]) state.tagFilter = '';
+    el.tagFilters.innerHTML = allTags.map(function (t) {
+      return '<button type="button" class="mp-chip' + (state.tagFilter === t ? ' mp-on' : '') + '" data-mp-tag="' + mpEsc(t) + '">' + mpEsc(t) + ' (' + tagMap[t] + ')</button>';
+    }).join('');
+
+    var rows = getFilteredNodes().slice().sort(function (a, b) {
+      return String(b.fecha_iso || '').localeCompare(String(a.fecha_iso || ''));
+    });
+
+    if (!rows.length) {
+      el.nodeList.innerHTML = '<div style="padding:14px 8px;font-size:11.5px;color:var(--text-muted);text-align:center;">Sin coincidencias para este filtro.</div>';
+      return;
+    }
+
+    el.nodeList.innerHTML = rows.map(function (n) {
+      var sel = n.id === state.selectedId ? ' mp-selected' : '';
+      var badges = [];
+      if (n.nota) badges.push('✎');
+      if (n.documentos && n.documentos.length) badges.push('PDF:' + n.documentos.length);
+      if (n.terminos && n.terminos.length) badges.push('⏱' + n.terminos.length);
+      return '<button type="button" class="mp-node-item' + sel + '" data-mp-node="' + mpEsc(n.id) + '">' +
+        '<div class="mp-node-item-top">' +
+          '<span style="display:inline-flex;align-items:center;gap:5px;">' +
+            '<span class="mp-tab-dot" style="background:' + colorTipo(n.tipo) + ';"></span>' +
+            '<span>' + mpEsc(n.fecha_iso || 'Sin fecha') + '</span>' +
+          '</span>' +
+          '<span>' + mpEsc(badges.join(' ')) + '</span>' +
+        '</div>' +
+        '<div class="mp-node-item-title">' + mpEsc(n.titulo || 'Sin título') + '</div>' +
+      '</button>';
+    }).join('');
+  }
+
+  function renderInspector() {
+    var n = state.selectedId ? getNode(state.selectedId) : null;
+    if (!n) {
+      el.inspBody.innerHTML = '<div style="padding:24px 8px;text-align:center;font-size:12px;color:var(--text-muted);">Selecciona un nodo en el lienzo o en la lista para inspeccionar su ficha, abrir PDFs o editar notas.</div>';
+      return;
+    }
+
+    var color = colorTipo(n.tipo);
+    var html = '';
+
+    if (n.manual) {
+      html += '<div class="mp-card">' +
+        '<div class="mp-section-title"><span>Nota manual editable</span><span class="mp-badge" style="color:' + color + ';">Manual</span></div>' +
+        '<input type="text" id="mpManualTitle" class="mp-input" value="' + mpEsc(n.titulo || '') + '" placeholder="Título de la nota..." />' +
+        '<input type="date" id="mpManualDate" class="mp-input" value="' + mpEsc(n.fecha_iso || '') + '" />' +
+        '<textarea id="mpManualDetail" class="mp-textarea" style="min-height:66px;" placeholder="Resumen breve o contexto...">' + mpEsc(n.detalle || '') + '</textarea>' +
+      '</div>';
+    } else {
+      html += '<div class="mp-card">' +
+        '<div class="mp-section-title"><span>Ficha oficial (solo lectura)</span><span class="mp-badge" style="color:' + color + ';">' + mpEsc(TIPO_LABEL[n.tipo] || n.tipo) + '</span></div>' +
+        '<div style="font-size:13px;font-weight:600;color:var(--text-primary);line-height:1.35;">' + mpEsc(n.titulo || '') + '</div>' +
+        '<div class="mp-kv">' +
+          '<span>Fecha: <strong>' + mpEsc(n.fecha_iso || '—') + '</strong></span>' +
+          '<span>Origen: <strong>' + mpEsc(n.origen || '—') + '</strong></span>' +
+          '<span>Fuente: <strong>' + mpEsc(n.fuente || '—') + '</strong></span>' +
+        '</div>' +
+        (n.detalle ? '<p style="font-size:12px;color:var(--text-secondary);line-height:1.45;white-space:pre-wrap;margin:2px 0 0 0;">' + mpEsc(n.detalle) + '</p>' : '') +
+      '</div>';
+    }
+
+    if (Array.isArray(n.terminos) && n.terminos.length) {
+      html += '<div class="mp-card"><div class="mp-section-title"><span>Términos vinculados (' + n.terminos.length + ')</span></div>';
+      for (var tIdx = 0; tIdx < n.terminos.length; tIdx++) {
+        var t = n.terminos[tIdx];
+        var sem = String(t.semaforo || '').toLowerCase();
+        var semColor = (sem === 'rojo' || sem === 'vencido') ? 'var(--danger)' : (sem === 'amarillo' || sem === 'proximo' ? '#f59e0b' : '#34d399');
+        html += '<div class="mp-link-row" style="flex-direction:column;align-items:stretch;gap:3px;">' +
+          '<div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">' +
+            '<strong style="color:var(--text-primary);">' + mpEsc(t.concepto || 'Término procesal') + '</strong>' +
+            '<span class="mp-badge" style="color:' + semColor + ';">' + mpEsc(t.etiqueta_semaforo || t.semaforo || t.estado || 'activo') + '</span>' +
+          '</div>' +
+          '<div style="font-size:10.5px;color:var(--text-muted);">Vence: ' + mpEsc(t.fecha_vencimiento || '—') +
+            (typeof t.dias_restantes === 'number' ? ' · Restantes: ' + t.dias_restantes + ' d.' : '') + '</div>' +
+        '</div>';
+      }
+      html += '</div>';
+    }
+
+    if (Array.isArray(n.documentos) && n.documentos.length) {
+      html += '<div class="mp-card"><div class="mp-section-title"><span>Documentos locales (' + n.documentos.length + ')</span></div>';
+      for (var dIdx = 0; dIdx < n.documentos.length; dIdx++) {
+        var doc = n.documentos[dIdx];
+        html += '<button type="button" class="mp-doc-btn" data-mp-pdf="' + mpEsc(doc.ruta || '') + '" title="' + mpEsc(doc.ruta || '') + '">' +
+          '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📄 ' + mpEsc(doc.nombre || 'Documento') + '</span>' +
+          '<span style="font-size:10px;color:var(--text-muted);flex-shrink:0;">Abrir</span>' +
+        '</button>';
+      }
+      html += '</div>';
+    }
+
+    html += '<div class="mp-card">' +
+      '<div class="mp-section-title"><span>Nota del abogado</span><span style="font-weight:400;text-transform:none;">Autoguardado 600 ms</span></div>' +
+      '<textarea id="mpNoteEditor" class="mp-textarea" placeholder="Anotaciones jurídicas, estrategia, puntos clave o recordatorios...">' + mpEsc(n.nota || '') + '</textarea>' +
+    '</div>';
+
+    var tags = Array.isArray(n.etiquetas) ? n.etiquetas : [];
+    html += '<div class="mp-card">' +
+      '<div class="mp-section-title"><span>Etiquetas</span></div>' +
+      '<div class="mp-chips" id="mpInspTags">' +
+        (tags.length ? tags.map(function (tg) {
+          return '<span class="mp-tag">' + mpEsc(tg) + '<button type="button" data-mp-del-tag="' + mpEsc(tg) + '" title="Quitar">×</button></span>';
+        }).join('') : '<span style="font-size:11px;color:var(--text-muted);">Sin etiquetas</span>') +
+      '</div>' +
+      '<div style="display:flex;gap:5px;margin-top:4px;">' +
+        '<input type="text" id="mpTagInput" class="mp-input" placeholder="#recurso, #prueba..." />' +
+        '<button type="button" id="mpAddTagBtn" class="mp-btn mp-btn-accent">+</button>' +
+      '</div>' +
+      '<div class="mp-chips" style="margin-top:2px;">' +
+        TAG_SUGERIDAS.map(function (s) {
+          return '<button type="button" class="mp-chip" data-mp-quick-tag="' + mpEsc(s) + '">' + mpEsc(s) + '</button>';
+        }).join('') +
+      '</div>' +
+    '</div>';
+
+    var relLinks = state.enlaces.filter(function (e) { return e.origen === n.id || e.destino === n.id; });
+    var otherOpts = state.nodos.filter(function (x) { return x.id !== n.id; }).map(function (x) {
+      return '<option value="' + mpEsc(x.id) + '">' + mpEsc((x.fecha_iso ? x.fecha_iso + ' · ' : '') + mpTrunc(x.titulo, 40)) + '</option>';
+    }).join('');
+
+    html += '<div class="mp-card">' +
+      '<div class="mp-section-title"><span>Enlaces causales (' + relLinks.length + ')</span></div>' +
+      (relLinks.length ? relLinks.map(function (lnk) {
+        var esSaliente = lnk.origen === n.id;
+        var otro = getNode(esSaliente ? lnk.destino : lnk.origen);
+        var flecha = esSaliente ? '→' : '←';
+        return '<div class="mp-link-row">' +
+          '<div style="min-width:0;flex:1;">' +
+            '<div style="color:var(--accent);font-size:10.5px;">' + flecha + ' ' + mpEsc(lnk.etiqueta || 'relacionado') + '</div>' +
+            '<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-primary);cursor:pointer;" data-mp-jump="' + mpEsc(otro ? otro.id : '') + '">' + mpEsc(otro ? otro.titulo : (esSaliente ? lnk.destino : lnk.origen)) + '</div>' +
+          '</div>' +
+          '<button type="button" class="mp-tab-x" data-mp-del-link="' + mpEsc(lnk.id) + '" title="Eliminar enlace">×</button>' +
+        '</div>';
+      }).join('') : '<span style="font-size:11px;color:var(--text-muted);">Sin enlaces conectados</span>') +
+      (otherOpts ? '<div style="display:flex;flex-direction:column;gap:5px;margin-top:6px;">' +
+        '<select id="mpLinkTarget" class="mp-input">' + otherOpts + '</select>' +
+        '<div style="display:flex;gap:5px;">' +
+          '<input type="text" id="mpLinkLabel" class="mp-input" placeholder="Etiqueta (ej. origina, recurso)" />' +
+          '<button type="button" id="mpCreateLinkBtn" class="mp-btn mp-btn-accent">Enlazar</button>' +
+        '</div>' +
+      '</div>' : '') +
+    '</div>';
+
+    if (n.manual) {
+      html += '<button type="button" id="mpDeleteManualBtn" class="mp-btn mp-btn-danger" style="justify-content:center;">Eliminar nota manual</button>';
+    }
+
+    el.inspBody.innerHTML = html;
+    bindInspectorInputs(n);
+  }
+
+  function bindInspectorInputs(n) {
+    var noteEd = document.getElementById('mpNoteEditor');
+    if (noteEd) {
+      noteEd.addEventListener('input', function () {
+        n.nota = noteEd.value;
+        state.editingDraft[n.id] = { nota: noteEd.value };
+        scheduleSave();
+      });
+    }
+    var mTitle = document.getElementById('mpManualTitle');
+    if (mTitle) {
+      mTitle.addEventListener('input', function () {
+        n.titulo = mTitle.value;
+        renderTabs();
+        renderSidebar();
+        renderCanvas();
+        scheduleSave();
+      });
+    }
+    var mDate = document.getElementById('mpManualDate');
+    if (mDate) {
+      mDate.addEventListener('change', function () {
+        n.fecha_iso = mDate.value;
+        renderSidebar();
+        renderCanvas();
+        scheduleSave();
+      });
+    }
+    var mDet = document.getElementById('mpManualDetail');
+    if (mDet) {
+      mDet.addEventListener('input', function () {
+        n.detalle = mDet.value;
+        scheduleSave();
+      });
+    }
+    var tagInput = document.getElementById('mpTagInput');
+    var addTagBtn = document.getElementById('mpAddTagBtn');
+    function addTag(raw) {
+      var val = String(raw || '').trim();
+      if (!val) return;
+      if (val.charAt(0) !== '#') val = '#' + val;
+      val = val.slice(0, 48);
+      if (!Array.isArray(n.etiquetas)) n.etiquetas = [];
+      if (n.etiquetas.indexOf(val) === -1) {
+        n.etiquetas.push(val);
+        renderSidebar();
+        renderInspector();
+        scheduleSave();
+      }
+      if (tagInput) tagInput.value = '';
+    }
+    if (addTagBtn) addTagBtn.addEventListener('click', function () { addTag(tagInput ? tagInput.value : ''); });
+    if (tagInput) {
+      tagInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); addTag(tagInput.value); }
+      });
+    }
+    var createLinkBtn = document.getElementById('mpCreateLinkBtn');
+    if (createLinkBtn) {
+      createLinkBtn.addEventListener('click', function () {
+        var sel = document.getElementById('mpLinkTarget');
+        var lbl = document.getElementById('mpLinkLabel');
+        if (!sel || !sel.value) return;
+        addLink(n.id, sel.value, lbl ? lbl.value : '');
+      });
+    }
+    var delManual = document.getElementById('mpDeleteManualBtn');
+    if (delManual) {
+      delManual.addEventListener('click', function () {
+        deleteManualNode(n.id);
+      });
+    }
+  }
+
+  function addLink(origen, destino, etiqueta) {
+    if (!origen || !destino || origen === destino) return;
+    var etq = String(etiqueta || '').trim().slice(0, 80);
+    for (var i = 0; i < state.enlaces.length; i++) {
+      var e = state.enlaces[i];
+      if (e.origen === origen && e.destino === destino && String(e.etiqueta || '').toLowerCase() === etq.toLowerCase()) {
+        return;
+      }
+    }
+    state.enlaces.push({
+      id: origen + '->' + destino + '|' + Date.now(),
+      origen: origen,
+      destino: destino,
+      etiqueta: etq || 'relacionado'
+    });
+    renderInspector();
+    renderCanvas();
+    if (state.vista === 'grafo') startSimulation(0.5);
+    scheduleSave();
+  }
+
+  function deleteManualNode(id) {
+    state.nodos = state.nodos.filter(function (n) { return n.id !== id; });
+    state.enlaces = state.enlaces.filter(function (e) { return e.origen !== id && e.destino !== id; });
+    delete state.posiciones[id];
+    delete state.simNodes[id];
+    state.openTabs = state.openTabs.filter(function (t) { return t !== id; });
+    if (state.selectedId === id) state.selectedId = null;
+    if (state.activeTab === id) state.activeTab = '__mapa__';
+    renderAll();
+    scheduleSave();
+  }
+
+  function selectNode(id, openInsp) {
+    var n = getNode(id);
+    if (!n) return;
+    state.selectedId = id;
+    if (state.openTabs.indexOf(id) === -1) state.openTabs.push(id);
+    state.activeTab = id;
+    if (openInsp !== false) el.right.classList.remove('mp-collapsed');
+    renderTabs();
+    renderSidebar();
+    renderInspector();
+    renderCanvas();
+  }
+
+  function createManualNote() {
+    var id = 'manual|' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+    var nodo = {
+      id: id,
+      tipo: 'manual',
+      origen: 'manual',
+      oficial: false,
+      archivado: false,
+      manual: true,
+      fecha_iso: mpHoyIso(),
+      titulo: 'Nueva nota procesal',
+      detalle: '',
+      fuente: 'Usuario',
+      con_documentos: false,
+      documentos: [],
+      terminos: [],
+      nota: '',
+      etiquetas: [],
+      posicion: null
+    };
+    state.nodos.unshift(nodo);
+    if (state.vista === 'grafo') {
+      var rect = el.canvasWrap.getBoundingClientRect();
+      var cx = (rect.width / 2 - state.transform.tx) / state.transform.k;
+      var cy = (rect.height / 2 - state.transform.ty) / state.transform.k;
+      state.simNodes[id] = { x: cx + (Math.random() - 0.5) * 40, y: cy + (Math.random() - 0.5) * 40, vx: 0, vy: 0 };
+      state.posiciones[id] = { x: Math.round(state.simNodes[id].x), y: Math.round(state.simNodes[id].y) };
+    }
+    selectNode(id, true);
+    renderHeader();
+    if (state.vista === 'grafo') startSimulation(0.45);
+    scheduleSave();
+    var mTitle = document.getElementById('mpManualTitle');
+    if (mTitle) { mTitle.focus(); mTitle.select(); }
+  }
+
+  function setConnectMode(on) {
+    state.connectMode = !!on;
+    state.connectOrigin = null;
+    el.connectBtn.classList.toggle('mp-btn-accent', state.connectMode);
+    el.svg.classList.toggle('mp-connecting', state.connectMode);
+    el.connectHint.classList.toggle('mp-show', state.connectMode);
+    el.connectHintText.textContent = 'Modo enlace: haz clic en el nodo origen';
+  }
+
+  function handleNodeClick(id) {
+    if (state.connectMode) {
+      if (!state.connectOrigin) {
+        state.connectOrigin = id;
+        var n0 = getNode(id);
+        el.connectHintText.textContent = 'Origen: "' + mpTrunc(n0 ? n0.titulo : id, 28) + '" — haz clic en el nodo destino';
+        renderCanvas();
+        return;
+      }
+      if (state.connectOrigin === id) {
+        setConnectMode(false);
+        return;
+      }
+      addLink(state.connectOrigin, id, 'relacionado');
+      var dest = id;
+      setConnectMode(false);
+      selectNode(dest, true);
+      return;
+    }
+    selectNode(id, true);
+  }
+
+  /* ===== Layout y renderizado SVG (Cronológico y Grafo con alpha decay) ===== */
+  function stopSimulation() {
+    if (state.simRaf) {
+      cancelAnimationFrame(state.simRaf);
+      state.simRaf = 0;
+    }
+    state.simAlpha = 0;
+  }
+
+  function ensureSimNodes(nodes) {
+    var rect = el.canvasWrap.getBoundingClientRect();
+    var w = Math.max(rect.width || 720, 400);
+    var h = Math.max(rect.height || 480, 320);
+    var cx = w / 2, cy = h / 2;
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (!state.simNodes[n.id]) {
+        var saved = state.posiciones[n.id] || n.posicion;
+        if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
+          state.simNodes[n.id] = { x: saved.x, y: saved.y, vx: 0, vy: 0 };
+        } else {
+          var ang = (i / Math.max(nodes.length, 1)) * Math.PI * 2;
+          var rad = 90 + (i % 5) * 34;
+          state.simNodes[n.id] = { x: cx + Math.cos(ang) * rad, y: cy + Math.sin(ang) * rad, vx: 0, vy: 0 };
+        }
+      }
+    }
+  }
+
+  function startSimulation(alphaInit) {
+    stopSimulation();
+    if (state.vista !== 'grafo') return;
+    var nodes = getFilteredNodes();
+    if (!nodes.length) return;
+    ensureSimNodes(nodes);
+    state.simAlpha = alphaInit || 0.9;
+
+    function tick() {
+      if (!state.abierto || state.vista !== 'grafo') { stopSimulation(); return; }
+      var visNodes = getFilteredNodes();
+      var count = visNodes.length;
+      if (!count) { stopSimulation(); return; }
+
+      var rect = el.canvasWrap.getBoundingClientRect();
+      var cx = Math.max(rect.width || 720, 400) / 2;
+      var cy = Math.max(rect.height || 480, 320) / 2;
+      var rep = state.repulsion * 12;
+      var distTarget = state.linkDistance;
+      var alpha = state.simAlpha;
+
+      // Repulsión entre pares
+      for (var i = 0; i < count; i++) {
+        var a = state.simNodes[visNodes[i].id];
+        if (!a) continue;
+        for (var j = i + 1; j < count; j++) {
+          var b = state.simNodes[visNodes[j].id];
+          if (!b) continue;
+          var dx = b.x - a.x;
+          var dy = b.y - a.y;
+          var d2 = dx * dx + dy * dy + 25;
+          var d = Math.sqrt(d2);
+          var f = (rep / d2) * alpha;
+          var fx = (dx / d) * f;
+          var fy = (dy / d) * f;
+          if (visNodes[i].id !== state.dragNodeId) { a.vx -= fx; a.vy -= fy; }
+          if (visNodes[j].id !== state.dragNodeId) { b.vx += fx; b.vy += fy; }
+        }
+      }
+
+      // Atracción en enlaces explícitos
+      for (var eIdx = 0; eIdx < state.enlaces.length; eIdx++) {
+        var lnk = state.enlaces[eIdx];
+        var s = state.simNodes[lnk.origen];
+        var t = state.simNodes[lnk.destino];
+        if (!s || !t) continue;
+        var ldx = t.x - s.x;
+        var ldy = t.y - s.y;
+        var ld = Math.sqrt(ldx * ldx + ldy * ldy) || 1;
+        var lf = (ld - distTarget) * 0.045 * alpha;
+        var lfx = (ldx / ld) * lf;
+        var lfy = (ldy / ld) * lf;
+        if (lnk.origen !== state.dragNodeId) { s.vx += lfx; s.vy += lfy; }
+        if (lnk.destino !== state.dragNodeId) { t.vx -= lfx; t.vy -= lfy; }
+      }
+
+      // Gravedad suave hacia el centro + integración con amortiguación
+      for (var k = 0; k < count; k++) {
+        var nid = visNodes[k].id;
+        var p = state.simNodes[nid];
+        if (!p || nid === state.dragNodeId) continue;
+        p.vx += (cx - p.x) * 0.008 * alpha;
+        p.vy += (cy - p.y) * 0.008 * alpha;
+        p.vx *= 0.78;
+        p.vy *= 0.78;
+        p.x += p.vx;
+        p.y += p.vy;
+      }
+
+      renderGraphSvg(visNodes);
+      state.simAlpha *= 0.955;
+      if (state.simAlpha > 0.015 || state.dragNodeId) {
+        state.simRaf = requestAnimationFrame(tick);
+      } else {
+        stopSimulation();
+      }
+    }
+
+    state.simRaf = requestAnimationFrame(tick);
+  }
+
+  function applyViewportTransform() {
+    el.viewport.setAttribute(
+      'transform',
+      'translate(' + state.transform.tx.toFixed(1) + ',' + state.transform.ty.toFixed(1) + ') scale(' + state.transform.k.toFixed(3) + ')'
+    );
+  }
+
+  function getNeighborsMap() {
+    var map = {};
+    for (var i = 0; i < state.enlaces.length; i++) {
+      var e = state.enlaces[i];
+      if (!map[e.origen]) map[e.origen] = {};
+      if (!map[e.destino]) map[e.destino] = {};
+      map[e.origen][e.destino] = true;
+      map[e.destino][e.origen] = true;
+    }
+    return map;
+  }
+
+  function renderChronoSvg(visNodes) {
+    var ordered = visNodes.slice().sort(function (a, b) {
+      var cmp = String(a.fecha_iso || '9999-99-99').localeCompare(String(b.fecha_iso || '9999-99-99'));
+      return cmp !== 0 ? cmp : String(a.id).localeCompare(String(b.id));
+    });
+
+    var rect = el.canvasWrap.getBoundingClientRect();
+    var axisY = Math.max((rect.height || 460) / 2, 220);
+    var stepX = 240;
+    var startX = 110;
+    var cardW = 196;
+    var cardH = 68;
+    var coords = {};
+
+    for (var i = 0; i < ordered.length; i++) {
+      var n = ordered[i];
+      var cx = startX + i * stepX;
+      var laneOffset = n.manual ? 128 : ((i % 2 === 0) ? -104 : 104);
+      coords[n.id] = { x: cx, y: axisY + laneOffset };
+    }
+
+    var focusId = state.hoveredId || state.selectedId;
+    var neigh = getNeighborsMap();
+    var parts = [];
+
+    // Eje cronológico horizontal
+    var minX = startX - 70;
+    var maxX = startX + Math.max(ordered.length - 1, 1) * stepX + 120;
+    parts.push('<line x1="' + minX + '" y1="' + axisY + '" x2="' + maxX + '" y2="' + axisY + '" stroke="var(--border-hairline)" stroke-width="2" />');
+
+    // Conectores verticales de cada nodo al eje
+    for (var cIdx = 0; cIdx < ordered.length; cIdx++) {
+      var nc = ordered[cIdx];
+      var pc = coords[nc.id];
+      var col = colorTipo(nc.tipo);
+      parts.push('<line x1="' + pc.x + '" y1="' + axisY + '" x2="' + pc.x + '" y2="' + pc.y + '" stroke="' + col + '" stroke-opacity="0.45" stroke-dasharray="' + (nc.manual ? '4 3' : 'none') + '" stroke-width="1.5" />');
+      parts.push('<circle cx="' + pc.x + '" cy="' + axisY + '" r="4.5" fill="' + col + '" stroke="var(--bg-backdrop)" stroke-width="2" />');
+      if (nc.fecha_iso) {
+        var lblY = pc.y < axisY ? axisY + 18 : axisY - 10;
+        parts.push('<text x="' + pc.x + '" y="' + lblY + '" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="JetBrains Mono, monospace">' + mpEsc(nc.fecha_iso) + '</text>');
+      }
+    }
+
+    // Arcos causales dirigidos
+    for (var eIdx = 0; eIdx < state.enlaces.length; eIdx++) {
+      var lnk = state.enlaces[eIdx];
+      var p1 = coords[lnk.origen];
+      var p2 = coords[lnk.destino];
+      if (!p1 || !p2) continue;
+      var mx = (p1.x + p2.x) / 2;
+      var curve = (p1.y < axisY && p2.y < axisY) ? -64 : 64;
+      var my = (p1.y + p2.y) / 2 + curve;
+      var activeEdge = !focusId || lnk.origen === focusId || lnk.destino === focusId;
+      parts.push('<path data-mp-edge-label="' + mpEsc(lnk.etiqueta || 'relacionado') + '" d="M ' + p1.x + ' ' + p1.y + ' Q ' + mx + ' ' + my + ' ' + p2.x + ' ' + p2.y + '" fill="none" stroke="' + (activeEdge ? 'var(--accent)' : 'var(--text-muted)') + '" stroke-width="' + (activeEdge ? '2' : '1.3') + '" stroke-opacity="' + (activeEdge ? '0.88' : '0.28') + '" marker-end="url(#' + (activeEdge ? 'mpArrow' : 'mpArrowDim') + ')" style="cursor:pointer;" />');
+    }
+
+    // Tarjetas de nodo
+    for (var k = 0; k < ordered.length; k++) {
+      var node = ordered[k];
+      var pt = coords[node.id];
+      var x0 = pt.x - cardW / 2;
+      var y0 = pt.y - cardH / 2;
+      var isSel = node.id === state.selectedId || node.id === state.connectOrigin;
+      var isDim = focusId && node.id !== focusId && !(neigh[focusId] && neigh[focusId][node.id]);
+      var c = colorTipo(node.tipo);
+      var meta = (TIPO_LABEL[node.tipo] || node.tipo) + (node.documentos && node.documentos.length ? ' · PDF' : '') + (node.terminos && node.terminos.length ? ' · ⏱' : '') + (node.nota ? ' · ✎' : '');
+
+      parts.push('<g data-mp-node-svg="' + mpEsc(node.id) + '" style="cursor:pointer;opacity:' + (isDim ? '0.42' : '1') + ';">' +
+        '<rect x="' + x0 + '" y="' + y0 + '" width="' + cardW + '" height="' + cardH + '" rx="9" fill="var(--bg-card)" stroke="' + (isSel ? 'var(--accent)' : 'var(--border-hairline)') + '" stroke-width="' + (isSel ? '2' : '1') + '" />' +
+        '<rect x="' + x0 + '" y="' + y0 + '" width="4" height="' + cardH + '" rx="2" fill="' + c + '" />' +
+        '<text x="' + (x0 + 12) + '" y="' + (y0 + 18) + '" fill="' + c + '" font-size="9.5" font-weight="600">' + mpEsc(meta) + '</text>' +
+        '<text x="' + (x0 + 12) + '" y="' + (y0 + 37) + '" fill="var(--text-primary)" font-size="11.5" font-weight="500">' + mpEsc(mpTrunc(node.titulo || 'Sin título', 25)) + '</text>' +
+        '<text x="' + (x0 + 12) + '" y="' + (y0 + 54) + '" fill="var(--text-muted)" font-size="10">' + mpEsc(mpTrunc(node.detalle || node.fuente || '', 28)) + '</text>' +
+      '</g>');
+    }
+
+    el.viewport.innerHTML = parts.join('');
+    applyViewportTransform();
+  }
+
+  function renderGraphSvg(visNodes) {
+    ensureSimNodes(visNodes);
+    var focusId = state.hoveredId || state.selectedId;
+    var neigh = getNeighborsMap();
+    var parts = [];
+
+    // Enlaces dirigidos
+    for (var i = 0; i < state.enlaces.length; i++) {
+      var lnk = state.enlaces[i];
+      var s = state.simNodes[lnk.origen];
+      var t = state.simNodes[lnk.destino];
+      if (!s || !t) continue;
+      var dx = t.x - s.x;
+      var dy = t.y - s.y;
+      var d = Math.sqrt(dx * dx + dy * dy) || 1;
+      var pad = 16;
+      var x2 = t.x - (dx / d) * pad;
+      var y2 = t.y - (dy / d) * pad;
+      var isAct = !focusId || lnk.origen === focusId || lnk.destino === focusId;
+      parts.push('<line data-mp-edge-label="' + mpEsc(lnk.etiqueta || 'relacionado') + '" x1="' + s.x.toFixed(1) + '" y1="' + s.y.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + (isAct ? 'var(--accent)' : 'var(--text-muted)') + '" stroke-width="' + (isAct ? '1.9' : '1.1') + '" stroke-opacity="' + (isAct ? '0.85' : '0.22') + '" marker-end="url(#' + (isAct ? 'mpArrow' : 'mpArrowDim') + ')" style="cursor:pointer;" />');
+      if (state.showLabels && lnk.etiqueta && isAct) {
+        parts.push('<text x="' + ((s.x + t.x) / 2).toFixed(1) + '" y="' + (((s.y + t.y) / 2) - 5).toFixed(1) + '" text-anchor="middle" fill="var(--text-muted)" font-size="9.5" pointer-events="none">' + mpEsc(mpTrunc(lnk.etiqueta, 18)) + '</text>');
+      }
+    }
+
+    // Nodos circulares estilo Obsidian
+    for (var j = 0; j < visNodes.length; j++) {
+      var n = visNodes[j];
+      var p = state.simNodes[n.id];
+      if (!p) continue;
+      var deg = neigh[n.id] ? Object.keys(neigh[n.id]).length : 0;
+      var r = Math.min(18, 9 + deg * 1.8);
+      var isSel = n.id === state.selectedId || n.id === state.connectOrigin;
+      var isNeighbor = focusId && (n.id === focusId || (neigh[focusId] && neigh[focusId][n.id]));
+      var opacity = focusId && !isNeighbor ? '0.26' : '1';
+      var col = colorTipo(n.tipo);
+
+      parts.push('<g data-mp-node-svg="' + mpEsc(n.id) + '" style="cursor:pointer;opacity:' + opacity + ';">' +
+        (isSel ? '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (r + 5) + '" fill="none" stroke="var(--accent)" stroke-width="2" stroke-opacity="0.7" />' : '') +
+        '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r + '" fill="' + col + '" stroke="var(--bg-backdrop)" stroke-width="2" />' +
+        (state.showLabels ? '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + r + 13).toFixed(1) + '" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-weight="' + (isSel ? '600' : '400') + '" pointer-events="none">' + mpEsc(mpTrunc(n.titulo || n.id, 24)) + '</text>' : '') +
+      '</g>');
+    }
+
+    el.viewport.innerHTML = parts.join('');
+    applyViewportTransform();
+  }
+
+  function renderCanvas() {
+    var empty = state.nodos.length === 0 && !state.cargando;
+    el.emptyState.classList.toggle('mp-show', empty);
+    if (empty) {
+      el.viewport.innerHTML = '';
+      return;
+    }
+    var visNodes = getFilteredNodes();
+    if (state.vista === 'grafo') {
+      renderGraphSvg(visNodes);
+    } else {
+      renderChronoSvg(visNodes);
+    }
+  }
+
+  function recenterView() {
+    state.transform = { tx: 30, ty: 20, k: 1 };
+    if (state.vista === 'grafo') {
+      var vis = getFilteredNodes();
+      if (vis.length) {
+        ensureSimNodes(vis);
+        var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (var i = 0; i < vis.length; i++) {
+          var p = state.simNodes[vis[i].id];
+          if (!p) continue;
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+        var rect = el.canvasWrap.getBoundingClientRect();
+        if (isFinite(minX) && rect.width > 0 && rect.height > 0) {
+          var cx = (minX + maxX) / 2;
+          var cy = (minY + maxY) / 2;
+          state.transform = { tx: rect.width / 2 - cx, ty: rect.height / 2 - cy, k: 1 };
+        }
+      }
+    }
+    applyViewportTransform();
+  }
+
+  function setVista(v, persistir) {
+    var nueva = v === 'grafo' ? 'grafo' : 'linea_tiempo';
+    if (state.vista === nueva) return;
+    state.vista = nueva;
+    renderHeader();
+    if (nueva === 'grafo') {
+      recenterView();
+      startSimulation(0.85);
+    } else {
+      stopSimulation();
+      state.transform = { tx: 20, ty: 0, k: 1 };
+      renderCanvas();
+    }
+    if (persistir !== false && state.rad) scheduleSave();
+  }
+
+  function renderAll() {
+    renderTabs();
+    renderHeader();
+    renderSidebar();
+    renderInspector();
+    renderCanvas();
+  }
+
+  /* ===== Eventos de interfaz ===== */
+  el.closeBtn.addEventListener('click', function () { window.MapaProcesal.cerrar(); });
+  el.toggleLeft.addEventListener('click', function () { el.left.classList.toggle('mp-collapsed'); });
+  el.toggleRight.addEventListener('click', function () { el.right.classList.toggle('mp-collapsed'); });
+  el.closeRight.addEventListener('click', function () { el.right.classList.add('mp-collapsed'); });
+  el.vigDismiss.addEventListener('click', function () { state.vigBannerDismissed = true; renderHeader(); });
+
+  el.modeChrono.addEventListener('click', function () { setVista('linea_tiempo', true); });
+  el.modeGraph.addEventListener('click', function () { setVista('grafo', true); });
+
+  function solicitarRefresco() {
+    if (!state.rad || state.refrescando) return;
+    state.refrescando = true;
+    state.vigBannerDismissed = false;
+    renderHeader();
+    mpSend({ a: 'mapa_procesal_refrescar_rama', rad: state.rad });
+  }
+  el.refreshBtn.addEventListener('click', solicitarRefresco);
+  el.emptyRefresh.addEventListener('click', solicitarRefresco);
+
+  el.askAssistantBtn.addEventListener('click', function () {
+    var rad = state.rad || (state.proceso && state.proceso.radicado_original) || '';
+    var desp = (state.proceso && state.proceso.despacho) || (state.procesoLocal && state.procesoLocal.despacho) || '';
+    window.MapaProcesal.cerrar();
+    if (rad && typeof window.__analizarExpedienteEnAsistente === 'function') {
+      window.__analizarExpedienteEnAsistente(rad, desp);
+    }
+  });
+
+  el.tabs.addEventListener('click', function (ev) {
+    var closeBtn = ev.target.closest('[data-mp-close-tab]');
+    if (closeBtn) {
+      ev.stopPropagation();
+      var cid = closeBtn.dataset.mpCloseTab;
+      state.openTabs = state.openTabs.filter(function (t) { return t !== cid; });
+      if (state.activeTab === cid) {
+        state.activeTab = state.openTabs.length ? state.openTabs[state.openTabs.length - 1] : '__mapa__';
+        state.selectedId = state.activeTab === '__mapa__' ? null : state.activeTab;
+      }
+      renderTabs();
+      renderSidebar();
+      renderInspector();
+      renderCanvas();
+      return;
+    }
+    var tab = ev.target.closest('[data-mp-tab]');
+    if (!tab) return;
+    var tid = tab.dataset.mpTab;
+    state.activeTab = tid;
+    if (tid === '__mapa__') {
+      renderTabs();
+    } else {
+      selectNode(tid, true);
+    }
+  });
+
+  el.search.addEventListener('input', function () {
+    state.searchQuery = el.search.value;
+    renderSidebar();
+    renderCanvas();
+  });
+
+  el.typeFilters.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-mp-type]');
+    if (!btn) return;
+    state.typeFilter = btn.dataset.mpType;
+    renderSidebar();
+    renderCanvas();
+  });
+
+  el.tagFilters.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-mp-tag]');
+    if (!btn) return;
+    var t = btn.dataset.mpTag;
+    state.tagFilter = (state.tagFilter === t) ? '' : t;
+    renderSidebar();
+    renderCanvas();
+  });
+
+  el.nodeList.addEventListener('click', function (ev) {
+    var item = ev.target.closest('[data-mp-node]');
+    if (!item) return;
+    handleNodeClick(item.dataset.mpNode);
+  });
+
+  el.newNoteBtn.addEventListener('click', createManualNote);
+  el.emptyNewNote.addEventListener('click', createManualNote);
+  el.connectBtn.addEventListener('click', function () { setConnectMode(!state.connectMode); });
+  el.connectCancel.addEventListener('click', function () { setConnectMode(false); });
+
+  el.inspBody.addEventListener('click', function (ev) {
+    var pdfBtn = ev.target.closest('[data-mp-pdf]');
+    if (pdfBtn) {
+      mpSend({ a: 'mapa_procesal_abrir_pdf', rad: state.rad, ruta: pdfBtn.dataset.mpPdf });
+      return;
+    }
+    var delTag = ev.target.closest('[data-mp-del-tag]');
+    if (delTag && state.selectedId) {
+      var n = getNode(state.selectedId);
+      if (n && Array.isArray(n.etiquetas)) {
+        n.etiquetas = n.etiquetas.filter(function (t) { return t !== delTag.dataset.mpDelTag; });
+        renderSidebar();
+        renderInspector();
+        scheduleSave();
+      }
+      return;
+    }
+    var quickTag = ev.target.closest('[data-mp-quick-tag]');
+    if (quickTag && state.selectedId) {
+      var nq = getNode(state.selectedId);
+      if (nq) {
+        if (!Array.isArray(nq.etiquetas)) nq.etiquetas = [];
+        if (nq.etiquetas.indexOf(quickTag.dataset.mpQuickTag) === -1) {
+          nq.etiquetas.push(quickTag.dataset.mpQuickTag);
+          renderSidebar();
+          renderInspector();
+          scheduleSave();
+        }
+      }
+      return;
+    }
+    var delLink = ev.target.closest('[data-mp-del-link]');
+    if (delLink) {
+      state.enlaces = state.enlaces.filter(function (e) { return e.id !== delLink.dataset.mpDelLink; });
+      renderInspector();
+      renderCanvas();
+      scheduleSave();
+      return;
+    }
+    var jump = ev.target.closest('[data-mp-jump]');
+    if (jump && jump.dataset.mpJump) {
+      selectNode(jump.dataset.mpJump, true);
+    }
+  });
+
+  // Ajustes flotantes (engranaje)
+  el.gearBtn.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    el.settingsPop.classList.toggle('mp-show');
+  });
+  el.settingsPop.addEventListener('change', function (ev) {
+    var cb = ev.target.closest('[data-mp-layer]');
+    if (cb) {
+      state.layers[cb.dataset.mpLayer] = cb.checked;
+      renderSidebar();
+      renderCanvas();
+      return;
+    }
+    if (ev.target === el.optLabels) {
+      state.showLabels = el.optLabels.checked;
+      renderCanvas();
+    }
+  });
+  el.optRepulsion.addEventListener('input', function () {
+    state.repulsion = Number(el.optRepulsion.value) || 420;
+    el.repVal.textContent = String(state.repulsion);
+    if (state.vista === 'grafo') startSimulation(0.5);
+  });
+  el.optDistance.addEventListener('input', function () {
+    state.linkDistance = Number(el.optDistance.value) || 150;
+    el.distVal.textContent = String(state.linkDistance);
+    if (state.vista === 'grafo') startSimulation(0.5);
+  });
+
+  // Zoom y paneo del lienzo SVG
+  el.zoomIn.addEventListener('click', function () {
+    state.transform.k = Math.min(2.6, state.transform.k * 1.18);
+    applyViewportTransform();
+  });
+  el.zoomOut.addEventListener('click', function () {
+    state.transform.k = Math.max(0.35, state.transform.k / 1.18);
+    applyViewportTransform();
+  });
+  el.recenter.addEventListener('click', recenterView);
+
+  el.svg.addEventListener('wheel', function (ev) {
+    ev.preventDefault();
+    var rect = el.svg.getBoundingClientRect();
+    var mx = ev.clientX - rect.left;
+    var my = ev.clientY - rect.top;
+    var factor = ev.deltaY < 0 ? 1.12 : 0.89;
+    var nk = Math.max(0.35, Math.min(2.6, state.transform.k * factor));
+    var ratio = nk / state.transform.k;
+    state.transform.tx = mx - (mx - state.transform.tx) * ratio;
+    state.transform.ty = my - (my - state.transform.ty) * ratio;
+    state.transform.k = nk;
+    applyViewportTransform();
+  }, { passive: false });
+
+  el.svg.addEventListener('pointerdown', function (ev) {
+    if (el.settingsPop.classList.contains('mp-show')) el.settingsPop.classList.remove('mp-show');
+    var nodeG = ev.target.closest('[data-mp-node-svg]');
+    if (nodeG && state.vista === 'grafo' && !state.connectMode) {
+      state.dragNodeId = nodeG.dataset.mpNodeSvg;
+      state.dragMoved = false;
+      el.svg.setPointerCapture(ev.pointerId);
+      if (!state.simRaf) startSimulation(0.35);
+      return;
+    }
+    if (!nodeG) {
+      state.panning = true;
+      state.panStart = { x: ev.clientX, y: ev.clientY, tx: state.transform.tx, ty: state.transform.ty };
+      el.svg.classList.add('mp-grabbing');
+      el.svg.setPointerCapture(ev.pointerId);
+    }
+  });
+
+  el.svg.addEventListener('pointermove', function (ev) {
+    if (state.dragNodeId && state.simNodes[state.dragNodeId]) {
+      var rect = el.svg.getBoundingClientRect();
+      var wx = (ev.clientX - rect.left - state.transform.tx) / state.transform.k;
+      var wy = (ev.clientY - rect.top - state.transform.ty) / state.transform.k;
+      state.simNodes[state.dragNodeId].x = wx;
+      state.simNodes[state.dragNodeId].y = wy;
+      state.simNodes[state.dragNodeId].vx = 0;
+      state.simNodes[state.dragNodeId].vy = 0;
+      state.dragMoved = true;
+      state.simAlpha = Math.max(state.simAlpha, 0.2);
+      return;
+    }
+    if (state.panning) {
+      state.transform.tx = state.panStart.tx + (ev.clientX - state.panStart.x);
+      state.transform.ty = state.panStart.ty + (ev.clientY - state.panStart.y);
+      applyViewportTransform();
+      return;
+    }
+    var edgeEl = ev.target.closest('[data-mp-edge-label]');
+    if (edgeEl) {
+      var cRect = el.canvasWrap.getBoundingClientRect();
+      el.edgeTip.textContent = edgeEl.getAttribute('data-mp-edge-label') || 'relacionado';
+      el.edgeTip.style.left = (ev.clientX - cRect.left + 12) + 'px';
+      el.edgeTip.style.top = (ev.clientY - cRect.top - 10) + 'px';
+      el.edgeTip.style.display = 'block';
+    } else if (el.edgeTip.style.display !== 'none') {
+      el.edgeTip.style.display = 'none';
+    }
+  });
+
+  el.svg.addEventListener('pointerup', function (ev) {
+    if (state.dragNodeId) {
+      var nid = state.dragNodeId;
+      var moved = state.dragMoved;
+      state.dragNodeId = null;
+      state.dragMoved = false;
+      try { el.svg.releasePointerCapture(ev.pointerId); } catch (e) {}
+      if (moved && state.simNodes[nid]) {
+        state.posiciones[nid] = {
+          x: Math.round(state.simNodes[nid].x * 100) / 100,
+          y: Math.round(state.simNodes[nid].y * 100) / 100
+        };
+        scheduleSave();
+      } else {
+        handleNodeClick(nid);
+      }
+      return;
+    }
+    if (state.panning) {
+      state.panning = false;
+      el.svg.classList.remove('mp-grabbing');
+      try { el.svg.releasePointerCapture(ev.pointerId); } catch (e) {}
+    }
+  });
+
+  el.svg.addEventListener('click', function (ev) {
+    if (state.vista === 'grafo') return;
+    var nodeG = ev.target.closest('[data-mp-node-svg]');
+    if (nodeG) handleNodeClick(nodeG.dataset.mpNodeSvg);
+  });
+
+  el.svg.addEventListener('mouseover', function (ev) {
+    if (state.vista !== 'grafo' || state.dragNodeId) return;
+    var nodeG = ev.target.closest('[data-mp-node-svg]');
+    var nid = nodeG ? nodeG.dataset.mpNodeSvg : null;
+    if (nid !== state.hoveredId) {
+      state.hoveredId = nid;
+      if (!state.simRaf) renderCanvas();
+    }
+  });
+
+  // Atajos de teclado aislados (fase de captura; 0 interferencia cuando #mpOverlay está cerrado)
+  document.addEventListener('keydown', function (ev) {
+    if (!state.abierto) return;
+    var ae = document.activeElement;
+    var isTyping = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable));
+    if (isTyping) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        ae.blur();
+      }
+      return;
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (el.settingsPop.classList.contains('mp-show')) {
+        el.settingsPop.classList.remove('mp-show');
+      } else if (state.connectMode) {
+        setConnectMode(false);
+      } else if (!el.right.classList.contains('mp-collapsed')) {
+        el.right.classList.add('mp-collapsed');
+      } else {
+        window.MapaProcesal.cerrar();
+      }
+    } else if (ev.key === '1' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      setVista('linea_tiempo', true);
+    } else if (ev.key === '2' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      setVista('grafo', true);
+    }
+  }, true);
+
+  function aplicarMapa(payload, preservarEdicion) {
+    if (!payload || typeof payload !== 'object') return;
+    state.cargando = false;
+    el.loading.classList.remove('mp-show');
+    state.schemaVersion = Number(payload.schema_version || 1);
+    state.rad = String(payload.radicado || state.rad || '').trim();
+    state.proceso = payload.proceso || {};
+    state.resumen = payload.resumen || {};
+    state.vigilanciaEnCurso = Boolean(payload.vigilancia_en_curso);
+
+    var nuevosNodos = Array.isArray(payload.nodos) ? payload.nodos : [];
+    if (preservarEdicion) {
+      var prevById = {};
+      for (var i = 0; i < state.nodos.length; i++) prevById[state.nodos[i].id] = state.nodos[i];
+      nuevosNodos = nuevosNodos.map(function (n) {
+        var draft = state.editingDraft[n.id];
+        if (draft && typeof draft.nota === 'string') {
+          n.nota = draft.nota;
+        } else if (state.dirty && prevById[n.id] && typeof prevById[n.id].nota === 'string') {
+          n.nota = prevById[n.id].nota;
+        }
+        return n;
+      });
+    } else {
+      state.editingDraft = {};
+      state.openTabs = [];
+      state.activeTab = '__mapa__';
+      state.selectedId = null;
+      state.simNodes = {};
+      state.vista = payload.vista_preferida === 'grafo' ? 'grafo' : 'linea_tiempo';
+      el.right.classList.add('mp-collapsed');
+    }
+
+    state.nodos = nuevosNodos;
+    state.enlaces = Array.isArray(payload.enlaces) ? payload.enlaces : [];
+    state.posiciones = (payload.posiciones && typeof payload.posiciones === 'object') ? payload.posiciones : {};
+
+    // Mantener solo pestañas válidas
+    if (preservarEdicion) {
+      state.openTabs = state.openTabs.filter(function (tid) { return !!getNode(tid); });
+      if (state.selectedId && !getNode(state.selectedId)) state.selectedId = null;
+    }
+
+    renderAll();
+    if (!preservarEdicion) {
+      recenterView();
+    }
+    if (state.vista === 'grafo') {
+      startSimulation(preservarEdicion ? 0.35 : 0.85);
+    }
+  }
+
+  /* ===== API pública window.MapaProcesal ===== */
+  window.MapaProcesal = {
+    abrir: function (rad, opts) {
+      opts = opts || {};
+      var radStr = String(rad || '').trim();
+      if (!radStr) return;
+      var procLocal = opts.procesoLocal || null;
+      if (!procLocal && typeof procesos !== 'undefined' && Array.isArray(procesos)) {
+        procLocal = procesos.find(function (p) { return p.radicado === radStr; }) || null;
+      }
+      var marcarVista = typeof opts.marcarVista === 'boolean'
+        ? opts.marcarVista
+        : Boolean(procLocal && procLocal.conNovedad);
+
+      stopSimulation();
+      state.abierto = true;
+      state.cargando = true;
+      state.refrescando = false;
+      state.rad = radStr;
+      state.procesoLocal = procLocal;
+      state.vigBannerDismissed = false;
+      state.searchQuery = '';
+      state.typeFilter = 'todos';
+      state.tagFilter = '';
+      state.nodos = [];
+      state.enlaces = [];
+      state.posiciones = {};
+      state.openTabs = [];
+      state.activeTab = '__mapa__';
+      state.selectedId = null;
+      el.search.value = '';
+      setConnectMode(false);
+      setSaveStatus('', '');
+      el.overlay.classList.add('mp-open');
+      el.loading.classList.add('mp-show');
+      el.emptyState.classList.remove('mp-show');
+      renderHeader();
+      renderTabs();
+      mpSend({ a: 'mapa_procesal_cargar', rad: radStr, marcar_vista: marcarVista });
+    },
+
+    cerrar: function () {
+      if (!state.abierto) return;
+      if (state.dirty) flushSave();
+      stopSimulation();
+      setConnectMode(false);
+      el.settingsPop.classList.remove('mp-show');
+      el.overlay.classList.remove('mp-open');
+      state.abierto = false;
+      state.hoveredId = null;
+    },
+
+    recibirDatos: function (payload) {
+      if (!state.abierto) return;
+      aplicarMapa(payload, false);
+    },
+
+    recibirGuardado: function (res) {
+      if (res && res.ok) {
+        state.editingDraft = {};
+        setSaveStatus('mp-saved', 'Guardado');
+      } else {
+        setSaveStatus('mp-err', (res && res.error) ? ('Error: ' + res.error) : 'Error al guardar');
+      }
+    },
+
+    recibirRefresco: function (res) {
+      state.refrescando = false;
+      if (!res || typeof res !== 'object') {
+        renderHeader();
+        return;
+      }
+      if (res.estado === 'en_cola_vigilancia' || res.vigilancia_en_curso) {
+        state.vigilanciaEnCurso = true;
+        state.vigBannerDismissed = false;
+        el.vigText.textContent = 'Revisión de la Rama Judicial en curso. El mapa no duplicará peticiones; puedes seguir leyendo y editando notas con normalidad.';
+        renderHeader();
+        return;
+      }
+      if (res.mapa && (res.estado === 'actualizado' || res.estado === 'parcial')) {
+        var activeEl = document.activeElement;
+        var estabaEditandoNota = activeEl && activeEl.id === 'mpNoteEditor';
+        var selStart = estabaEditandoNota ? activeEl.selectionStart : 0;
+        var selEnd = estabaEditandoNota ? activeEl.selectionEnd : 0;
+        aplicarMapa(res.mapa, true);
+        if (estabaEditandoNota) {
+          var newEd = document.getElementById('mpNoteEditor');
+          if (newEd) {
+            newEd.focus();
+            try { newEd.setSelectionRange(selStart, selEnd); } catch (e) {}
+          }
+        }
+        return;
+      }
+      renderHeader();
+    }
+  };
+})();
 </script>
 </body>
 </html>

@@ -39,9 +39,9 @@ cat > "$INFO_PLIST" <<PLIST
   <key>CFBundleIdentifier</key>
   <string>com.gemmaos.desktop</string>
   <key>CFBundleVersion</key>
-  <string>1.3.4</string>
+  <string>1.3.5</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.3.4</string>
+  <string>1.3.5</string>
   <key>CFBundleExecutable</key>
   <string>GEMMA_OS</string>
   <key>CFBundlePackageType</key>
