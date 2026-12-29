@@ -379,3 +379,269 @@ def test_revisar_estados_por_despacho_pdf_404_no_marca_parcial_y_500_si(monkeypa
     assert any(e == "error_descarga_pdf_estado" for _, e, _ in ev_500)
     assert res_500.get("parcial") is True or res_500.get("truncado") is True
 
+
+def test_vigilancia_rama_propaga_proceso_privado_y_ui_html(tmp_path):
+    import json
+    import vigilancia_rama as vr
+
+    ruta_rad = tmp_path / "radicados.json"
+    ruta_db = tmp_path / "cpnu.db"
+    ruta_rad.write_text(
+        json.dumps({"procesos": [{"radicado": RAD_MOCK, "nombre": "ACTORA PRUEBA", "activo": True}]}),
+        encoding="utf-8",
+    )
+
+    nota_priv = cpnu_cache.MSG_PROCESO_PRIVADO_CPNU
+    res = vr._consultar_cpnu_procesos(
+        [{"radicado": RAD_MOCK}],
+        ruta_db=str(ruta_db),
+        ruta_radicados=str(ruta_rad),
+        guardar_radicados=True,
+        fetcher_json=lambda url, timeout=10, **kw: {
+            "procesos": [{"idProceso": 999, "esPrivado": True, "llaveProceso": RAD_MOCK}]
+        },
+    )
+    info = res["por_radicado"][RAD_MOCK]
+    assert info["estado_cpnu"] == "proceso_privado"
+    assert info["proceso_privado_cpnu"] is True
+    assert info["cpnu_nota"] == nota_priv
+
+    guardado = json.loads(ruta_rad.read_text(encoding="utf-8"))
+    proc_g = guardado["procesos"][0]
+    assert proc_g["estado_cpnu"] == "proceso_privado"
+    assert proc_g["proceso_privado_cpnu"] is True
+    assert proc_g["cpnu_nota"] == nota_priv
+
+    resumen = ui_html._resumen_rama_proceso(proc_g)
+    assert resumen["estadoActuacion"] == "proceso_privado"
+    assert resumen["etiquetaEstado"] == "Proceso privado en CPNU"
+    assert nota_priv in resumen["actuacion"]
+
+
+def test_ui_html_renderiza_proceso_privado_chip_tarjeta_y_ficha():
+    html = BASE_UI.read_text(encoding="utf-8")
+    assert "p.estadoActuacion === 'proceso_privado'" in html
+    assert re.search(
+        r"const textoChip = .*p\.estadoActuacion === 'proceso_privado'",
+        html,
+    )
+    assert re.search(
+        r"p\.estadoActuacion === 'sin_actuaciones'\s*\|\|\s*p\.estadoActuacion === 'proceso_privado'\s*\?\s*'Estado'",
+        html,
+    )
+    assert "Proceso privado en CPNU" in html
+
+
+def test_pdf_estado_unico_404_marca_parcial(monkeypatch):
+    url_inicio = "https://example.invalid/inicio"
+    url_det = "https://example.invalid/detalle/1"
+    url_pdf_404 = "https://example.invalid/estado_unico_404.pdf"
+
+    proc = {
+        "radicado": RAD_MOCK,
+        "nombre": "ACTORA PRUEBA vs DEMANDADA PRUEBA",
+        "despacho": "JUZGADO 001 CIVIL DE PRUEBA",
+        "departamento": "BOLIVAR",
+        "municipio": "CARTAGENA",
+        "_fecha_fin_test": "2026-12-20",
+    }
+
+    html_inicio = (
+        '<div class="PublicacionesEfectosProcesalesPortletV2">'
+        '<a href="' + url_det + '">Estado No. 010</a>'
+        '</div>'
+    )
+    html_det = f'<a href="{url_pdf_404}">Estado_Unico_404.pdf</a>'
+    eventos = []
+
+    monkeypatch.setattr(
+        rr,
+        "resolver_filtros_inicio",
+        lambda *a, **kw: {
+            "soportado": True,
+            "es_despacho_exacto": True,
+            "ns": "_ns_",
+            "urls_pag": [url_inicio],
+            "url_base": url_inicio,
+            "params": {},
+        },
+    )
+    monkeypatch.setattr(
+        rr,
+        "_parsear_tarjetas_inicio",
+        lambda html, base: [
+            {
+                "titulo": "Estado No. 010",
+                "despacho": "JUZGADO 001 CIVIL DE PRUEBA",
+                "fecha": "2026-12-18",
+                "detail_url": url_det,
+            }
+        ],
+    )
+
+    def fake_get_bytes(opener, url, **kwargs):
+        if url == url_det:
+            return html_det.encode("utf-8")
+        if url == url_pdf_404:
+            raise _http_404(url)
+        return html_inicio.encode("utf-8")
+
+    monkeypatch.setattr(rr, "_http_get_bytes", fake_get_bytes)
+    monkeypatch.setattr(rr, "_cargar_cache_estados_hash", lambda: {})
+    monkeypatch.setattr(rr, "_guardar_cache_estados_hash", lambda d: None)
+    monkeypatch.setattr(rr, "registrar_consulta_bitacora", lambda *a, **kw: None)
+
+    import adjuntos_actuaciones
+    monkeypatch.setattr(
+        adjuntos_actuaciones,
+        "extraer_adjuntos_html",
+        lambda html, base: [{"enlace": url_pdf_404, "nombre": "Estado_Unico_404.pdf"}],
+    )
+
+    import bitacora_ejecucion
+    monkeypatch.setattr(
+        bitacora_ejecucion,
+        "registrar",
+        lambda nivel, modulo, msg, evento="", contexto=None: eventos.append((nivel, evento, msg)),
+    )
+
+    cache_portal = {"pdfs": {}, "pdfs_bytes": {}}
+    res = rr.consultar_corto_portal_acotado(proc, "2026-12-13", url_inicio, cache_portal)
+    assert any(n == "WARN" and e == "pdf_estado_404" for n, e, _ in eventos)
+    assert res.get("pdfs_estado_leidos") == 0
+    assert res.get("pdfs_estado_404") == 1
+    assert res.get("truncado") is True
+    assert "HTTP 404" in (res.get("motivo_truncado") or "")
+
+
+def test_parsear_fecha_es_sin_el_dia():
+    assert (
+        rr.parsear_fecha_es("Notificación por Estado No.158 de 18 de diciembre de 2026")
+        == "2026-12-18"
+    )
+    assert rr.parsear_fecha_es("Fijado el día 18 de diciembre de 2026") == "2026-12-18"
+    assert rr.parsear_fecha_es("2026-12-18") == "2026-12-18"
+    assert rr.parsear_fecha_es("18/12/2026") == "2026-12-18"
+
+
+def test_parsear_tarjetas_inicio_fallback_titulo_y_bloque_posterior():
+    html_titulo = (
+        '<div class="card">'
+        '<p>Despacho: JUZGADO 001 CIVIL DE PRUEBA</p>'
+        '<a href="detail.jsp?id=101" title="Ver Notificación por Estado No.158 de 18 de diciembre de 2026">'
+        'Ver detalle</a>'
+        '</div>'
+    )
+    t1 = rr._parsear_tarjetas_inicio(html_titulo, "https://example.invalid/inicio")
+    assert len(t1) == 1
+    assert t1[0]["fecha"] == "2026-12-18"
+
+    html_post = (
+        '<div class="card">'
+        '<p>Despacho: JUZGADO 001 CIVIL DE PRUEBA</p>'
+        '<a href="detail.jsp?id=102">Abrir publicación</a>'
+        '<span>Fecha de Publicación: 2026-12-18</span>'
+        '</div>'
+        '<div class="card">'
+        '<p>Despacho: JUZGADO 001 CIVIL DE PRUEBA</p>'
+        '<a href="detail.jsp?id=103">Otra publicación</a>'
+        '<span>19 de diciembre de 2026</span>'
+        '</div>'
+    )
+    t2 = rr._parsear_tarjetas_inicio(html_post, "https://example.invalid/inicio")
+    assert len(t2) == 2
+    assert t2[0]["fecha"] == "2026-12-18"
+    assert t2[1]["fecha"] == "2026-12-19"
+
+
+def test_extraer_metadatos_estado_pdf_sin_el_dia():
+    txt_encabezado = (
+        "JUZGADO 001 CIVIL DE PRUEBA\n"
+        "Notificación por Estado No.158 de 18 de diciembre de 2026\n"
+        f"00001-2026 | VERBAL | ACTORA | DEMANDADA\n"
+    )
+    meta = rr.extraer_metadatos_estado_pdf(txt_encabezado, rad=RAD_MOCK)
+    assert meta["fecha_iso"] == "2026-12-18"
+    assert meta["fecha_publicacion_conocida"] is True
+    assert meta["numero_estado"] == "158"
+
+
+def test_ventana_retrospectiva_sin_actuaciones_persistidas_y_persistencia_corto(tmp_path):
+    import json
+
+    proc = {
+        "radicado": RAD_MOCK,
+        "nombre": "ACTORA PRUEBA vs DEMANDADA PRUEBA",
+        "despacho": "JUZGADO 001 CIVIL DE PRUEBA",
+        "ultima_verificacion": "2026-12-28 08:00",
+        "historial_portal": [],
+    }
+    desde_eff = rr._desde_proceso(proc, "2026-12-28", hoy_iso="2026-12-28")
+    assert desde_eff <= "2026-12-18"
+
+    ruta = tmp_path / "radicados.json"
+    ruta.write_text(
+        json.dumps(
+            {
+                "fecha_inicio_global": "2026-12-28",
+                "procesos": [proc],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    resultados = {
+        RAD_MOCK: {
+            "estado": "ok_con_resultados",
+            "detalle": "1 coincidencia en corto",
+            "fases_verificadas": ["corto"],
+            "fases_truncadas": [],
+            "items": [
+                {
+                    "titulo": "Notificación por Estado No.158 de 18 de diciembre de 2026",
+                    "fecha_iso": "2026-12-18",
+                    "enlace": "https://example.invalid/detail.jsp?id=158",
+                    "radicado": RAD_MOCK,
+                    "despacho": "JUZGADO 001 CIVIL DE PRUEBA",
+                    "origen": "portal_inicio",
+                    "texto": "Estado No.158 de 18 de diciembre de 2026",
+                }
+            ],
+        }
+    }
+    nuevos, errores, parciales, posibles, verificados = rr.aplicar_resultados_a_radicados(
+        resultados,
+        hoy="2026-12-28",
+        hora="2026-12-28 09:00",
+        ruta=str(ruta),
+        radicados_consultados={RAD_MOCK},
+    )
+    assert nuevos == 1
+    assert verificados == 1
+    assert not errores
+    data_post = json.loads(ruta.read_text(encoding="utf-8"))
+    p_post = data_post["procesos"][0]
+    assert any(n.get("fecha_iso") == "2026-12-18" for n in p_post.get("novedades", []))
+    assert any(v.get("fecha") == "2026-12-18" for v in p_post.get("ultimas_publicaciones_visibles", []))
+
+
+def test_extraer_numero_despacho_especialidad_intermedia():
+    assert rr.extraer_numero_despacho("Juzgado Municipal - Civil 002 de Cartagena") == 2
+    assert rr.extraer_numero_despacho("Juzgado 002 Civil Municipal") == 2
+
+    proc = {
+        "radicado": "13001400300220260000100",
+        "despacho": "Juzgado 002 Civil Municipal de Cartagena",
+        "departamento": "BOLIVAR",
+        "municipio": "CARTAGENA",
+    }
+    assert (
+        rr._coincide_despacho_encabezado_estado(
+            "Juzgado Municipal - Civil 002 de Cartagena", proc
+        )
+        is True
+    )
+
+
+
+

@@ -466,6 +466,11 @@ def parsear_fecha_es(texto):
         mes = _mes_desde_prefijo(m.group(2))
         if mes:
             return _construir_fecha_iso(m.group(3), mes, m.group(1))
+    m_de = re.search(r"\b(\d{1,2})\s+de\s+([a-zA-Z]{3,12})\.?\s+(?:de|del)\s+(20\d{2})\b", t, re.I)
+    if m_de:
+        mes = _mes_desde_prefijo(m_de.group(2))
+        if mes:
+            return _construir_fecha_iso(m_de.group(3), mes, m_de.group(1))
     m_iso = re.search(r"\b(20\d{2})-(\d{2})-(\d{2})\b", t)
     if m_iso:
         return _validar_fecha_iso(f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}")
@@ -559,6 +564,13 @@ def extraer_metadatos_estado_pdf(texto_pdf, rad="", nombre_doc=""):
             txt,
             r"\bDESFIJADO\b[\s\S]{0,140}?\bHOY\b[^\n\d]{0,30}?(\d{1,2})\s+DE\s+([A-Za-zÁÉÍÓÚÑáéíóúñ]{3,15})\s+(?:DE|DEL)\s+(\d{4})\b",
         )
+    if not fecha_pub:
+        fecha_pub = _extraer_fecha_linea_estado(
+            txt,
+            r"\bESTADOS?\b[^\n]{0,60}?\b(\d{1,2})\s+de\s+([a-zA-ZÁÉÍÓÚÑáéíóúñ]{3,12})\.?\s+(?:de|del)\s+(20\d{2})\b",
+        )
+    if not fecha_pub and nombre_doc:
+        fecha_pub = parsear_fecha_es(nombre_doc)
     numero_estado = _extraer_numero_estado(txt, nombre_doc=nombre_doc)
     fecha_auto = _extraer_fecha_auto_fila(txt, rad) if rad else ""
     return {
@@ -661,6 +673,7 @@ def extraer_numero_despacho(texto):
     if not txt:
         return None
     m_num = re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\s+0*(\d{1,3})\b", txt)
+    m_num = m_num or re.search(r"(?:juzgado|sala|seccion|subseccion|despacho)\b[^0-9]{0,40}\b0*(\d{1,3})\b", txt)
     if m_num:
         return int(m_num.group(1))
     m_comp = re.search(
@@ -1432,7 +1445,7 @@ def _parsear_tarjetas_inicio(html, base_url):
     vistos = set()
     matches = list(re.finditer(r"<a\b([^>]*href=[\"']([^\"']*detail\.jsp[^\"']*)[\"'][^>]*)>(.*?)</a>", html, re.S | re.I))
     prev_end = 0
-    for m in matches:
+    for idx, m in enumerate(matches):
         attrs, href_raw, inner = m.group(1), m.group(2), m.group(3)
         detail_url = urljoin(base_url, unescape(href_raw))
         if detail_url in vistos:
@@ -1440,18 +1453,31 @@ def _parsear_tarjetas_inicio(html, base_url):
             continue
         vistos.add(detail_url)
         bloque = html[max(prev_end, m.start() - 1400):m.end()]
+        next_start = matches[idx + 1].start() if idx + 1 < len(matches) else len(html)
+        bloque_post_raw = html[m.end():min(next_start, m.end() + 800)]
+        m_sig_desp = re.search(r"Despacho\s*:", bloque_post_raw, re.I)
+        post_len = m_sig_desp.start() if m_sig_desp else len(bloque_post_raw)
+        bloque_post = bloque_post_raw[:post_len]
         prev_end = m.end()
         bloque_txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(bloque))).strip()
-
-        m_f = re.search(r"Fecha\s+de\s+Publicaci[oó]n:\s*(\d{4}-\d{2}-\d{2})", bloque_txt, re.I)
-        fecha_pub = _validar_fecha_iso(m_f.group(1)) if m_f else parsear_fecha_es(bloque_txt)
-
-        m_desp = re.search(r"Despacho:\s*(.+?)(?:\s+Fecha\s+de\s+Publicaci[oó]n:|$)", bloque_txt, re.I)
-        despacho_card = m_desp.group(1).strip() if m_desp else ""
+        bloque_post_txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(bloque_post))).strip()
 
         m_tit = re.search(r"title=[\"']([^\"']+)[\"']", attrs, re.I)
         titulo_raw = unescape(m_tit.group(1)).strip() if m_tit else re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(inner))).strip()
         titulo_card = re.sub(r"^Ver\s+", "", titulo_raw, flags=re.I).strip() or "Publicación procesal"
+
+        m_f = re.search(r"Fecha\s+de\s+Publicaci[oó]n:\s*(\d{4}-\d{2}-\d{2})", bloque_txt, re.I)
+        fecha_pub = _validar_fecha_iso(m_f.group(1)) if m_f else parsear_fecha_es(bloque_txt)
+        if not fecha_pub:
+            fecha_pub = parsear_fecha_es(titulo_card)
+        if not fecha_pub and bloque_post_txt:
+            m_f_post = re.search(r"Fecha\s+de\s+Publicaci[oó]n:\s*(\d{4}-\d{2}-\d{2})", bloque_post_txt, re.I)
+            fecha_pub = _validar_fecha_iso(m_f_post.group(1)) if m_f_post else parsear_fecha_es(bloque_post_txt)
+            if fecha_pub:
+                prev_end = m.end() + post_len
+
+        m_desp = re.search(r"Despacho:\s*(.+?)(?:\s+Fecha\s+de\s+Publicaci[oó]n:|$)", bloque_txt, re.I)
+        despacho_card = m_desp.group(1).strip() if m_desp else ""
 
         tarjetas.append({
             "fecha": fecha_pub,
@@ -1794,6 +1820,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadli
     posibles = []
     docs_revisados = 0
     pdfs_estado_leidos = 0
+    pdfs_estado_404 = 0
     pdfs_ocr_aplicados = 0
     pdfs_ocr_pendientes = []
     pdfs_escaneados_sin_texto = 0
@@ -1953,6 +1980,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadli
                         info_exc = resiliencia.clasificar_error_externo(exc)
                         es_404 = info_exc.get("codigo_http") == 404 or "http 404" in str(exc).lower()
                         if es_404:
+                            pdfs_estado_404 += 1
                             try:
                                 import bitacora_ejecucion
                                 bitacora_ejecucion.registrar(
@@ -2073,6 +2101,11 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadli
         if pdfs_escaneados_sin_texto and not hallado_en_tarjeta:
             pass
 
+    if pdfs_estado_404 > 0 and pdfs_estado_leidos == 0:
+        truncado = True
+        motivos_trunc.append(
+            f"HTTP 404 en {pdfs_estado_404} PDF(s) de estado (0 PDFs descargables en el lote)"
+        )
     if pdfs_ocr_pendientes:
         truncado = True
         motivos_trunc.append(f"{len(pdfs_ocr_pendientes)} PDF(s) con OCR pendiente para paso aparte")
@@ -2108,6 +2141,7 @@ def consultar_corto_portal_acotado(proc, desde, url_inicio, cache_portal, deadli
         "publicaciones_revisadas": len(tarjetas_a_revisar),
         "docs_revisados": docs_revisados,
         "pdfs_estado_leidos": pdfs_estado_leidos,
+        "pdfs_estado_404": pdfs_estado_404,
         "pdfs_ocr_aplicados": pdfs_ocr_aplicados,
         "pdfs_ocr_pendientes": pdfs_ocr_pendientes,
         "pdfs_escaneados_sin_texto": pdfs_escaneados_sin_texto,
@@ -3668,7 +3702,15 @@ def consultar_todos(
         if isinstance(res_acotado, dict) and res_acotado.get("soportado") and res_acotado.get("ok"):
             if "corto" not in st["fases_verificadas"]:
                 st["fases_verificadas"].append("corto")
-            st["confirmados"] = _fusionar_items(st["confirmados"], res_acotado.get("confirmados") or [])
+            conf_corto = []
+            for it in (res_acotado.get("confirmados") or []):
+                it_c = dict(it) if isinstance(it, dict) else it
+                if isinstance(it_c, dict) and not _validar_fecha_iso(it_c.get("fecha_iso") or ""):
+                    f_fb = parsear_fecha_es(it_c.get("titulo") or "") or _validar_fecha_iso(it_c.get("fecha_detectada") or "")
+                    if f_fb:
+                        it_c["fecha_iso"] = f_fb
+                conf_corto.append(it_c)
+            st["confirmados"] = _fusionar_items(st["confirmados"], conf_corto)
             st["posibles"] = _fusionar_items(st["posibles"], res_acotado.get("posibles") or [])
             st.setdefault("pdfs_ocr_pendientes", []).extend(
                 _sanitizar_pdfs_ocr_pendientes(res_acotado.get("pdfs_ocr_pendientes"))
@@ -4328,7 +4370,13 @@ def aplicar_resultados_a_radicados(resultados, hoy, hora, ruta=None, radicados_c
             rad = str(p.get("radicado", "")).strip()
             if not rad or rad not in consultados:
                 continue
-            desde = p.get("desde") or datos.get("fecha_inicio_global") or hoy
+            sin_publicaciones_previas = _es_primera_revision(p)
+            desde_base = p.get("desde") or datos.get("fecha_inicio_global") or ""
+            desde = (
+                _desde_proceso(p, desde_base, hoy_iso=hoy)
+                if sin_publicaciones_previas
+                else (desde_base or hoy)
+            )
             res = (resultados or {}).get(
                 rad,
                 {"estado": "error_portal", "detalle": "Sin respuesta.", "items": [], "fases_verificadas": [], "fases_truncadas": []},

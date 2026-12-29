@@ -1362,7 +1362,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
         const novedadRecienteProceso = novedadReciente(p);
         const esPublicacion = p.tipoActuacion === 'publicacion';
         const etiquetaChip = p.etiquetaEstado || (esPublicacion ? 'Publicación sin fecha' : 'Última actuación');
-        const textoChip = esPublicacion || p.estadoActuacion === 'publicacion_estado' || p.estadoActuacion === 'sin_actuaciones' || p.estadoActuacion === 'cpnu' || p.estadoActuacion === 'consulta_parcial'
+        const textoChip = esPublicacion || p.estadoActuacion === 'publicacion_estado' || p.estadoActuacion === 'sin_actuaciones' || p.estadoActuacion === 'cpnu' || p.estadoActuacion === 'consulta_parcial' || p.estadoActuacion === 'proceso_privado'
           ? etiquetaChip
           : novedadRecienteProceso
             ? 'Nueva actuación' + (p.fecha ? ' · ' + p.fecha : '')
@@ -1395,7 +1395,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
               </p>
               ${esPublicacion ? '' : `
               <p class="text-[12px] truncate" style="color: var(--text-muted);">
-                ${(p.estadoActuacion === 'sin_actuaciones' ? 'Estado' : 'Última actuación') + ': <span style="color: var(--text-secondary);">' + esc(p.actuacion || '') + '</span>'}
+                ${(p.estadoActuacion === 'sin_actuaciones' || p.estadoActuacion === 'proceso_privado' ? 'Estado' : 'Última actuación') + ': <span style="color: var(--text-secondary);">' + esc(p.actuacion || '') + '</span>'}
               </p>`}
               ${(() => {
                 const alTxt = String(p.alertaTexto || '').trim();
@@ -2559,6 +2559,12 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           (p.fecha ? '<span class="text-[10.5px] shrink-0" style="color: var(--text-muted);">' + esc(p.fecha) + '</span>' : '') +
           '</div>' +
           '<p class="text-[11.5px]" style="color: var(--text-primary);">' + esc(p.actuacion || '') + '</p>' +
+          '</div></section>'
+          : p.estadoActuacion === 'proceso_privado' ?
+          '<section class="space-y-1.5"><p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Estado de consulta CPNU</p>' +
+          '<div class="px-3 py-2 rounded-lg space-y-1" style="background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);">' +
+          '<span class="text-[10.5px] font-mono px-2 py-0.5 rounded-md" style="background-color: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-hairline);">' + esc(p.etiquetaEstado || 'Proceso privado en CPNU') + '</span>' +
+          '<p class="text-[11.5px]" style="color: var(--text-muted);">' + esc(p.actuacion || 'Proceso privado en CPNU (actuaciones restringidas; vigilancia vía Publicaciones Procesales)') + '</p>' +
           '</div></section>'
           : p.estadoActuacion === 'consulta_parcial' ?
           '<section class="space-y-1.5"><p class="text-[11.5px] font-medium" style="color: var(--text-secondary);">Estado de consulta</p>' +

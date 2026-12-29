@@ -979,10 +979,15 @@ def _consultar_cpnu_procesos(
         acts = res.get("actuaciones") or []
         ult_compacta = _compactar_actuacion_cpnu(acts[0], fecha_consulta=ahora_iso) if acts else None
         ultimas_3 = [c for c in (_compactar_actuacion_cpnu(a, fecha_consulta=ahora_iso) for a in acts[:3]) if c]
+        es_privado = bool(res.get("proceso_privado")) or str(res.get("estado") or "").strip().lower() == "proceso_privado"
+        cpnu_nota = str(res.get("nota") or res.get("cpnu_nota") or "").strip() if es_privado else ""
         if not res.get("ok"):
             estado_cpnu = "error_cpnu"
             err_msg = str(res.get("causa_real") or res.get("error") or "Error consultando CPNU").strip()
             errores.append({"radicado": rad_raw or rad_dig, "error": err_msg})
+        elif es_privado:
+            estado_cpnu = "proceso_privado"
+            err_msg = ""
         elif ult_compacta:
             estado_cpnu = "ok"
             err_msg = ""
@@ -994,6 +999,8 @@ def _consultar_cpnu_procesos(
             "ok": bool(res.get("ok")),
             "degradado": bool(res.get("degradado") or not res.get("ok")),
             "estado_cpnu": estado_cpnu,
+            "proceso_privado_cpnu": es_privado,
+            "cpnu_nota": cpnu_nota,
             "error": err_msg,
             "desde_cache": bool(res.get("desde_cache")),
             "total_cache": int(res.get("total_cache") or len(acts)),
@@ -1016,6 +1023,8 @@ def _consultar_cpnu_procesos(
                     if not info_c:
                         continue
                     p["estado_cpnu"] = info_c["estado_cpnu"]
+                    p["proceso_privado_cpnu"] = bool(info_c.get("proceso_privado_cpnu"))
+                    p["cpnu_nota"] = info_c.get("cpnu_nota") or ""
                     p["cpnu_ultima_consulta"] = info_c["fecha_consulta"]
                     p["cpnu_error"] = info_c["error"]
                     p["cpnu_desde_cache"] = info_c["desde_cache"]
@@ -1023,12 +1032,17 @@ def _consultar_cpnu_procesos(
                         ult_reg = dict(info_c["ultima_actuacion_cpnu"])
                         ult_reg["estado_consulta"] = info_c["estado_cpnu"]
                         ult_reg["error"] = info_c["error"]
+                        ult_reg["proceso_privado"] = bool(info_c.get("proceso_privado_cpnu"))
+                        if info_c.get("cpnu_nota"):
+                            ult_reg["nota"] = info_c["cpnu_nota"]
                         p["ultima_actuacion_cpnu"] = ult_reg
                         p["ultimas_actuaciones_cpnu"] = info_c["ultimas_actuaciones_cpnu"]
                     elif isinstance(p.get("ultima_actuacion_cpnu"), dict):
                         p["ultima_actuacion_cpnu"]["estado_consulta"] = info_c["estado_cpnu"]
                         p["ultima_actuacion_cpnu"]["error"] = info_c["error"]
                         p["ultima_actuacion_cpnu"]["fecha_consulta"] = info_c["fecha_consulta"]
+                        p["ultima_actuacion_cpnu"]["proceso_privado"] = bool(info_c.get("proceso_privado_cpnu"))
+                        p["ultima_actuacion_cpnu"]["nota"] = info_c.get("cpnu_nota") or ""
                     else:
                         p["ultima_actuacion_cpnu"] = {
                             "fecha_actuacion": "",
@@ -1037,6 +1051,8 @@ def _consultar_cpnu_procesos(
                             "fecha_registro": "",
                             "fecha_consulta": info_c["fecha_consulta"],
                             "estado_consulta": info_c["estado_cpnu"],
+                            "proceso_privado": bool(info_c.get("proceso_privado_cpnu")),
+                            "nota": info_c.get("cpnu_nota") or "",
                             "error": info_c["error"],
                         }
                     cambio = True
