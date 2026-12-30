@@ -1,4 +1,4 @@
 {
-  "version": "1.3.5.1",
-  "notas": "Parche de estabilidad 1.3.5.1: descarga de providencias con capas resilientes, presupuesto de 85s y triple blindaje; sobre base 1.3.5 con Mapa Procesal interactivo cronológico y grafo estilo Obsidian, auto-ingesta de Estados/Traslados/CPNU/Términos/PDFs y motor judicial estabilizado para Windows y macOS."
+  "version": "1.3.5.2",
+  "notas": "Parche de vigilancia 1.3.5.2: paginación confinada de detail.jsp con articleId estricto y fallback quirúrgico de PDFs sueltos sin ESTADO*.pdf; sobre base 1.3.5.1/1.3.5 con descarga resiliente de providencias, Mapa Procesal interactivo, auto-ingesta y motor judicial estabilizado para Windows y macOS."
 }

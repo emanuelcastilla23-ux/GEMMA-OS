@@ -2,8 +2,8 @@
   "use strict";
 
   const REPO_SLUG = "emanuelcastilla23-ux/GEMMA-OS";
-  const DEFAULT_VERSION = "1.3.5.1";
-  // Notas v1.3.5.1: Parche de estabilidad en descarga de providencias (capas resilientes, presupuesto de 85s y triple blindaje), sobre base 1.3.5 con Mapa Procesal interactivo, auto-ingesta y motor judicial estabilizado para Windows y macOS.
+  const DEFAULT_VERSION = "1.3.5.2";
+  // Notas v1.3.5.2: Parche de vigilancia con paginación confinada de detail.jsp (articleId estricto) y fallback quirúrgico de PDFs sueltos sin ESTADO*.pdf, sobre base 1.3.5.1/1.3.5 con descarga resiliente, Mapa Procesal interactivo y motor judicial estabilizado para Windows y macOS.
   const GITHUB_API_HEADERS = {
     Accept: "application/vnd.github+json"
   };

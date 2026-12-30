@@ -237,6 +237,13 @@ def paginas_totales(total, tam_pagina):
     return max(1, -(-total // int(tam_pagina)))
 MAX_PAGINAS_INICIO = 20
 MAX_DETALLES_INICIO = 60
+MAX_PAGINAS_DETALLE = 8
+PRESUPUESTO_PAGINACION_DETALLE_S = 12.0
+UMBRAL_PAGINA_LLENA_DETALLE = 10
+MAX_PDFS_FALLBACK_SIN_ESTADO = 5
+PRESUPUESTO_FALLBACK_PDF_S = 10.0
+MAX_BYTES_FALLBACK_PDF_SUELTO = 8 * 1024 * 1024
+MAX_PAGINAS_FALLBACK_PDF_SUELTO = 2
 DELTA_BUSQUEDA = 200
 PORTLET_INICIO_DEFAULT = "co_com_avanti_efectosProcesales_PublicacionesEfectosProcesalesPortletV2_INSTANCE_BIyXQFHVaYaq"
 
@@ -2048,6 +2055,510 @@ def _detectar_portlet_inicio(html):
     return m.group(1) if m else PORTLET_INICIO_DEFAULT
 
 
+def _es_url_detalle_confinada(url_candidata, det_url_base):
+    """Valida que la paginación de adjuntos permanezca confinada al detail.jsp de la publicación y nunca escape a /search."""
+    u = str(url_candidata or "").strip()
+    if not u or u.startswith(("#", "javascript:", "mailto:")):
+        return False
+    if re.search(r"/search(?:[/?#]|$)|SearchBarPortlet|SearchResultsPortlet", u, re.I):
+        return False
+    p_cand = urllib.parse.urlparse(u)
+    p_base = urllib.parse.urlparse(str(det_url_base or "").strip())
+    if p_cand.scheme not in ("http", "https"):
+        return False
+    if p_base.netloc and p_cand.netloc.lower() != p_base.netloc.lower():
+        return False
+    mismo_path = (p_cand.path or "/") == (p_base.path or "/")
+    es_recurso_det = bool(re.search(r"detail\.jsp|p_p_lifecycle=2", u, re.I))
+    if not mismo_path and not es_recurso_det:
+        return False
+    qs_base = urllib.parse.parse_qs(p_base.query)
+    qs_cand = urllib.parse.parse_qs(p_cand.query)
+    art_base = ""
+    for k, vals in qs_base.items():
+        if k.lower().endswith("articleid") and vals:
+            art_base = str(vals[0]).strip()
+            break
+    if art_base:
+        encontrado_art = False
+        for k, vals in qs_cand.items():
+            if k.lower().endswith("articleid") and vals:
+                if str(vals[0]).strip() != art_base:
+                    return False
+                encontrado_art = True
+        if not encontrado_art:
+            return False
+    return True
+
+
+def _extraer_siguiente_url_detalle(html_pag, url_actual, det_url_base, pagina_actual, portlet_ns=""):
+    """Extrae el enlace HTTP de la siguiente página de adjuntos dentro de detail.jsp (si existe paginación servidor)."""
+    if not html_pag:
+        return ""
+    sig_pag = int(pagina_actual or 1) + 1
+    sig_str = str(sig_pag)
+    url_act_sin_frag = str(url_actual or "").split("#", 1)[0]
+    ns_esc = re.escape(str(portlet_ns or ""))
+    pat_param_sig = re.compile(
+        rf"(?:[?&])(?:{ns_esc})?(?:cur|curDocs|curAdjuntos|page|pagina)={sig_pag}(?:&|$)",
+        re.I,
+    ) if ns_esc else re.compile(
+        rf"(?:[?&])(?:cur|curDocs|curAdjuntos|page|pagina)={sig_pag}(?:&|$)",
+        re.I,
+    )
+    pat_param_pag = re.compile(r"(?:[?&])[^=]*(?:cur|curDocs|curAdjuntos|page|pagina)=\d+", re.I)
+
+    cand_next = ""
+    cand_num = ""
+    for m in re.finditer(r"<a\b([^>]*)>(.*?)</a>", html_pag, re.S | re.I):
+        attrs, inner = m.group(1), m.group(2)
+        m_href = re.search(r'\bhref\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', attrs, re.I)
+        if not m_href:
+            continue
+        href_raw = unescape(m_href.group(1) if m_href.group(1) is not None else (m_href.group(2) or "")).strip()
+        if not href_raw or href_raw.startswith(("#", "javascript:", "mailto:")):
+            continue
+        if re.search(r'\baria-disabled\s*=\s*["\']true["\']|\bclass\s*=\s*["\'][^"\']*\bdisabled\b', attrs, re.I):
+            continue
+        url_abs = urljoin(url_actual or det_url_base, href_raw).split("#", 1)[0]
+        if not url_abs or url_abs == url_act_sin_frag:
+            continue
+        if not _es_url_detalle_confinada(url_abs, det_url_base):
+            continue
+        txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(inner))).strip()
+        txt_norm = _norm(txt)
+        es_next_attr = bool(
+            re.search(r'\brel\s*=\s*["\']next["\']|\bclass\s*=\s*["\'][^"\']*\bnext\b', attrs, re.I)
+            or txt_norm in ("siguiente", "next", ">", "»")
+        )
+        if es_next_attr and not cand_next:
+            cand_next = url_abs
+            continue
+        if not cand_num and (pat_param_sig.search(url_abs) or (txt_norm == sig_str and pat_param_pag.search(url_abs))):
+            cand_num = url_abs
+    return cand_next or cand_num
+
+
+def _paginar_adjuntos_detalle(
+    opener,
+    det_url,
+    html_p1,
+    docs_p1,
+    *,
+    portlet_ns="",
+    max_paginas=MAX_PAGINAS_DETALLE,
+    presupuesto_s=PRESUPUESTO_PAGINACION_DETALLE_S,
+    deadline_pared=None,
+    debe_detener=None,
+    al_recolectar_pagina=None,
+    reloj=time.monotonic,
+):
+    """Pagina páginas adicionales (2..max_paginas) de adjuntos dentro de detail.jsp con tope, dedup y presupuesto."""
+    docs_acum = []
+    vistos_docs = set()
+    for item in docs_p1 or []:
+        par = (str(item[0]), str(item[1]))
+        if par not in vistos_docs:
+            vistos_docs.add(par)
+            docs_acum.append(par)
+
+    res = {
+        "docs": docs_acum,
+        "paginas_leidas": 1,
+        "truncado_tiempo": False,
+        "truncado_limite": False,
+        "cortado_repetida": False,
+        "completa": True,
+    }
+    if len(docs_acum) < UMBRAL_PAGINA_LLENA_DETALLE:
+        return res
+    if callable(debe_detener) and debe_detener(docs_acum):
+        res["completa"] = False
+        return res
+
+    max_pags_eff = max(1, int(max_paginas or MAX_PAGINAS_DETALLE))
+    if max_pags_eff <= 1:
+        return res
+
+    ahora = reloj()
+    limite_pub = ahora + max(0.0, float(presupuesto_s if presupuesto_s is not None else PRESUPUESTO_PAGINACION_DETALLE_S))
+    limite_eff = min(limite_pub, deadline_pared) if deadline_pared is not None else limite_pub
+
+    import adjuntos_actuaciones
+
+    url_actual = str(det_url or "").split("#", 1)[0]
+    html_actual = html_p1 or ""
+    urls_visitadas = {url_actual}
+    firmas_paginas = {tuple(docs_acum)}
+
+    for pagina in range(2, max_pags_eff + 1):
+        next_url = _extraer_siguiente_url_detalle(
+            html_actual,
+            url_actual,
+            det_url,
+            pagina - 1,
+            portlet_ns=portlet_ns,
+        )
+        if not next_url or next_url in urls_visitadas:
+            res["completa"] = True
+            return res
+
+        restante = limite_eff - reloj()
+        if restante <= 0:
+            res["truncado_tiempo"] = True
+            res["completa"] = False
+            return res
+
+        try:
+            raw_pag, _ = _obtener_bytes_y_headers(
+                opener,
+                next_url,
+                timeout=min(TIMEOUT_FASE_PORTAL_S, max(0.05, restante)),
+                reintentos=1,
+                esperas_reintento=(),
+                deadline_pared=limite_eff,
+            )
+            html_pag = raw_pag.decode("utf-8", "ignore")
+        except ErrorPresupuestoAgotado:
+            res["truncado_tiempo"] = True
+            res["completa"] = False
+            return res
+        except Exception as exc:
+            if _es_fallo_red_o_timeout(exc):
+                res["truncado_tiempo"] = True
+            res["completa"] = False
+            return res
+
+        urls_visitadas.add(next_url)
+        res["paginas_leidas"] = pagina
+        adj_pag = adjuntos_actuaciones.extraer_adjuntos_html(html_pag, next_url)
+        docs_pag = [(a["enlace"], a["nombre"]) for a in adj_pag]
+        firma_pag = tuple(docs_pag)
+        nuevos = [par for par in docs_pag if par not in vistos_docs]
+
+        if not docs_pag or firma_pag in firmas_paginas or not nuevos:
+            res["cortado_repetida"] = bool(docs_pag)
+            res["completa"] = True
+            return res
+
+        firmas_paginas.add(firma_pag)
+        for par in nuevos:
+            vistos_docs.add(par)
+            docs_acum.append(par)
+
+        if callable(al_recolectar_pagina):
+            al_recolectar_pagina(nuevos, pagina)
+        if callable(debe_detener) and debe_detener(nuevos):
+            res["completa"] = False
+            return res
+
+        html_actual = html_pag
+        url_actual = next_url
+
+    if _extraer_siguiente_url_detalle(html_actual, url_actual, det_url, max_pags_eff, portlet_ns=portlet_ns):
+        res["truncado_limite"] = True
+        res["completa"] = False
+    return res
+
+
+_RE_RAD_23_NOMBRE = re.compile(
+    r"(?<!\d)(\d{5}[\s\-._/]?\d{2}[\s\-._/]?\d{2}[\s\-._/]?\d{3}[\s\-._/]?(?:19|20)\d{2}[\s\-._/]?\d{5}[\s\-._/]?\d{2})(?!\d)"
+)
+_RE_RAD_21_SPOA_NOMBRE = re.compile(
+    r"(?<!\d)(\d{5}[\s\-._/]?(?:60|61)[\s\-._/]?\d{5}[\s\-._/]?(?:19|20)\d{2}[\s\-._/]?\d{5})(?!\d)"
+)
+_RE_RAD_CORTO_NOMBRE = re.compile(
+    r"(?<!\d)((?:19|20)\d{2})[\s\-._/](\d{3,6})(?!\d)"
+)
+_RE_RAD_9D_NOMBRE = re.compile(
+    r"(?<!\d)((?:19|20)\d{2})(\d{5})(?!\d)"
+)
+_RE_RAD_INVERTIDO_NOMBRE = re.compile(
+    r"(?<!\d)(\d{3,6})[\s\-._/]((?:19|20)\d{2})(?!\d)"
+)
+
+
+def _es_pdf_estado_publicacion(nombre_doc):
+    """Indica si el adjunto es un PDF de estado general (ESTADO*.pdf)."""
+    nombre = str(nombre_doc or "").strip()
+    if not nombre.lower().endswith(".pdf"):
+        return False
+    if _es_doc_estado_general(nombre):
+        return True
+    norm_doc = _norm(nombre)
+    return bool(re.search(r"(?<![a-z0-9])estados?(?![a-z0-9])|estados?[_\-\s]*\d+", norm_doc))
+
+
+def _es_url_adjunto_confinada(url_adjunto, det_url_base):
+    """Valida que un enlace de adjunto pertenezca al mismo host y nunca escape a /search ni a otra publicación."""
+    u = str(url_adjunto or "").strip()
+    if not u or u.startswith(("#", "javascript:", "mailto:")):
+        return False
+    if re.search(r"/search(?:[/?#]|$)|SearchBarPortlet|SearchResultsPortlet", u, re.I):
+        return False
+    p_cand = urllib.parse.urlparse(u)
+    p_base = urllib.parse.urlparse(str(det_url_base or "").strip())
+    if p_cand.scheme not in ("http", "https"):
+        return False
+    if p_base.netloc and p_cand.netloc.lower() != p_base.netloc.lower():
+        return False
+    if re.search(r"detail\.jsp", u, re.I) and not _es_url_detalle_confinada(u, det_url_base):
+        return False
+    return True
+
+
+def _nombre_tiene_radicado_ajeno(nombre_doc, procesos_pendientes):
+    """Devuelve True si nombre_doc ya identifica un radicado distinto a todos los procesos pendientes."""
+    txt = str(nombre_doc or "").strip()
+    if not txt:
+        return False
+    raices_21_pend = set()
+    spoa_21_pend = set()
+    cortos_pend = set()
+    for proc in procesos_pendientes or []:
+        rad = str((proc or {}).get("radicado") or "").strip()
+        if not rad:
+            continue
+        if radicado_flexible.coincide(txt, rad, "") in ("completo", "corto"):
+            return False
+        info = radicado_flexible.analizar_radicado(rad)
+        if not info:
+            continue
+        tipo = info.get("tipo")
+        if tipo == "cunr_23":
+            raices_21_pend.add(info["raiz_21"])
+            cortos_pend.add((info["anio"], int(info["consecutivo"])))
+        elif tipo == "spoa_21":
+            spoa_21_pend.add(info["digitos"])
+            cortos_pend.add((info["anio"], int(info["consecutivo"])))
+        elif info.get("anio") and info.get("consecutivo") and str(info["consecutivo"]).isdigit():
+            cortos_pend.add((str(info["anio"]), int(info["consecutivo"])))
+
+    for m in _RE_RAD_23_NOMBRE.finditer(txt):
+        dig = re.sub(r"\D", "", m.group(1))
+        if len(dig) == 23 and dig[:21] not in raices_21_pend:
+            return True
+    for m in _RE_RAD_21_SPOA_NOMBRE.finditer(txt):
+        dig = re.sub(r"\D", "", m.group(1))
+        if len(dig) == 21 and dig not in spoa_21_pend:
+            return True
+    for m in _RE_RAD_CORTO_NOMBRE.finditer(txt):
+        if (m.group(1), int(m.group(2))) not in cortos_pend:
+            return True
+    for m in _RE_RAD_9D_NOMBRE.finditer(txt):
+        if (m.group(1), int(m.group(2))) not in cortos_pend:
+            return True
+    for m in _RE_RAD_INVERTIDO_NOMBRE.finditer(txt):
+        if (m.group(2), int(m.group(1))) not in cortos_pend:
+            return True
+    return False
+
+
+def _extraer_texto_nativo_pdf_rapido(raw_bytes, max_paginas=MAX_PAGINAS_FALLBACK_PDF_SUELTO, lector_pdf=None):
+    """Extrae solo texto nativo de las primeras 1-2 páginas de un PDF, sin OCR pesado."""
+    if not _es_pdf_valido_bytes(raw_bytes):
+        return ""
+    if callable(lector_pdf):
+        try:
+            return str(lector_pdf(raw_bytes) or "")
+        except Exception:
+            return ""
+    import ocr_pdf_rama
+    limite = max(1, int(max_paginas or MAX_PAGINAS_FALLBACK_PDF_SUELTO))
+    mod = ocr_pdf_rama._importar_pymupdf()
+    if mod is not None:
+        doc = None
+        try:
+            doc = mod.open(stream=bytes(raw_bytes), filetype="pdf")
+            if getattr(doc, "needs_pass", False) or getattr(doc, "is_encrypted", False):
+                return ""
+            partes = []
+            for idx in range(min(len(doc), limite)):
+                txt_p = (doc[idx].get_text("text") or "").strip()
+                if txt_p:
+                    partes.append(txt_p)
+            return "\n\n".join(partes).strip()
+        except Exception:
+            return ""
+        finally:
+            if doc is not None:
+                try:
+                    doc.close()
+                except Exception:
+                    pass
+    try:
+        return str(
+            ocr_pdf_rama.leer_texto_pdf(
+                bytes(raw_bytes),
+                max_paginas_ocr=0,
+                habilitar_ocr=False,
+            )
+            or ""
+        )
+    except Exception:
+        return ""
+
+
+def _inspeccionar_pdfs_sueltos_sin_estado(
+    opener,
+    docs,
+    procesos_pendientes,
+    *,
+    det_url,
+    tj,
+    es_despacho_exacto=True,
+    tiene_suelta_tarjeta=True,
+    hoy_eff="",
+    cache_portal=None,
+    lector_pdf=None,
+    urls_descargadas=None,
+    max_pdfs=MAX_PDFS_FALLBACK_SIN_ESTADO,
+    presupuesto_s=PRESUPUESTO_FALLBACK_PDF_S,
+    max_bytes=MAX_BYTES_FALLBACK_PDF_SUELTO,
+    max_paginas=MAX_PAGINAS_FALLBACK_PDF_SUELTO,
+    deadline_pared=None,
+    reloj=time.monotonic,
+):
+    """Fallback acotado para PDFs sueltos sin radicado en el nombre cuando la publicación no tiene ESTADO*.pdf."""
+    res = {
+        "por_radicado": {},
+        "posibles_por_radicado": {},
+        "pdfs_inspeccionados": 0,
+        "descargas_http": 0,
+        "saltados_ajeno": 0,
+        "saltados_tamano": 0,
+        "saltados_confinamiento": 0,
+        "cortado_limite": False,
+        "cortado_tiempo": False,
+        "cortado_temprano": False,
+    }
+    if not docs or not procesos_pendientes:
+        return res
+    if any(_es_pdf_estado_publicacion(n_doc) for _, n_doc in docs):
+        return res
+
+    pendientes = {
+        str(p.get("radicado") or "").strip(): p
+        for p in procesos_pendientes
+        if isinstance(p, dict) and str(p.get("radicado") or "").strip()
+    }
+    if not pendientes:
+        return res
+
+    max_pdfs_eff = max(0, int(max_pdfs if max_pdfs is not None else MAX_PDFS_FALLBACK_SIN_ESTADO))
+    if max_pdfs_eff <= 0:
+        return res
+
+    max_bytes_eff = max(0, int(max_bytes if max_bytes is not None else MAX_BYTES_FALLBACK_PDF_SUELTO))
+    ahora = reloj()
+    limite_pub = ahora + max(0.0, float(presupuesto_s if presupuesto_s is not None else PRESUPUESTO_FALLBACK_PDF_S))
+    vistos_urls = urls_descargadas if isinstance(urls_descargadas, set) else set()
+    urls_locales = set()
+
+    for href_abs, nombre_doc in docs:
+        if not pendientes:
+            res["cortado_temprano"] = True
+            break
+        nombre_s = str(nombre_doc or "").strip()
+        if not nombre_s.lower().endswith(".pdf"):
+            continue
+        if _es_pdf_estado_publicacion(nombre_s):
+            continue
+        if not _es_url_adjunto_confinada(href_abs, det_url):
+            res["saltados_confinamiento"] += 1
+            continue
+
+        url_norm = _normalizar_enlace_item(href_abs) or str(href_abs or "").strip()
+        if not url_norm or url_norm in urls_locales or url_norm in vistos_urls:
+            continue
+
+        if _nombre_tiene_radicado_ajeno(nombre_s, list(pendientes.values())):
+            res["saltados_ajeno"] += 1
+            continue
+
+        if res["pdfs_inspeccionados"] >= max_pdfs_eff:
+            res["cortado_limite"] = True
+            break
+
+        restante_pub = limite_pub - reloj()
+        restante_pared = (float(deadline_pared) - time.time()) if deadline_pared is not None else restante_pub
+        restante = min(restante_pub, restante_pared)
+        if restante <= 0:
+            res["cortado_tiempo"] = True
+            break
+
+        urls_locales.add(url_norm)
+        vistos_urls.add(url_norm)
+
+        raw_pdf = None
+        if isinstance(cache_portal, dict):
+            with _LOCK_CACHE_PORTAL:
+                raw_pdf = (cache_portal.get("pdfs_bytes") or {}).get(href_abs)
+        if raw_pdf is None:
+            try:
+                raw_pdf, _ = _obtener_bytes_y_headers(
+                    opener,
+                    href_abs,
+                    timeout=min(TIMEOUT_FASE_PORTAL_S, max(0.05, restante)),
+                    reintentos=0,
+                    esperas_reintento=(),
+                    deadline_pared=deadline_pared,
+                    max_bytes=max_bytes_eff or MAX_BYTES_FALLBACK_PDF_SUELTO,
+                )
+                res["descargas_http"] += 1
+            except ErrorPresupuestoAgotado:
+                res["cortado_tiempo"] = True
+                break
+            except Exception as exc:
+                if "max_bytes" in str(exc).lower() or "tamaño" in str(exc).lower() or "tamano" in str(exc).lower():
+                    res["saltados_tamano"] += 1
+                continue
+            if raw_pdf and _es_pdf_valido_bytes(raw_pdf) and isinstance(cache_portal, dict):
+                if not max_bytes_eff or len(raw_pdf) <= max_bytes_eff:
+                    with _LOCK_CACHE_PORTAL:
+                        cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
+
+        if not raw_pdf:
+            continue
+        if max_bytes_eff and len(raw_pdf) > max_bytes_eff:
+            res["saltados_tamano"] += 1
+            continue
+        if not _es_pdf_valido_bytes(raw_pdf):
+            continue
+
+        res["pdfs_inspeccionados"] += 1
+        txt_pdf = _extraer_texto_nativo_pdf_rapido(
+            raw_pdf,
+            max_paginas=max_paginas,
+            lector_pdf=lector_pdf,
+        )
+        if not txt_pdf.strip():
+            continue
+
+        for rad_g, p_g in list(pendientes.items()):
+            conf_d, pos_d = _coincide_doc_con_proceso(
+                p_g,
+                nombre_doc=nombre_s,
+                href_abs=href_abs,
+                tj=tj,
+                txt_pdf=txt_pdf,
+                es_despacho_exacto=es_despacho_exacto,
+                tiene_suelta_tarjeta=tiene_suelta_tarjeta,
+                hoy_eff=hoy_eff,
+            )
+            if conf_d:
+                res["por_radicado"][rad_g] = _fusionar_items(res["por_radicado"].get(rad_g, []), [conf_d])
+                pendientes.pop(rad_g, None)
+            elif pos_d:
+                res["posibles_por_radicado"][rad_g] = _fusionar_items(res["posibles_por_radicado"].get(rad_g, []), [pos_d])
+
+        if not pendientes:
+            res["cortado_temprano"] = True
+            break
+
+    return res
+
+
 def resolver_filtros_inicio(proc, url_inicio, cache_portal, opener, deadline_pared=None):
     """Determina filtros nativos (idDespacho o ubicación/especialidad) para /web/publicaciones-procesales/inicio."""
     rad_dig = re.sub(r"\D", "", str((proc or {}).get("radicado") or ""))
@@ -2998,15 +3509,19 @@ def _coincide_doc_con_proceso(
     if not nivel_fn and es_despacho_exacto and _coincide_corto_despacho_exacto(nombre_doc, rad):
         nivel_fn = "corto"
     nivel_pdf = ""
-    if txt_pdf and len(txt_pdf.strip()) >= 25:
-        nivel_pdf = radicado_flexible.coincide(txt_pdf, rad, nombre_proc)
-        if not nivel_pdf and es_despacho_exacto and _coincide_corto_despacho_exacto(txt_pdf, rad):
-            nivel_pdf = "corto"
+    txt_pdf_limpio = (txt_pdf or "").strip()
+    if len(txt_pdf_limpio) >= 8:
+        cand_pdf = radicado_flexible.coincide(txt_pdf_limpio, rad, nombre_proc)
+        if not cand_pdf and es_despacho_exacto and _coincide_corto_despacho_exacto(txt_pdf_limpio, rad):
+            cand_pdf = "corto"
+        if cand_pdf in ("completo", "corto") or (cand_pdf == "partes" and len(txt_pdf_limpio) >= 25):
+            nivel_pdf = cand_pdf
 
+    fases_proc = set(planificar_fases(proc))
     nivel_efectivo = ""
     if nivel_pdf in ("completo", "corto") or nivel_fn in ("completo", "corto"):
         nivel_efectivo = "completo" if (nivel_pdf == "completo" or nivel_fn == "completo") else "corto"
-    elif nivel_pdf == "partes" or nivel_fn == "partes":
+    elif (nivel_pdf == "partes" or nivel_fn == "partes") and ("nombre" in fases_proc):
         nivel_efectivo = "partes"
     if not nivel_efectivo:
         return None, None
@@ -3256,6 +3771,7 @@ def revisar_estados_por_despacho(
 
             tarjetas_grupo = []
             vistas_det = set()
+            urls_fallback_descargadas = set()
             consultas_despacho += 1
 
             for cod_desp in filtros.get("cods_despacho") or [""]:
@@ -3407,6 +3923,7 @@ def revisar_estados_por_despacho(
                 total_tarjetas_revisadas += 1
                 det_url = tj["detail_url"]
                 docs = None
+                html_det = None
 
                 # Consultar caché URL unificada para detail_url
                 ent_det = cambios_urls_pendientes.get(det_url) or urls_cache.get(det_url)
@@ -3434,7 +3951,12 @@ def revisar_estados_por_despacho(
                             "ts": time.time(),
                         }
                         continue
-                    if accion_det == "hit" and isinstance(ent_det_ok, dict) and isinstance(ent_det_ok.get("docs"), list):
+                    if (
+                        accion_det == "hit"
+                        and isinstance(ent_det_ok, dict)
+                        and isinstance(ent_det_ok.get("docs"), list)
+                        and ent_det_ok.get("paginacion_completa") is not False
+                    ):
                         docs = [(str(d[0]), str(d[1])) for d in ent_det_ok["docs"] if isinstance(d, (list, tuple)) and len(d) >= 2]
                         cache_hits += 1
 
@@ -3492,242 +4014,323 @@ def revisar_estados_por_despacho(
                         "ts": time.time(),
                         "fecha_publicacion": tj.get("fecha") or "",
                         "docs": [[u, n] for u, n in docs],
+                        "paginacion_completa": len(docs) < UMBRAL_PAGINA_LLENA_DETALLE,
                         **vals_det,
                     }
 
                 if not docs:
                     tiene_suelta_tarjeta = None
-                elif len(docs) < 10 and all(_es_doc_estado_general(n_doc) for _, n_doc in docs):
+                elif len(docs) < UMBRAL_PAGINA_LLENA_DETALLE and all(_es_doc_estado_general(n_doc) for _, n_doc in docs):
                     tiene_suelta_tarjeta = False
                 elif any(not _es_doc_estado_general(n_doc) for _, n_doc in docs):
                     tiene_suelta_tarjeta = True
                 else:
                     tiene_suelta_tarjeta = None
 
-                # Prioridad 1C: ESTADO*.pdf y TRASLADO*.pdf primero por fecha descendente; secundarios al final
-                docs_ordenados = _ordenar_docs_1c(docs, fecha_tarjeta=tj.get("fecha") or "")
+                rads_grupo = {
+                    str(p_g.get("radicado") or "").strip()
+                    for p_g in procesos_grupo
+                    if str(p_g.get("radicado") or "").strip()
+                }
+                rads_matcheados_tarjeta = set()
 
-                for href_abs, nombre_doc in docs_ordenados:
-                    if _plazo_vencido():
-                        _marcar_grupo_parcial(grupo, MSG_PRESUPUESTO_AGOTADO, causa="presupuesto_agotado")
-                        break
-                    docs_revisados += 1
-                    es_estado_pdf = bool(
-                        re.search(r"estado|traslado|fijaci|edicto|lista|planilla", _norm(nombre_doc))
-                        and nombre_doc.lower().endswith(".pdf")
-                    )
-                    fecha_doc_ref = _validar_fecha_iso(tj.get("fecha") or "") or parsear_fecha_es(nombre_doc)
+                def _procesar_lote_docs(lote_docs):
+                    nonlocal docs_revisados, cache_hits, pdfs_leidos, errores_lectura_pdf, pdfs_escaneados_sin_texto
+                    docs_ord = _ordenar_docs_1c(lote_docs, fecha_tarjeta=tj.get("fecha") or "")
+                    for href_abs, nombre_doc in docs_ord:
+                        if _plazo_vencido():
+                            _marcar_grupo_parcial(grupo, MSG_PRESUPUESTO_AGOTADO, causa="presupuesto_agotado")
+                            break
+                        docs_revisados += 1
+                        es_estado_pdf = bool(
+                            re.search(r"estado|traslado|fijaci|edicto|lista|planilla", _norm(nombre_doc))
+                            and nombre_doc.lower().endswith(".pdf")
+                        )
+                        fecha_doc_ref = _validar_fecha_iso(tj.get("fecha") or "") or parsear_fecha_es(nombre_doc)
 
-                    if not es_estado_pdf:
+                        if not es_estado_pdf:
+                            for p_g in procesos_grupo:
+                                rad_g = str(p_g.get("radicado") or "").strip()
+                                conf_d, pos_d = _coincide_doc_con_proceso(
+                                    p_g,
+                                    nombre_doc=nombre_doc,
+                                    href_abs=href_abs,
+                                    tj=tj,
+                                    es_despacho_exacto=es_despacho_exacto,
+                                    tiene_suelta_tarjeta=tiene_suelta_tarjeta,
+                                    hoy_eff=hoy_eff,
+                                )
+                                if conf_d:
+                                    por_radicado[rad_g] = _fusionar_items(por_radicado.get(rad_g, []), [conf_d])
+                                    rads_matcheados_tarjeta.add(rad_g)
+                                elif pos_d:
+                                    posibles_por_radicado[rad_g] = _fusionar_items(posibles_por_radicado.get(rad_g, []), [pos_d])
+                            continue
+
+                        # Evaluar caché URL unificada para PDF
+                        estado_parsed = None
+                        fue_cache_url = False
+                        ent_pdf = cambios_urls_pendientes.get(href_abs) or urls_cache.get(href_abs)
+                        if ent_pdf is not None:
+                            try:
+                                accion_pdf, ent_pdf_ok = _verificar_cache_url(
+                                    href_abs,
+                                    ent_pdf,
+                                    opener=opener,
+                                    tipo="pdf",
+                                    fecha_publicacion=fecha_doc_ref,
+                                    hoy_iso=hoy_eff,
+                                    deadline_pared=deadline_eff,
+                                )
+                            except ErrorPresupuestoAgotado:
+                                _marcar_grupo_parcial(grupo, MSG_PRESUPUESTO_AGOTADO, causa="presupuesto_agotado")
+                                break
+                            if accion_pdf == "skip_negativo":
+                                cache_hits += 1
+                                if str((ent_pdf_ok or {}).get("status") or "") == "ocr_omitido":
+                                    reg_p = {
+                                        "paginas": int((ent_pdf_ok or {}).get("paginas") or 0),
+                                        "motivo": str((ent_pdf_ok or {}).get("motivo") or "tamano"),
+                                    }
+                                    for p_g in procesos_grupo:
+                                        rad_g = str(p_g.get("radicado") or "").strip()
+                                        if rad_g:
+                                            pdfs_ocr_pendientes_por_radicado.setdefault(rad_g, []).append(dict(reg_p, radicado=rad_g))
+                                    _marcar_grupo_parcial(grupo, "PDF omitido por OCR pendiente (caché negativa)", causa="ocr_pendiente")
+                                continue
+                            if accion_pdf == "negativo_404":
+                                cambios_urls_pendientes[href_abs] = {
+                                    "status": "404",
+                                    "tipo": "pdf",
+                                    "ts": time.time(),
+                                }
+                                continue
+                            if accion_pdf == "hit" and isinstance(ent_pdf_ok, dict):
+                                sha_hit = str(ent_pdf_ok.get("sha256") or "").strip()
+                                parsed_hit = cambios_hashes_pendientes.get(sha_hit) or hashes_cache.get(sha_hit) if sha_hit else None
+                                if isinstance(parsed_hit, dict) and not parsed_hit.get("ocr_pendiente") and not parsed_hit.get("error_lectura"):
+                                    estado_parsed = dict(parsed_hit)
+                                    fue_cache_url = True
+                                    cache_hits += 1
+
+                        if estado_parsed is None:
+                            with _LOCK_CACHE_PORTAL:
+                                raw_pdf = (cache_portal.get("pdfs_bytes") or {}).get(href_abs)
+                            hdrs_pdf = {}
+                            if raw_pdf is None:
+                                t_pdf = _timeout_restante_portal(TIMEOUT_FASE_PORTAL_S, deadline_eff)
+                                if t_pdf <= 0:
+                                    _marcar_grupo_parcial(grupo, MSG_PRESUPUESTO_AGOTADO, causa="presupuesto_agotado")
+                                    break
+                                try:
+                                    raw_pdf, hdrs_pdf = _obtener_bytes_y_headers(
+                                        opener,
+                                        href_abs,
+                                        timeout=t_pdf,
+                                        reintentos=MAX_REINTENTOS_FASE_PORTAL,
+                                        esperas_reintento=ESPERAS_REINTENTO_FASE_S,
+                                        deadline_pared=deadline_eff,
+                                    )
+                                except ErrorPresupuestoAgotado:
+                                    _marcar_grupo_parcial(grupo, MSG_PRESUPUESTO_AGOTADO, causa="presupuesto_agotado")
+                                    break
+                                except Exception as exc:
+                                    if _es_error_http_404(exc):
+                                        cambios_urls_pendientes[href_abs] = {
+                                            "status": "404",
+                                            "tipo": "pdf",
+                                            "ts": time.time(),
+                                        }
+                                        errores_lectura_pdf += 1
+                                        continue
+                                    es_caido = _es_fallo_red_o_timeout(exc)
+                                    _marcar_grupo_parcial(
+                                        grupo,
+                                        f"{MSG_PORTAL_CAIDO} ({exc})" if es_caido else f"no se pudo descargar PDF de estado ({nombre_doc}): {exc}",
+                                        causa="portal_caido" if es_caido else "error_descarga",
+                                    )
+                                    errores_lectura_pdf += 1
+                                    if es_caido:
+                                        with _LOCK_CACHE_PORTAL:
+                                            cache_portal["portal_caido"] = f"{MSG_PORTAL_CAIDO} ({exc})"
+                                        break
+                                    continue
+                                if _es_pdf_valido_bytes(raw_pdf):
+                                    with _LOCK_CACHE_PORTAL:
+                                        cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
+
+                            if not _es_pdf_valido_bytes(raw_pdf):
+                                errores_lectura_pdf += 1
+                                _marcar_grupo_parcial(grupo, f"PDF inválido o sin firma %PDF- ({nombre_doc})", causa="error_descarga")
+                                continue
+
+                            estado_parsed, fue_cache_sha = leer_estado_pdf_cacheado(
+                                raw_pdf,
+                                nombre_doc=nombre_doc,
+                                ruta_cache=ruta_cache,
+                                lector_pdf=lector_pdf,
+                                url=href_abs,
+                                fecha_publicacion=fecha_doc_ref,
+                            )
+                            if fue_cache_sha:
+                                cache_hits += 1
+                            else:
+                                pdfs_leidos += 1
+
+                            digest_pdf = str(estado_parsed.get("sha256") or hashlib.sha256(bytes(raw_pdf)).hexdigest())
+                            if estado_parsed.get("ocr_pendiente"):
+                                motivo_ocr = str(estado_parsed.get("ocr_omitido_motivo") or "tamano")
+                                pags_doc = int(estado_parsed.get("paginas") or 0)
+                                ruta_pend = _guardar_pdf_ocr_pendiente(raw_pdf)
+                                cambios_urls_pendientes[href_abs] = {
+                                    "status": "ocr_omitido",
+                                    "tipo": "pdf",
+                                    "ts": time.time(),
+                                    "motivo": motivo_ocr,
+                                    "paginas": pags_doc,
+                                    "sha256": digest_pdf,
+                                }
+                                reg_pend = {"paginas": pags_doc, "motivo": motivo_ocr}
+                                if ruta_pend:
+                                    reg_pend["ruta"] = ruta_pend
+                                for p_g in procesos_grupo:
+                                    rad_g = str(p_g.get("radicado") or "").strip()
+                                    if rad_g:
+                                        pdfs_ocr_pendientes_por_radicado.setdefault(rad_g, []).append(dict(reg_pend, radicado=rad_g))
+                                _marcar_grupo_parcial(grupo, f"PDF con OCR pendiente ({nombre_doc})", causa="ocr_pendiente")
+                                continue
+                            if estado_parsed.get("error_lectura"):
+                                errores_lectura_pdf += 1
+                                _marcar_grupo_parcial(grupo, f"Error de lectura en PDF ({nombre_doc})", causa="error_descarga")
+                                continue
+
+                            vals_pdf = _extraer_validadores_http(hdrs_pdf)
+                            cambios_urls_pendientes[href_abs] = {
+                                "status": "ok",
+                                "tipo": "pdf",
+                                "ts": time.time(),
+                                "sha256": digest_pdf,
+                                "fecha_publicacion": estado_parsed.get("fecha_publicacion") or fecha_doc_ref,
+                                **vals_pdf,
+                            }
+                            if len((estado_parsed.get("texto") or "").strip()) >= 20:
+                                cambios_hashes_pendientes[digest_pdf] = dict(estado_parsed)
+
+                        txt_pdf = str(estado_parsed.get("texto") or "")
+                        if len(txt_pdf.strip()) < 25 and not estado_parsed.get("filas"):
+                            pdfs_escaneados_sin_texto += 1
+
+                        # 1) Asignación estructurada por filas de estado + encabezado exacto
+                        asignados_pdf = asignar_estado_a_procesos(
+                            estado_parsed,
+                            procesos_grupo,
+                            hoy_iso=hoy_eff,
+                            desde_iso=desde_iso,
+                            nombre_doc=nombre_doc,
+                            enlace=href_abs,
+                            fecha_tarjeta=tj.get("fecha") or "",
+                            tiene_providencia_suelta=tiene_suelta_tarjeta,
+                        )
+                        for rad_asig, items_asig in asignados_pdf.items():
+                            por_radicado[rad_asig] = _fusionar_items(por_radicado.get(rad_asig, []), items_asig)
+                            rads_matcheados_tarjeta.add(rad_asig)
+
+                        # 2) Coincidencia directa por nombre de archivo o texto PDF (providencias/traslados/estados sin tabla)
                         for p_g in procesos_grupo:
                             rad_g = str(p_g.get("radicado") or "").strip()
+                            if rad_g in asignados_pdf:
+                                continue
+                            meta_p = extraer_metadatos_estado_pdf(txt_pdf, rad=rad_g, nombre_doc=nombre_doc) if txt_pdf else {
+                                "fecha_iso": estado_parsed.get("fecha_publicacion") or "",
+                                "numero_estado": estado_parsed.get("numero_estado") or "",
+                                "fecha_auto": "",
+                            }
                             conf_d, pos_d = _coincide_doc_con_proceso(
                                 p_g,
                                 nombre_doc=nombre_doc,
                                 href_abs=href_abs,
                                 tj=tj,
+                                txt_pdf=txt_pdf,
+                                meta_pdf=meta_p,
                                 es_despacho_exacto=es_despacho_exacto,
                                 tiene_suelta_tarjeta=tiene_suelta_tarjeta,
                                 hoy_eff=hoy_eff,
                             )
                             if conf_d:
                                 por_radicado[rad_g] = _fusionar_items(por_radicado.get(rad_g, []), [conf_d])
+                                rads_matcheados_tarjeta.add(rad_g)
                             elif pos_d:
                                 posibles_por_radicado[rad_g] = _fusionar_items(posibles_por_radicado.get(rad_g, []), [pos_d])
-                        continue
 
-                    # Evaluar caché URL unificada para PDF
-                    estado_parsed = None
-                    fue_cache_url = False
-                    ent_pdf = cambios_urls_pendientes.get(href_abs) or urls_cache.get(href_abs)
-                    if ent_pdf is not None:
-                        try:
-                            accion_pdf, ent_pdf_ok = _verificar_cache_url(
-                                href_abs,
-                                ent_pdf,
-                                opener=opener,
-                                tipo="pdf",
-                                fecha_publicacion=fecha_doc_ref,
-                                hoy_iso=hoy_eff,
-                                deadline_pared=deadline_eff,
-                            )
-                        except ErrorPresupuestoAgotado:
-                            _marcar_grupo_parcial(grupo, MSG_PRESUPUESTO_AGOTADO, causa="presupuesto_agotado")
-                            break
-                        if accion_pdf == "skip_negativo":
-                            cache_hits += 1
-                            if str((ent_pdf_ok or {}).get("status") or "") == "ocr_omitido":
-                                reg_p = {
-                                    "paginas": int((ent_pdf_ok or {}).get("paginas") or 0),
-                                    "motivo": str((ent_pdf_ok or {}).get("motivo") or "tamano"),
-                                }
-                                for p_g in procesos_grupo:
-                                    rad_g = str(p_g.get("radicado") or "").strip()
-                                    if rad_g:
-                                        pdfs_ocr_pendientes_por_radicado.setdefault(rad_g, []).append(dict(reg_p, radicado=rad_g))
-                                _marcar_grupo_parcial(grupo, "PDF omitido por OCR pendiente (caché negativa)", causa="ocr_pendiente")
-                            continue
-                        if accion_pdf == "negativo_404":
-                            cambios_urls_pendientes[href_abs] = {
-                                "status": "404",
-                                "tipo": "pdf",
-                                "ts": time.time(),
-                            }
-                            continue
-                        if accion_pdf == "hit" and isinstance(ent_pdf_ok, dict):
-                            sha_hit = str(ent_pdf_ok.get("sha256") or "").strip()
-                            parsed_hit = cambios_hashes_pendientes.get(sha_hit) or hashes_cache.get(sha_hit) if sha_hit else None
-                            if isinstance(parsed_hit, dict) and not parsed_hit.get("ocr_pendiente") and not parsed_hit.get("error_lectura"):
-                                estado_parsed = dict(parsed_hit)
-                                fue_cache_url = True
-                                cache_hits += 1
+                # Prioridad 1C: procesar página 1 primero (0 sobrecosto si <10 docs o ya hubo match en página 1)
+                _procesar_lote_docs(docs)
 
-                    if estado_parsed is None:
-                        with _LOCK_CACHE_PORTAL:
-                            raw_pdf = (cache_portal.get("pdfs_bytes") or {}).get(href_abs)
-                        hdrs_pdf = {}
-                        if raw_pdf is None:
-                            t_pdf = _timeout_restante_portal(TIMEOUT_FASE_PORTAL_S, deadline_eff)
-                            if t_pdf <= 0:
-                                _marcar_grupo_parcial(grupo, MSG_PRESUPUESTO_AGOTADO, causa="presupuesto_agotado")
-                                break
-                            try:
-                                raw_pdf, hdrs_pdf = _obtener_bytes_y_headers(
-                                    opener,
-                                    href_abs,
-                                    timeout=t_pdf,
-                                    reintentos=MAX_REINTENTOS_FASE_PORTAL,
-                                    esperas_reintento=ESPERAS_REINTENTO_FASE_S,
-                                    deadline_pared=deadline_eff,
-                                )
-                            except ErrorPresupuestoAgotado:
-                                _marcar_grupo_parcial(grupo, MSG_PRESUPUESTO_AGOTADO, causa="presupuesto_agotado")
-                                break
-                            except Exception as exc:
-                                if _es_error_http_404(exc):
-                                    cambios_urls_pendientes[href_abs] = {
-                                        "status": "404",
-                                        "tipo": "pdf",
-                                        "ts": time.time(),
-                                    }
-                                    errores_lectura_pdf += 1
-                                    continue
-                                es_caido = _es_fallo_red_o_timeout(exc)
-                                _marcar_grupo_parcial(
-                                    grupo,
-                                    f"{MSG_PORTAL_CAIDO} ({exc})" if es_caido else f"no se pudo descargar PDF de estado ({nombre_doc}): {exc}",
-                                    causa="portal_caido" if es_caido else "error_descarga",
-                                )
-                                errores_lectura_pdf += 1
-                                if es_caido:
-                                    with _LOCK_CACHE_PORTAL:
-                                        cache_portal["portal_caido"] = f"{MSG_PORTAL_CAIDO} ({exc})"
-                                    break
-                                continue
-                            if _es_pdf_valido_bytes(raw_pdf):
-                                with _LOCK_CACHE_PORTAL:
-                                    cache_portal.setdefault("pdfs_bytes", {})[href_abs] = raw_pdf
+                # Paginación acotada de detail.jsp solo si página 1 llegó llena (>=10) y faltan procesos por matchear
+                if (
+                    html_det is not None
+                    and len(docs) >= UMBRAL_PAGINA_LLENA_DETALLE
+                    and not _plazo_vencido()
+                    and not (rads_grupo and rads_grupo.issubset(rads_matcheados_tarjeta))
+                ):
+                    def _on_pagina_extra(nuevos_docs, _num_pag):
+                        nonlocal tiene_suelta_tarjeta
+                        if any(not _es_doc_estado_general(n_doc) for _, n_doc in nuevos_docs):
+                            tiene_suelta_tarjeta = True
+                        _procesar_lote_docs(nuevos_docs)
 
-                        if not _es_pdf_valido_bytes(raw_pdf):
-                            errores_lectura_pdf += 1
-                            _marcar_grupo_parcial(grupo, f"PDF inválido o sin firma %PDF- ({nombre_doc})", causa="error_descarga")
-                            continue
-
-                        estado_parsed, fue_cache_sha = leer_estado_pdf_cacheado(
-                            raw_pdf,
-                            nombre_doc=nombre_doc,
-                            ruta_cache=ruta_cache,
-                            lector_pdf=lector_pdf,
-                            url=href_abs,
-                            fecha_publicacion=fecha_doc_ref,
-                        )
-                        if fue_cache_sha:
-                            cache_hits += 1
-                        else:
-                            pdfs_leidos += 1
-
-                        digest_pdf = str(estado_parsed.get("sha256") or hashlib.sha256(bytes(raw_pdf)).hexdigest())
-                        if estado_parsed.get("ocr_pendiente"):
-                            motivo_ocr = str(estado_parsed.get("ocr_omitido_motivo") or "tamano")
-                            pags_doc = int(estado_parsed.get("paginas") or 0)
-                            ruta_pend = _guardar_pdf_ocr_pendiente(raw_pdf)
-                            cambios_urls_pendientes[href_abs] = {
-                                "status": "ocr_omitido",
-                                "tipo": "pdf",
-                                "ts": time.time(),
-                                "motivo": motivo_ocr,
-                                "paginas": pags_doc,
-                                "sha256": digest_pdf,
-                            }
-                            reg_pend = {"paginas": pags_doc, "motivo": motivo_ocr}
-                            if ruta_pend:
-                                reg_pend["ruta"] = ruta_pend
-                            for p_g in procesos_grupo:
-                                rad_g = str(p_g.get("radicado") or "").strip()
-                                if rad_g:
-                                    pdfs_ocr_pendientes_por_radicado.setdefault(rad_g, []).append(dict(reg_pend, radicado=rad_g))
-                            _marcar_grupo_parcial(grupo, f"PDF con OCR pendiente ({nombre_doc})", causa="ocr_pendiente")
-                            continue
-                        if estado_parsed.get("error_lectura"):
-                            errores_lectura_pdf += 1
-                            _marcar_grupo_parcial(grupo, f"Error de lectura en PDF ({nombre_doc})", causa="error_descarga")
-                            continue
-
-                        vals_pdf = _extraer_validadores_http(hdrs_pdf)
-                        cambios_urls_pendientes[href_abs] = {
-                            "status": "ok",
-                            "tipo": "pdf",
-                            "ts": time.time(),
-                            "sha256": digest_pdf,
-                            "fecha_publicacion": estado_parsed.get("fecha_publicacion") or fecha_doc_ref,
-                            **vals_pdf,
-                        }
-                        if len((estado_parsed.get("texto") or "").strip()) >= 20:
-                            cambios_hashes_pendientes[digest_pdf] = dict(estado_parsed)
-
-                    txt_pdf = str(estado_parsed.get("texto") or "")
-                    if len(txt_pdf.strip()) < 25 and not estado_parsed.get("filas"):
-                        pdfs_escaneados_sin_texto += 1
-
-                    # 1) Asignación estructurada por filas de estado + encabezado exacto
-                    asignados_pdf = asignar_estado_a_procesos(
-                        estado_parsed,
-                        procesos_grupo,
-                        hoy_iso=hoy_eff,
-                        desde_iso=desde_iso,
-                        nombre_doc=nombre_doc,
-                        enlace=href_abs,
-                        fecha_tarjeta=tj.get("fecha") or "",
-                        tiene_providencia_suelta=tiene_suelta_tarjeta,
+                    res_pag_det = _paginar_adjuntos_detalle(
+                        opener,
+                        det_url,
+                        html_det,
+                        docs,
+                        portlet_ns=ns,
+                        max_paginas=MAX_PAGINAS_DETALLE,
+                        presupuesto_s=PRESUPUESTO_PAGINACION_DETALLE_S,
+                        deadline_pared=deadline_eff,
+                        debe_detener=lambda _n: bool(
+                            (rads_grupo and rads_grupo.issubset(rads_matcheados_tarjeta))
+                            or _plazo_vencido()
+                        ),
+                        al_recolectar_pagina=_on_pagina_extra,
                     )
-                    for rad_asig, items_asig in asignados_pdf.items():
-                        por_radicado[rad_asig] = _fusionar_items(por_radicado.get(rad_asig, []), items_asig)
-
-                    # 2) Coincidencia directa por nombre de archivo o texto PDF (providencias/traslados/estados sin tabla)
-                    for p_g in procesos_grupo:
-                        rad_g = str(p_g.get("radicado") or "").strip()
-                        if rad_g in asignados_pdf:
-                            continue
-                        meta_p = extraer_metadatos_estado_pdf(txt_pdf, rad=rad_g, nombre_doc=nombre_doc) if txt_pdf else {
-                            "fecha_iso": estado_parsed.get("fecha_publicacion") or "",
-                            "numero_estado": estado_parsed.get("numero_estado") or "",
-                            "fecha_auto": "",
-                        }
-                        conf_d, pos_d = _coincide_doc_con_proceso(
-                            p_g,
-                            nombre_doc=nombre_doc,
-                            href_abs=href_abs,
-                            tj=tj,
-                            txt_pdf=txt_pdf,
-                            meta_pdf=meta_p,
-                            es_despacho_exacto=es_despacho_exacto,
-                            tiene_suelta_tarjeta=tiene_suelta_tarjeta,
-                            hoy_eff=hoy_eff,
+                    docs = res_pag_det["docs"]
+                    if det_url in cambios_urls_pendientes:
+                        cambios_urls_pendientes[det_url]["docs"] = [[u, n] for u, n in docs]
+                        cambios_urls_pendientes[det_url]["paginacion_completa"] = bool(
+                            res_pag_det.get("completa") and not res_pag_det.get("truncado_tiempo")
                         )
-                        if conf_d:
-                            por_radicado[rad_g] = _fusionar_items(por_radicado.get(rad_g, []), [conf_d])
-                        elif pos_d:
-                            posibles_por_radicado[rad_g] = _fusionar_items(posibles_por_radicado.get(rad_g, []), [pos_d])
+
+                # Fallback quirúrgico (Punto ciego 2): autos sueltos sin radicado en nombre cuando no hay ESTADO*.pdf
+                hay_estado_pdf = any(_es_pdf_estado_publicacion(n_doc) for _, n_doc in docs)
+                procesos_pendientes_tarjeta = [
+                    p_g for p_g in procesos_grupo
+                    if str(p_g.get("radicado") or "").strip() not in rads_matcheados_tarjeta
+                ]
+                if not hay_estado_pdf and procesos_pendientes_tarjeta and not _plazo_vencido():
+                    res_fb = _inspeccionar_pdfs_sueltos_sin_estado(
+                        opener,
+                        docs,
+                        procesos_pendientes_tarjeta,
+                        det_url=det_url,
+                        tj=tj,
+                        es_despacho_exacto=es_despacho_exacto,
+                        tiene_suelta_tarjeta=True if tiene_suelta_tarjeta is None else tiene_suelta_tarjeta,
+                        hoy_eff=hoy_eff,
+                        cache_portal=cache_portal,
+                        lector_pdf=lector_pdf,
+                        urls_descargadas=urls_fallback_descargadas,
+                        max_pdfs=MAX_PDFS_FALLBACK_SIN_ESTADO,
+                        presupuesto_s=PRESUPUESTO_FALLBACK_PDF_S,
+                        max_bytes=MAX_BYTES_FALLBACK_PDF_SUELTO,
+                        max_paginas=MAX_PAGINAS_FALLBACK_PDF_SUELTO,
+                        deadline_pared=deadline_eff,
+                    )
+                    pdfs_leidos += int(res_fb.get("pdfs_inspeccionados") or 0)
+                    for rad_fb, items_fb in (res_fb.get("por_radicado") or {}).items():
+                        por_radicado[rad_fb] = _fusionar_items(por_radicado.get(rad_fb, []), items_fb)
+                        rads_matcheados_tarjeta.add(rad_fb)
+                    for rad_fb, items_fb in (res_fb.get("posibles_por_radicado") or {}).items():
+                        posibles_por_radicado[rad_fb] = _fusionar_items(posibles_por_radicado.get(rad_fb, []), items_fb)
     finally:
         # Persistir SIEMPRE el avance de URLs y hashes procesados, incluso si hubo truncado
         try:
