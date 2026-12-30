@@ -10,12 +10,14 @@ from __future__ import annotations
 import errno
 import http.client
 import json
+import math
 import os
 import random
 import signal
 import socket
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -43,6 +45,102 @@ ENV_BASE_DELAY = "GEMMA_RESILIENCIA_BASE_DELAY"
 ENV_MAX_DELAY = "GEMMA_RESILIENCIA_MAX_DELAY"
 ENV_MAX_INTENTOS = "GEMMA_RESILIENCIA_MAX_INTENTOS"
 ENV_JITTER = "GEMMA_RESILIENCIA_JITTER"
+
+UMBRALES_BREAKER_DEFECTO: dict[str, int] = {
+    "cpnu": 2,
+    "rama_portal": 3,
+}
+ENFRIAMIENTO_BREAKER_DEFECTO: dict[str, float] = {
+    "cpnu": 150.0,
+    "rama_portal": 90.0,
+}
+
+
+class CircuitBreakerPorFuente:
+    """Disyuntor ligero y thread-safe por fuente independiente basado en time.monotonic()."""
+
+    def __init__(
+        self,
+        umbrales: dict[str, int] | None = None,
+        enfriamientos: dict[str, float] | None = None,
+        *,
+        clock_fn: Callable[[], float] = time.monotonic,
+    ):
+        self._lock = threading.RLock()
+        self._umbrales = {
+            str(k).strip().lower(): max(1, int(v))
+            for k, v in {**UMBRALES_BREAKER_DEFECTO, **(umbrales or {})}.items()
+        }
+        self._enfriamientos = {
+            str(k).strip().lower(): max(0.0, float(v))
+            for k, v in {**ENFRIAMIENTO_BREAKER_DEFECTO, **(enfriamientos or {})}.items()
+        }
+        self._clock_fn = clock_fn
+        self._fallos: dict[str, int] = {}
+        self._abierto_hasta: dict[str, float] = {}
+
+    def _norm_fuente(self, fuente: str) -> str:
+        return str(fuente or "externo").strip().lower()
+
+    def _umbral(self, f: str) -> int:
+        return self._umbrales.get(f, 3)
+
+    def _enfriamiento(self, f: str) -> float:
+        return self._enfriamientos.get(f, 90.0)
+
+    def _actualizar_si_expirado(self, f: str, ahora: float) -> float:
+        hasta = self._abierto_hasta.get(f, 0.0)
+        if hasta > 0.0 and ahora >= hasta:
+            self._abierto_hasta.pop(f, None)
+            self._fallos[f] = 0
+            return 0.0
+        return hasta
+
+    def esta_abierto(self, fuente: str) -> bool:
+        f = self._norm_fuente(fuente)
+        with self._lock:
+            ahora = float(self._clock_fn())
+            hasta = self._actualizar_si_expirado(f, ahora)
+            return hasta > ahora
+
+    def segundos_restantes(self, fuente: str) -> float:
+        f = self._norm_fuente(fuente)
+        with self._lock:
+            ahora = float(self._clock_fn())
+            hasta = self._actualizar_si_expirado(f, ahora)
+            return round(max(0.0, hasta - ahora), 3)
+
+    def registrar_exito(self, fuente: str) -> None:
+        f = self._norm_fuente(fuente)
+        with self._lock:
+            self._fallos[f] = 0
+            self._abierto_hasta.pop(f, None)
+
+    def registrar_fallo(self, fuente: str) -> bool:
+        f = self._norm_fuente(fuente)
+        with self._lock:
+            ahora = float(self._clock_fn())
+            self._actualizar_si_expirado(f, ahora)
+            n = self._fallos.get(f, 0) + 1
+            self._fallos[f] = n
+            if n >= self._umbral(f):
+                enfriamiento = self._enfriamiento(f)
+                self._abierto_hasta[f] = ahora + enfriamiento
+                return enfriamiento > 0.0
+            return False
+
+    def reset(self, fuente: str | None = None) -> None:
+        with self._lock:
+            if fuente is None:
+                self._fallos.clear()
+                self._abierto_hasta.clear()
+            else:
+                f = self._norm_fuente(fuente)
+                self._fallos.pop(f, None)
+                self._abierto_hasta.pop(f, None)
+
+
+BREAKER_FUENTES = CircuitBreakerPorFuente()
 
 
 class ErrorResiliencia(RuntimeError):
@@ -225,7 +323,7 @@ def _extraer_retry_after(exc: BaseException) -> float | None:
         if raw:
             try:
                 val = float(str(raw).strip())
-                return val if val >= 0 else None
+                return val if (math.isfinite(val) and val >= 0) else None
             except ValueError:
                 return None
     return None

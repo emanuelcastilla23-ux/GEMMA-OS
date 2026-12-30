@@ -3413,12 +3413,14 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       var originalRev = typeof g.revision_en_curso === 'function' ? g.revision_en_curso : null;
       g.revision_en_curso = function (activo) {
         ocupado = !!activo;
+        revEnCursoUI = !!activo;
         if (!ocupado && timerRev) {
           clearTimeout(timerRev);
           timerRev = null;
         }
         if (originalRev) originalRev.apply(this, arguments);
         render();
+        if (typeof kpiRender === 'function') kpiRender();
       };
     }
     render();
@@ -3551,7 +3553,8 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   gAplicar();
 
   /* ---------- Tarjetas con datos reales ---------- */
-  var kpiR = { c7: null, c14: 0, portal_ok: 0, portal_total: 0, revision: '', motor: {} };
+  var kpiR = { c7: null, c14: 0, portal_ok: 0, portal_total: 0, revision: '', motor: {}, radicados_pendientes: [] };
+  var revEnCursoUI = false;
   function kpiSet(id, html) { var e = document.getElementById(id); if (e) e.innerHTML = html; }
   function kpiFecha(s) {
     var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/.exec(s || '');
@@ -3645,7 +3648,23 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
       }
       var revsR = Array.isArray(kpiR.revisiones_recientes) ? kpiR.revisiones_recientes.slice(0, 5) : [];
       if (revsR.length) {
-        box.appendChild(mkAct('p', 'text-[11.5px] font-medium pt-1', 'color: var(--text-secondary);', 'Últimas revisiones'));
+        var hdrUl = mkAct('div', 'flex items-center justify-between gap-2 pt-1');
+        hdrUl.appendChild(mkAct('p', 'text-[11.5px] font-medium', 'color: var(--text-secondary);', 'Últimas revisiones'));
+        var ultRev = revsR[0] || {};
+        var ultEst = String(ultRev.estado || '').toLowerCase();
+        var pendBtnRads = Array.isArray(kpiR.radicados_pendientes) && kpiR.radicados_pendientes.length
+          ? kpiR.radicados_pendientes
+          : (Array.isArray(ultRev.radicados_pendientes) ? ultRev.radicados_pendientes : []);
+        if (pendBtnRads.length && ultEst !== 'ok' && ultEst !== 'novedades' && !revEnCursoUI) {
+          var btnReint = mkAct('button', 'text-[10.5px] font-medium px-2 py-0.5 rounded-md shrink-0', 'background-color: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);', 'Reintentar pendientes');
+          btnReint.type = 'button';
+          btnReint.id = 'reintentarPendientesBtn';
+          btnReint.addEventListener('click', function () {
+            send({ a: 'reintentar_pendientes', rads: pendBtnRads });
+          });
+          hdrUl.appendChild(btnReint);
+        }
+        box.appendChild(hdrUl);
         revsR.forEach(function (rv) {
           var st = estiloEstadoRev(rv && rv.estado);
           var rowR = mkAct('div', 'px-2.5 py-1.5 rounded-lg space-y-0.5', 'background-color: var(--bg-elevated); border: 1px solid var(--border-hairline);');
@@ -3665,7 +3684,8 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
           hdrR.appendChild(leftH);
           hdrR.appendChild(mkAct('span', 'text-[10.5px] font-mono shrink-0', 'color: var(--text-muted);', String((rv && rv.fecha) || 'sin hora')));
           rowR.appendChild(hdrR);
-          rowR.appendChild(mkAct('p', 'text-[11px] leading-snug', 'color: var(--text-primary);', String((rv && rv.explicacion) || '')));
+          var lineaRv = (rv && rv.resumen_fuentes_linea) ? String(rv.resumen_fuentes_linea) : String((rv && rv.explicacion) || '');
+          rowR.appendChild(mkAct('p', 'text-[11px] leading-snug', 'color: var(--text-primary);', lineaRv));
           box.appendChild(rowR);
         });
       }

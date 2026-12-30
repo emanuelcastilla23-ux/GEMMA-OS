@@ -769,10 +769,13 @@ def obtener_revisiones_recientes(ruta_bitacora=None, limite=5):
     if not os.path.isfile(ruta):
         return []
     try:
-        from vigilancia_fondo import explicar_error_externo
+        from vigilancia_fondo import explicar_error_externo, formatear_resumen_fuentes
     except Exception:
-        def explicar_error_externo(raw_msg, estado=""):
+        def explicar_error_externo(raw_msg, estado="", resumen_fuentes=None, activos=0):
             return str(raw_msg or "No se pudo confirmar la consulta con el portal de la Rama Judicial.")
+
+        def formatear_resumen_fuentes(_resumen_fuentes, activos=0):
+            return ""
 
     parseadas = []
     try:
@@ -836,10 +839,37 @@ def obtener_revisiones_recientes(ruta_bitacora=None, limite=5):
                         )
                     )
                 )
+                resumen_fuentes = ctx.get("resumen_fuentes") if isinstance(ctx.get("resumen_fuentes"), dict) else None
+                resumen_fuentes_linea = formatear_resumen_fuentes(resumen_fuentes, activos=activos) if resumen_fuentes else ""
+                rads_pend_fuente = []
+                if resumen_fuentes:
+                    raw_rads = resumen_fuentes.get("radicados_pendientes_publicaciones") or ctx.get("radicados_pendientes") or []
+                else:
+                    raw_rads = ctx.get("radicados_pendientes") or []
+                for _rad in raw_rads:
+                    _rtxt = str(_rad or "").strip()
+                    if _rtxt and _rtxt not in rads_pend_fuente:
+                        rads_pend_fuente.append(_rtxt)
+
+                fuente_falla = False
+                pub_error_total = False
+                if resumen_fuentes:
+                    _pub = resumen_fuentes.get("publicaciones") if isinstance(resumen_fuentes.get("publicaciones"), dict) else {}
+                    _cpnu = resumen_fuentes.get("cpnu") if isinstance(resumen_fuentes.get("cpnu"), dict) else {}
+                    _pub_est = str(_pub.get("estado") or "").strip().lower()
+                    _cpnu_est = str(_cpnu.get("estado") or "").strip().lower()
+                    if _pub and (_pub.get("ok") is False or _pub_est in ("error", "parcial")):
+                        fuente_falla = True
+                        pub_error_total = (_pub_est == "error" and activos > 0 and no_conf >= activos)
+                    if _cpnu and (_cpnu.get("ok") is False or _cpnu_est in ("degradado", "degradado_temporal")):
+                        fuente_falla = True
+
                 estado_raw = str(ctx.get("estado_revision") or "").strip().lower()
                 if estado_raw in ("ok", "novedades", "parcial", "error_externo", "cancelada"):
                     if estado_raw == "error_externo" and (es_ocr_parcial or es_presupuesto_local) and (parciales > 0 or no_conf == 0):
                         estado = "parcial"
+                    elif estado_raw in ("ok", "novedades") and fuente_falla:
+                        estado = "error_externo" if pub_error_total else "parcial"
                     else:
                         estado = estado_raw
                 elif "cancelad" in mensaje.lower():
@@ -848,7 +878,7 @@ def obtener_revisiones_recientes(ruta_bitacora=None, limite=5):
                     estado = "parcial"
                 elif nivel == "ERROR" or (ctx.get("revisar_ok") is False and activos > 0 and no_conf >= activos):
                     estado = "error_externo"
-                elif nivel == "WARN" or bool(ctx.get("degradado")) or no_conf > 0 or parciales > 0:
+                elif nivel == "WARN" or bool(ctx.get("degradado")) or no_conf > 0 or parciales > 0 or fuente_falla:
                     estado = "parcial"
                 elif novedades > 0:
                     estado = "novedades"
@@ -856,12 +886,14 @@ def obtener_revisiones_recientes(ruta_bitacora=None, limite=5):
                     estado = "ok"
 
                 expl = str(ctx.get("explicacion") or "").strip()
-                if not expl:
+                if resumen_fuentes_linea and estado in ("error_externo", "parcial"):
+                    expl = resumen_fuentes_linea
+                elif not expl:
                     if estado in ("error_externo", "parcial", "cancelada"):
                         crudo_err = str(ctx.get("causa_real") or ctx.get("detalle_error") or ctx.get("error") or mensaje).strip()
                         if crudo_err.lower().startswith("ciclo vigilancia completado"):
                             crudo_err = ""
-                        expl = explicar_error_externo(crudo_err, estado=estado)
+                        expl = explicar_error_externo(crudo_err, estado=estado, resumen_fuentes=resumen_fuentes, activos=activos)
                     elif estado == "novedades":
                         expl = f"Revisión completada con {novedades} novedad(es) en {activos} proceso(s)."
                     else:
@@ -891,6 +923,9 @@ def obtener_revisiones_recientes(ruta_bitacora=None, limite=5):
                     "novedades": novedades,
                     "causa_real": str(ctx.get("causa_real") or "").strip(),
                     "explicacion": expl,
+                    "resumen_fuentes": resumen_fuentes or {},
+                    "resumen_fuentes_linea": resumen_fuentes_linea,
+                    "radicados_pendientes": rads_pend_fuente,
                 }))
     except OSError:
         return []
@@ -1117,7 +1152,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
 
     def cerrar_recursos_web(self):
         """Libera timers, procesos y QWebEnginePage en orden seguro al salir."""
-        for tname in ("_reloj", "_vig_timer", "_vig_watchdog"):
+        for tname in ("_reloj", "_vig_timer", "_vig_watchdog", "_vig_reintento_timer"):
             timer = getattr(self, tname, None)
             if timer is not None and hasattr(timer, "stop"):
                 try:
@@ -1423,6 +1458,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._guardar_formatos({str(d.get("r", "")): d.get("f", "auto")})
             elif accion == "revisar_formatos":
                 self._revisar_formatos(d.get("m") or {})
+            elif accion == "reintentar_pendientes":
+                self._reintentar_pendientes_manual(d.get("rads"))
             elif accion == "cancelar_revision":
                 self._cancelar_revision()
             elif accion == "eliminar":
@@ -1965,11 +2002,138 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         except Exception:
             pass
 
+    VIGILANCIA_REINTENTO_DIFERIDO_MS = 300_000
+
+    @staticmethod
+    def _es_error_reintentable_servidor(info_vig, ok_proc=True, err_txt=""):
+        info = info_vig if isinstance(info_vig, dict) else {}
+        rf = info.get("resumen_fuentes") if isinstance(info.get("resumen_fuentes"), dict) else {}
+        pub = rf.get("publicaciones") if isinstance(rf.get("publicaciones"), dict) else {}
+        cpnu = rf.get("cpnu") if isinstance(rf.get("cpnu"), dict) else {}
+        texto = " ".join([
+            str(info.get("causa_real") or ""),
+            str(info.get("detalle_error") or ""),
+            str(info.get("resumen_fuentes_linea") or ""),
+            str(pub.get("error") or ""),
+            str(cpnu.get("error") or ""),
+            str(err_txt or ""),
+        ]).lower()
+        if not texto.strip() and ok_proc:
+            return False
+        if re.search(r"\b(?:http[/\s\d.]*)?(500|502|503|504|429)\b", texto):
+            return True
+        claves = (
+            "timeout", "timed out", "deadline", "tiempo de espera",
+            "service unavailable", "bad gateway", "gateway timeout",
+            "internal server error", "too many requests", "rate limit",
+            "connection refused", "connection reset", "connection aborted",
+            "connectionerror", "connection error", "network unreachable",
+            "sin conexión", "sin conexion", "sin internet", "inaccesible",
+            "dns", "socket", "ssl", "no disponible", "breaker",
+        )
+        return any(k in texto for k in claves)
+
+    @staticmethod
+    def _extraer_radicados_pendientes_vig(info_vig):
+        info = info_vig if isinstance(info_vig, dict) else {}
+        rf = info.get("resumen_fuentes") if isinstance(info.get("resumen_fuentes"), dict) else {}
+        fuentes = (
+            info.get("radicados_pendientes_publicaciones"),
+            info.get("radicados_pendientes"),
+            info.get("radicados_no_confirmados"),
+            rf.get("radicados_pendientes_publicaciones"),
+        )
+        out = []
+        vistos = set()
+        for lista in fuentes:
+            if not isinstance(lista, (list, tuple, set)):
+                continue
+            for item in lista:
+                rad = str(item or "").strip()
+                if rad and rad not in vistos:
+                    vistos.add(rad)
+                    out.append(rad)
+        return out
+
+    def _cancelar_reintento_diferido(self):
+        timer = getattr(self, "_vig_reintento_timer", None)
+        if timer is not None and hasattr(timer, "stop"):
+            try:
+                timer.stop()
+            except Exception:
+                pass
+        self._vig_reintento_pendientes = []
+
+    def _agendar_reintento_diferido(self, radicados):
+        rads = []
+        vistos = set()
+        for item in radicados or []:
+            rad = str(item or "").strip()
+            if rad and rad not in vistos:
+                vistos.add(rad)
+                rads.append(rad)
+        if not rads:
+            return False
+        if getattr(self, "_vig_reintento_usado", False):
+            return False
+        timer = getattr(self, "_vig_reintento_timer", None)
+        if timer is None:
+            from PySide6.QtCore import QTimer
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._ejecutar_reintento_diferido)
+            self._vig_reintento_timer = timer
+        self._vig_reintento_pendientes = rads
+        self._vig_reintento_usado = True
+        espera_ms = int(getattr(self, "VIGILANCIA_REINTENTO_DIFERIDO_MS", 300_000) or 300_000)
+        try:
+            timer.start(espera_ms)
+        except Exception:
+            return False
+        return True
+
+    def _ejecutar_reintento_diferido(self):
+        rads = list(getattr(self, "_vig_reintento_pendientes", []) or [])
+        self._vig_reintento_pendientes = []
+        if not rads:
+            return
+        if self._revision_en_curso():
+            return
+        self._vigilancia_tick(radicados=rads, es_reintento_auto=True)
+
+    def _reintentar_pendientes_manual(self, rads=None):
+        self._cancelar_reintento_diferido()
+        if self._revision_en_curso():
+            self._js("revision_en_curso", True)
+            self._js("toast", "Ya hay una revisión en curso; espera a que termine", "accent")
+            return
+        fuente = rads if isinstance(rads, (list, tuple)) else getattr(self, "_vig_pendientes_ui", [])
+        rads_limpios = []
+        vistos = set()
+        for item in fuente or []:
+            rad = str(item or "").strip()
+            if rad and rad not in vistos:
+                vistos.add(rad)
+                rads_limpios.append(rad)
+        if not rads_limpios:
+            return
+        self._vig_manual = True
+        self._js("revision_en_curso", True)
+        self._js("toast", "Reintentando procesos pendientes...", "accent")
+        self._vigilancia_tick(radicados=rads_limpios, es_reintento_auto=False)
+
     def _iniciar_vigilancia(self):
         from PySide6.QtCore import QTimer
         intervalo_min = 15
         self._vig_proc = None
         self._vig_inicio_pared = None
+        self._vig_reintento_pendientes = []
+        self._vig_reintento_usado = False
+        self._vig_en_reintento_selectivo = False
+        self._vig_pendientes_ui = []
+        self._vig_reintento_timer = QTimer(self)
+        self._vig_reintento_timer.setSingleShot(True)
+        self._vig_reintento_timer.timeout.connect(self._ejecutar_reintento_diferido)
         self._vig_watchdog = QTimer(self)
         self._vig_watchdog.setInterval(self.VIGILANCIA_WATCHDOG_MS)
         self._vig_watchdog.timeout.connect(self._vigilancia_watchdog_tick)
@@ -2032,6 +2196,8 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         self._js("toast", "⚠️ Error al ejecutar la revisión de procesos", "accent")
 
     def _cancelar_revision(self):
+        self._cancelar_reintento_diferido()
+        self._vig_en_reintento_selectivo = False
         proc = getattr(self, "_vig_proc", None)
         detener = getattr(self, "_detener_watchdog_vig", None)
         if callable(detener):
@@ -2045,13 +2211,18 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         self._js("procesos", self._lista_procesos())
         self._js("toast", "Revisión cancelada", "accent")
 
-    def _vigilancia_tick(self):
+    def _vigilancia_tick(self, radicados=None, es_reintento_auto=False):
         import sys
         from PySide6.QtCore import QProcess, QProcessEnvironment
+        if not es_reintento_auto:
+            self._cancelar_reintento_diferido()
+            if not radicados:
+                self._vig_reintento_usado = False
         if self._vig_proc is not None and \
                 self._vig_proc.state() != QProcess.ProcessState.NotRunning:
             self._vigilancia_watchdog_tick()
             return
+        self._vig_en_reintento_selectivo = bool(es_reintento_auto)
         proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
@@ -2076,7 +2247,11 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 wd.start()
             except Exception:
                 pass
-        proc.start(sys.executable, [os.path.join(BASE, "vigilancia_fondo.py")])
+        args = [os.path.join(BASE, "vigilancia_fondo.py")]
+        rads_limpios = [str(r).strip() for r in (radicados or []) if str(r).strip()]
+        if rads_limpios:
+            args.extend(["--solo-pendientes", "--radicados", ",".join(rads_limpios)])
+        proc.start(sys.executable, args)
 
     def _notificar_sonido_revision(self, con_novedades=False):
         try:
@@ -2139,15 +2314,32 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
         if info_vig and not hallazgos:
             hallazgos = info_vig.get("hallazgos") or []
         es_manual = getattr(self, "_vig_manual", False)
+        fue_reintento_auto = bool(getattr(self, "_vig_en_reintento_selectivo", False))
         self._vig_manual = False
+        self._vig_en_reintento_selectivo = False
         aviso_vig = None
         if not (info_vig and info_vig.get("en_curso")):
             aviso_vig = self._sincronizar_aviso_vigilancia(info_vig or {})
             if evaluar_aviso_ocr_pendientes(info_vig or {}).get("cantidad", 0) > 0:
                 self._iniciar_reproceso_ocr(modo="auto")
+            pendientes_vig = self._extraer_radicados_pendientes_vig(info_vig or {})
+            errores_chk = int((info_vig or {}).get("errores_portal", 0) or 0)
+            ok_portal_chk = bool(ok_proc and info_vig is not None and info_vig.get("ok", False))
+            if not pendientes_vig or (ok_portal_chk and errores_chk == 0):
+                self._vig_pendientes_ui = []
+                self._vig_reintento_usado = False
+                self._cancelar_reintento_diferido()
+            else:
+                self._vig_pendientes_ui = list(pendientes_vig)
+                if not fue_reintento_auto and self._es_error_reintentable_servidor(
+                    info_vig or {}, ok_proc=ok_proc, err_txt=err_txt
+                ):
+                    self._agendar_reintento_diferido(pendientes_vig)
         if not hallazgos:
             self._js("revision_en_curso", False)
             self._js("procesos", self._lista_procesos())
+            if hasattr(self, "_resumen"):
+                self._resumen()
             if info_vig and info_vig.get("en_curso"):
                 aviso = str(info_vig.get("aviso") or "Otra copia ya está vigilando").strip()
                 if es_manual:
@@ -2160,14 +2352,23 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 detalle_err = str((info_vig or {}).get("detalle_error") or err_txt or "").strip()
                 if detalle_err:
                     print("[ui_html] vigilancia error:", detalle_err[:300], flush=True)
-                try:
-                    from vigilancia_fondo import explicar_error_externo
-                    est_err = "error_externo" if not ok_portal else "parcial"
-                    expl_err = explicar_error_externo(causa_real or detalle_err, estado=est_err)
-                except Exception:
-                    expl_err = causa_real[:140] if causa_real else "No se pudo confirmar la consulta con el portal de Rama Judicial."
+                expl_fuentes = str((info_vig or {}).get("resumen_fuentes_linea") or "").strip()
+                if expl_fuentes:
+                    expl_err = expl_fuentes
+                else:
+                    try:
+                        from vigilancia_fondo import explicar_error_externo
+                        est_err = "error_externo" if not ok_portal else "parcial"
+                        expl_err = explicar_error_externo(
+                            causa_real or detalle_err,
+                            estado=est_err,
+                            resumen_fuentes=(info_vig or {}).get("resumen_fuentes"),
+                            activos=int((info_vig or {}).get("procesos_activos") or 0),
+                        )
+                    except Exception:
+                        expl_err = causa_real[:140] if causa_real else "No se pudo confirmar la consulta con el portal de Rama Judicial."
                 if not (aviso_vig and aviso_vig.get("mostrar")):
-                    if not ok_portal:
+                    if not ok_portal or expl_fuentes:
                         detalle = f"⚠️ {expl_err}"
                     else:
                         detalle = f"⚠️ Revisión parcial ({errores} sin confirmar): {expl_err}"
@@ -2213,6 +2414,7 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             self._js("procesos", self._lista_procesos())
             self._js("toast", "Ya hay una revisión en curso; espera a que termine", "accent")
             return
+        self._cancelar_reintento_diferido()
         self._vig_manual = True
         self._js("revision_en_curso", True)
         self._js("toast", "Revisión iniciada con los formatos elegidos", "accent")
@@ -2590,11 +2792,18 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
             "motor": {}, "semaforo_terminos": {}, "alertas_terminos": [], "revisiones_recientes": [],
             "novedades_pendientes": novedades_pend,
             "novedades_pendientes_count": len(novedades_pend),
+            "radicados_pendientes": [],
         }
         try:
             out["revisiones_recientes"] = obtener_revisiones_recientes(limite=5)
         except Exception:
             out["revisiones_recientes"] = []
+        pend_ui = list(getattr(self, "_vig_pendientes_ui", []) or [])
+        if not pend_ui and out["revisiones_recientes"]:
+            ult = out["revisiones_recientes"][0]
+            if isinstance(ult, dict) and str(ult.get("estado") or "").lower() not in ("ok", "novedades", "cancelada"):
+                pend_ui = list(ult.get("radicados_pendientes") or [])
+        out["radicados_pendientes"] = pend_ui
         try:
             import casos as _c_res
             out["semaforo_terminos"] = _c_res.semaforo_proceso()

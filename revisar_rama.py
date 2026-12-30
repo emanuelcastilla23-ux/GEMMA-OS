@@ -1607,7 +1607,7 @@ def _es_fallo_red_o_timeout(exc):
         "unreachable", "refused", "reset by peer", "dns", "nodename", "servname",
     )):
         return True
-    if info.get("codigo_http") in (502, 503, 504):
+    if info.get("codigo_http") in (429, 502, 503, 504):
         return True
     return False
 
@@ -1690,20 +1690,30 @@ def _http_get_con_headers(
             if isinstance(exc, (KeyboardInterrupt, SystemExit, ErrorPresupuestoAgotado)):
                 raise
             ultimo_exc = exc
-            if deadline_pared is not None and _es_fallo_red_o_timeout(exc):
-                break
-            es_trans = resiliencia.es_error_transitorio(exc)
+            es_trans = resiliencia.es_error_transitorio(exc) or _es_fallo_red_o_timeout(exc)
             if not es_trans or intento >= max_intentos:
                 break
-            espera_s = esperas[min(intento - 1, len(esperas) - 1)]
+            espera_base = esperas[min(intento - 1, len(esperas) - 1)] if esperas else 0.25
+            tope_espera = max(esperas) if esperas else max(espera_base, 1.0)
             ra = resiliencia._extraer_retry_after(getattr(exc, "causa", None) or exc)
-            if ra is not None and ra > 0:
-                espera_s = max(espera_s, min(ra, max(esperas) if esperas else ra))
+            if deadline_pared is not None and ra is not None and ra > 0:
+                max_delay_eff = max(tope_espera, ra)
+            else:
+                max_delay_eff = tope_espera
+            espera_s = resiliencia.calcular_backoff(
+                intento,
+                base_delay=espera_base,
+                factor_backoff=1.0,
+                max_delay=max_delay_eff,
+                jitter=0.0,
+                retry_after=ra,
+            )
         finally:
             _SEMAFORO_CONSULTAS_RAMA.release()
         if deadline_pared is not None:
             restante_s = float(deadline_pared) - time.time()
-            if restante_s <= espera_s:
+            margen_intento = max(0.05, min(0.5, restante_s * 0.2)) if restante_s > 0 else 0.0
+            if restante_s <= espera_s + margen_intento:
                 break
         if espera_s > 0:
             sleep_fn(espera_s)
@@ -3596,6 +3606,7 @@ def revisar_estados_por_despacho(
     ruta_cache_url=None,
     consulta_profunda=False,
     desde_override="",
+    breaker=None,
 ):
     """Motor de pase único por despacho con HTTP persistente, ventana móvil 2C, prioridad 1C y caché URL unificada."""
     procesos_activos = [
@@ -3672,6 +3683,7 @@ def revisar_estados_por_despacho(
     )
 
     opener = _crear_opener_portal()
+    breaker_eff = breaker if breaker is not None else resiliencia.BREAKER_FUENTES
     deadline_eff = float(deadline_pared) if deadline_pared is not None else _leer_deadline_pared_env()
     grupos = _agrupar_procesos_por_despacho(procesos_activos, url_ini, cache_portal, opener)
     if not grupos:
@@ -3737,6 +3749,12 @@ def revisar_estados_por_despacho(
             if _plazo_vencido():
                 for g_rest in grupos[idx_grupo:]:
                     _marcar_grupo_parcial(g_rest, MSG_PRESUPUESTO_AGOTADO, causa="presupuesto_agotado")
+                break
+            if breaker_eff.esta_abierto("rama_portal"):
+                rest_b = breaker_eff.segundos_restantes("rama_portal")
+                msg_b = f"{MSG_PORTAL_CAIDO} (disyuntor abierto; {rest_b:.0f}s restantes)"
+                for g_rest in grupos[idx_grupo:]:
+                    _marcar_grupo_parcial(g_rest, msg_b, causa="portal_caido")
                 break
             filtros = grupo["filtros"]
             procesos_grupo = grupo["procesos"]
@@ -3821,6 +3839,7 @@ def revisar_estados_por_despacho(
                             esperas_reintento=ESPERAS_REINTENTO_FASE_S,
                             deadline_pared=deadline_eff,
                         )
+                        breaker_eff.registrar_exito("rama_portal")
                         html_pag = raw_pag.decode("utf-8", "ignore")
                     except ErrorPresupuestoAgotado:
                         _marcar_grupo_parcial(grupo, MSG_PRESUPUESTO_AGOTADO, causa="presupuesto_agotado")
@@ -3835,9 +3854,11 @@ def revisar_estados_por_despacho(
                         )
                         _marcar_grupo_parcial(grupo, msg_err, causa=causa_err)
                         if es_caido:
-                            with _LOCK_CACHE_PORTAL:
-                                cache_portal["portal_caido"] = msg_err
-                                cache_portal["inicio_error_global"] = msg_err
+                            abierto_ahora = breaker_eff.registrar_fallo("rama_portal")
+                            if abierto_ahora:
+                                with _LOCK_CACHE_PORTAL:
+                                    cache_portal["portal_caido"] = msg_err
+                                    cache_portal["inicio_error_global"] = msg_err
                         break
 
                     if cur == 1:

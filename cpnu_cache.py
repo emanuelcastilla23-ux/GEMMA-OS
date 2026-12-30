@@ -25,8 +25,126 @@ RUTA_CPNU_DB = os.path.join(BASE, "cpnu_cache.db")
 ENV_CPNU_DB = "GEMMA_CPNU_DB"
 ENV_CPNU_API_BASE = "GEMMA_CPNU_API_BASE"
 API_BASE_DEFECTO = "https://consultaprocesos.ramajudicial.gov.co:448/api/v2"
+TTL_CPNU_MEMORIA_S = 240.0
 
 _LOCK = threading.RLock()
+_CACHE_MEMORIA_LOCK = threading.RLock()
+_CACHE_MEMORIA: dict[tuple, tuple[float, dict]] = {}
+
+
+def limpiar_cache_memoria_cpnu(radicado=None):
+    """Limpia la caché corta en memoria de CPNU (total o por radicado)."""
+    rad_filtro = re.sub(r"\D", "", str(radicado or "")) if radicado is not None else ""
+    with _CACHE_MEMORIA_LOCK:
+        if not rad_filtro:
+            _CACHE_MEMORIA.clear()
+            return
+        for k in [k for k in _CACHE_MEMORIA if len(k) >= 3 and k[2] == rad_filtro]:
+            _CACHE_MEMORIA.pop(k, None)
+
+
+def _clave_cache_memoria(rad, ruta_db=None, api_base=None, max_paginas=50, descargar_adjuntos=False):
+    return (
+        _ruta_db(ruta_db),
+        _api_base(api_base),
+        str(rad),
+        int(max_paginas or 50),
+        bool(descargar_adjuntos),
+    )
+
+
+def _leer_cache_memoria(clave, clock_fn=time.monotonic):
+    ahora = float(clock_fn())
+    with _CACHE_MEMORIA_LOCK:
+        entrada = _CACHE_MEMORIA.get(clave)
+        if not entrada:
+            return None
+        expira, valor = entrada
+        if ahora >= expira:
+            _CACHE_MEMORIA.pop(clave, None)
+            return None
+        copia = dict(valor)
+        copia["desde_cache"] = True
+        copia["desde_cache_memoria"] = True
+        copia["nuevas"] = []
+        copia["paginas_consultadas"] = 0
+        return copia
+
+
+def tiene_cache_memoria_valida(
+    radicado,
+    ruta_db=None,
+    api_base=None,
+    max_paginas=50,
+    descargar_adjuntos=False,
+    clock_fn=None,
+):
+    """Indica si existe una entrada vigente en la caché en memoria para el radicado."""
+    rad = re.sub(r"\D", "", str(radicado or ""))
+    if len(rad) != 23:
+        return False
+    clave = _clave_cache_memoria(
+        rad,
+        ruta_db=ruta_db,
+        api_base=_api_base(api_base),
+        max_paginas=max_paginas,
+        descargar_adjuntos=descargar_adjuntos,
+    )
+    reloj = clock_fn or time.monotonic
+    ahora = float(reloj())
+    with _CACHE_MEMORIA_LOCK:
+        entrada = _CACHE_MEMORIA.get(clave)
+        if not entrada:
+            return False
+        expira, _ = entrada
+        if ahora >= expira:
+            _CACHE_MEMORIA.pop(clave, None)
+            return False
+        return True
+
+
+def tiene_cache_sqlite_valida(
+    radicado,
+    ruta_db=None,
+    ttl_segundos=0,
+    ttl_memoria_s=TTL_CPNU_MEMORIA_S,
+    ahora_ts=None,
+):
+    """Indica si existe una consulta exitosa vigente en SQLite dentro del TTL corto o TTL completo."""
+    rad = re.sub(r"\D", "", str(radicado or ""))
+    if len(rad) != 23:
+        return False
+    ttl_sec = float(ttl_segundos or 0.0)
+    if ttl_sec <= 0.0:
+        return False
+    estado_prev = obtener_estado_proceso_cache(rad, ruta_db=ruta_db)
+    if not estado_prev:
+        return False
+    ult_ts = float(estado_prev.get("ultima_consulta_ts") or 0.0)
+    if ult_ts <= 0.0:
+        return False
+    ahora = float(time.time() if ahora_ts is None else ahora_ts)
+    delta = ahora - ult_ts
+    if delta < 0.0:
+        return False
+    ttl_mem = float(ttl_memoria_s or 0.0)
+    ttl_corto = min(ttl_mem, ttl_sec) if ttl_mem > 0.0 else ttl_sec
+    if delta < ttl_corto:
+        return True
+    if delta < ttl_sec and bool(obtener_actuaciones_cache(rad, ruta_db=ruta_db)):
+        return True
+    return False
+
+
+def _guardar_cache_memoria(clave, resultado, ttl_memoria_s=TTL_CPNU_MEMORIA_S, clock_fn=time.monotonic):
+    ttl = float(ttl_memoria_s or 0.0)
+    if ttl <= 0.0 or not isinstance(resultado, dict):
+        return
+    if not resultado.get("ok") or resultado.get("degradado"):
+        return
+    expira = float(clock_fn()) + ttl
+    with _CACHE_MEMORIA_LOCK:
+        _CACHE_MEMORIA[clave] = (expira, dict(resultado))
 
 
 def _norm(texto):
@@ -500,6 +618,9 @@ def consultar_cpnu_incremental(
     timeout=30,
     max_intentos=None,
     ruta_checkpoints=None,
+    usar_cache_memoria=True,
+    ttl_memoria_s=TTL_CPNU_MEMORIA_S,
+    clock_fn=None,
 ):
     """Consulta CPNU v2 de forma incremental usando SQLite como caché sin duplicados."""
     rad = re.sub(r"\D", "", str(radicado or ""))
@@ -515,22 +636,86 @@ def consultar_cpnu_incremental(
             "paginas_consultadas": 0,
         }
 
+    reloj_mono = clock_fn or time.monotonic
+    base_url_norm = _api_base(api_base)
+    ttl_sec = float(ttl_segundos or 0.0)
+    ttl_mem_raw = float(ttl_memoria_s or 0.0)
+    ttl_efectivo_mem = (
+        min(ttl_mem_raw, ttl_sec)
+        if (not forzar_completo and ttl_sec > 0.0 and ttl_mem_raw > 0.0)
+        else 0.0
+    )
+    ttl_corto_sqlite = (
+        min(TTL_CPNU_MEMORIA_S, ttl_sec)
+        if (not forzar_completo and ttl_sec > 0.0)
+        else 0.0
+    )
+    clave_mem = _clave_cache_memoria(
+        rad,
+        ruta_db=ruta_db,
+        api_base=base_url_norm,
+        max_paginas=max_paginas,
+        descargar_adjuntos=descargar_adjuntos,
+    )
+    if usar_cache_memoria and not forzar_completo and ttl_efectivo_mem > 0.0:
+        hit_mem = _leer_cache_memoria(clave_mem, clock_fn=reloj_mono)
+        if hit_mem is not None:
+            return hit_mem
+
     estado_prev = obtener_estado_proceso_cache(rad, ruta_db=ruta_db)
     cache_prev = obtener_actuaciones_cache(rad, ruta_db=ruta_db)
     ahora = time.time()
 
-    if (
+    ult_ts_prev = float(estado_prev.get("ultima_consulta_ts") or 0.0) if estado_prev else 0.0
+    delta_sqlite = (ahora - ult_ts_prev) if ult_ts_prev > 0.0 else -1.0
+    hit_sqlite_corto = bool(
         not forzar_completo
-        and ttl_segundos
+        and ttl_corto_sqlite > 0.0
+        and estado_prev
+        and 0.0 <= delta_sqlite < ttl_corto_sqlite
+    )
+    hit_sqlite_completo = bool(
+        not forzar_completo
+        and ttl_sec > 0.0
         and estado_prev
         and cache_prev
-        and (ahora - float(estado_prev.get("ultima_consulta_ts") or 0.0)) < float(ttl_segundos)
-    ):
+        and 0.0 <= delta_sqlite < ttl_sec
+    )
+    if hit_sqlite_corto or hit_sqlite_completo:
+        meta_prev = {}
+        raw_meta_prev = estado_prev.get("metadata_json") if isinstance(estado_prev, dict) else ""
+        if raw_meta_prev:
+            try:
+                parsed_meta = json.loads(raw_meta_prev)
+                if isinstance(parsed_meta, dict):
+                    meta_prev = parsed_meta
+            except Exception:
+                meta_prev = {}
+        if _es_proceso_privado_cpnu(meta_prev):
+            return {
+                "ok": True,
+                "degradado": False,
+                "reanudable": False,
+                "proceso_privado": True,
+                "estado": "proceso_privado",
+                "nota": MSG_PROCESO_PRIVADO_CPNU,
+                "mensaje_usuario": MSG_PROCESO_PRIVADO_CPNU,
+                "radicado": rad,
+                "id_proceso": estado_prev.get("id_proceso"),
+                "desde_cache": True,
+                "desde_cache_sqlite": True,
+                "nuevas": [],
+                "duplicadas_omitidas": 0,
+                "actuaciones": cache_prev,
+                "total_cache": len(cache_prev),
+                "paginas_consultadas": 0,
+            }
         return {
             "ok": True,
             "radicado": rad,
             "id_proceso": estado_prev.get("id_proceso"),
             "desde_cache": True,
+            "desde_cache_sqlite": True,
             "nuevas": [],
             "duplicadas_omitidas": 0,
             "actuaciones": cache_prev,
@@ -590,7 +775,14 @@ def consultar_cpnu_incremental(
 
     lista_procs = datos_proc.get("procesos") or []
     if not lista_procs:
-        return {
+        guardar_actuaciones_incremental(
+            rad,
+            [],
+            id_proceso=None,
+            meta_proceso={"llaveProceso": rad, "sinResultados": True},
+            ruta_db=ruta_db,
+        )
+        res_vacio = {
             "ok": True,
             "radicado": rad,
             "id_proceso": None,
@@ -601,12 +793,18 @@ def consultar_cpnu_incremental(
             "total_cache": len(cache_prev),
             "paginas_consultadas": 0,
         }
+        if usar_cache_memoria and not forzar_completo and ttl_efectivo_mem > 0.0:
+            _guardar_cache_memoria(clave_mem, res_vacio, ttl_memoria_s=ttl_efectivo_mem, clock_fn=reloj_mono)
+        return res_vacio
 
     proc_info = lista_procs[0]
     if _es_proceso_privado_cpnu(proc_info):
-        return _respuesta_proceso_privado(
+        res_priv = _respuesta_proceso_privado(
             rad, proc_info, cache_prev, op_id_cpnu, ruta_db=ruta_db, ruta_checkpoints=ruta_checkpoints
         )
+        if usar_cache_memoria and not forzar_completo and ttl_efectivo_mem > 0.0:
+            _guardar_cache_memoria(clave_mem, res_priv, ttl_memoria_s=ttl_efectivo_mem, clock_fn=reloj_mono)
+        return res_priv
     id_proceso = proc_info.get("idProceso")
     fecha_ult_remota = _fecha_iso(proc_info.get("fechaUltimaActuacion") or "")
 
@@ -622,7 +820,7 @@ def consultar_cpnu_incremental(
         and str(estado_prev.get("id_proceso") or "") == str(id_proceso or "")
     ):
         guardar_actuaciones_incremental(rad, [], id_proceso=id_proceso, meta_proceso=proc_info, ruta_db=ruta_db)
-        return {
+        res_corte = {
             "ok": True,
             "radicado": rad,
             "id_proceso": id_proceso,
@@ -633,6 +831,9 @@ def consultar_cpnu_incremental(
             "total_cache": len(cache_prev),
             "paginas_consultadas": 0,
         }
+        if usar_cache_memoria and not forzar_completo and ttl_efectivo_mem > 0.0:
+            _guardar_cache_memoria(clave_mem, res_corte, ttl_memoria_s=ttl_efectivo_mem, clock_fn=reloj_mono)
+        return res_corte
 
     nuevas_totales = []
     duplicadas_totales = 0
@@ -751,6 +952,14 @@ def consultar_cpnu_incremental(
 
         acts_pag = payload.get("actuaciones") or []
         if not acts_pag:
+            if pagina == 1:
+                guardar_actuaciones_incremental(
+                    rad,
+                    [],
+                    id_proceso=id_proceso,
+                    meta_proceso=proc_info,
+                    ruta_db=ruta_db,
+                )
             break
 
         res_inc = guardar_actuaciones_incremental(
@@ -822,6 +1031,8 @@ def consultar_cpnu_incremental(
     }
     if descargar_adjuntos:
         res_final["adjuntos"] = adjuntos_extraidos
+    if usar_cache_memoria and not forzar_completo and ttl_efectivo_mem > 0.0:
+        _guardar_cache_memoria(clave_mem, res_final, ttl_memoria_s=ttl_efectivo_mem, clock_fn=reloj_mono)
     return res_final
 
 

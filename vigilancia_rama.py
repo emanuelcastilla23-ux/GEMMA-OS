@@ -4,6 +4,7 @@ import glob
 import json
 import math
 import os
+import random
 import re
 import signal
 import subprocess_compat as subprocess
@@ -1037,6 +1038,7 @@ def ciclo_vigilancia(
     esperas_reintento_ciclo=None,
     sleep_fn=time.sleep,
     presupuesto_pared_s=None,
+    radicados_filtro=None,
 ):
     if not _LOCK_CICLO_MEMORIA.acquire(blocking=False):
         return _estado_ciclo_en_curso()
@@ -1064,6 +1066,7 @@ def ciclo_vigilancia(
             esperas_reintento_ciclo=esperas_reintento_ciclo,
             sleep_fn=sleep_fn,
             presupuesto_pared_s=presupuesto_pared_s,
+            radicados_filtro=radicados_filtro,
         )
     finally:
         if candado is not None:
@@ -1095,6 +1098,25 @@ def _radicados_con_reintento_ciclo(procesos):
 CPNU_TIMEOUT_S = 15
 CPNU_TTL_S = 900
 CPNU_MAX_PAGINAS = 2
+CPNU_PACING_RANGO_S = (0.35, 0.75)
+
+
+def _es_fallo_breaker_cpnu(res):
+    """Indica si el fallo CPNU debe contabilizarse en el disyuntor (503/429/timeout/red)."""
+    if not isinstance(res, dict) or res.get("ok"):
+        return False
+    diag = res.get("diagnostico") or {}
+    cod = diag.get("codigo_http")
+    if cod in (429, 500, 502, 503, 504, 408):
+        return True
+    if diag.get("es_timeout") or diag.get("transitorio"):
+        return True
+    txt = f"{res.get('causa_real') or ''} {res.get('error') or ''}".lower()
+    return any(k in txt for k in (
+        "503", "502", "504", "429", "timeout", "timed out", "tiempo",
+        "connection", "conexión", "conexion", "temporarily unavailable",
+        "too many requests", "service unavailable",
+    ))
 
 
 def _compactar_actuacion_cpnu(act, fecha_consulta=""):
@@ -1121,19 +1143,43 @@ def _consultar_cpnu_procesos(
     guardar_radicados=True,
     ruta_radicados=None,
     forzar_completo=False,
+    breaker=None,
+    pacing_rango=CPNU_PACING_RANGO_S,
+    sleep_fn=time.sleep,
+    rng_fn=random.uniform,
+    clock_fn=None,
 ):
-    """Consulta CPNU v2 de forma acotada y con caché SQLite para procesos activos de 23 dígitos.
+    """Consulta CPNU v2 de forma acotada y con caché SQLite/memoria para procesos activos de 23 dígitos.
 
-    Nunca bloquea ni rompe el ciclo si CPNU está lento o caído; persiste atómicamente la última
-    actuación CPNU y el estado de consulta en radicados.json.
+    Aplica disyuntor por fuente ("cpnu") y pacing suave solo entre llamadas de red reales.
+    Nunca bloquea ni rompe el ciclo si CPNU está lento o caído.
     """
     import cpnu_cache
     import gestion_radicados
 
+    breaker_eff = breaker if breaker is not None else resiliencia.BREAKER_FUENTES
     ahora_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     por_radicado = {}
     errores = []
     consultados = 0
+    cache_hits = 0
+    omitidos_breaker = 0
+    breaker_abierto = False
+    hubo_llamada_red_previa = False
+
+    def _aplicar_pacing_si_corresponde():
+        if not hubo_llamada_red_previa:
+            return
+        if not pacing_rango or len(pacing_rango) != 2:
+            return
+        lo, hi = float(pacing_rango[0] or 0.0), float(pacing_rango[1] or 0.0)
+        if hi < lo:
+            lo, hi = hi, lo
+        if hi <= 0.0:
+            return
+        espera = max(0.0, float(rng_fn(lo, hi)))
+        if espera > 0.0:
+            sleep_fn(espera)
 
     for p in (procesos or []):
         if not isinstance(p, dict) or p.get("activo", True) is False:
@@ -1142,18 +1188,66 @@ def _consultar_cpnu_procesos(
         rad_dig = re.sub(r"\D", "", rad_raw)
         if len(rad_dig) != 23:
             continue
+
+        if breaker_eff.esta_abierto("cpnu"):
+            breaker_abierto = True
+            omitidos_breaker += 1
+            rest_b = breaker_eff.segundos_restantes("cpnu")
+            msg_b = f"CPNU degradado temporalmente (disyuntor abierto; {rest_b:.0f}s restantes)"
+            errores.append({"radicado": rad_raw or rad_dig, "error": msg_b})
+            por_radicado[rad_dig] = {
+                "ok": False,
+                "degradado": True,
+                "circuit_breaker_abierto": True,
+                "estado_cpnu": "cpnu_degradado_temporal",
+                "proceso_privado": False,
+                "nota": msg_b,
+                "error": msg_b,
+                "desde_cache": False,
+                "total_cache": 0,
+                "fecha_consulta": ahora_iso,
+                "ultima_actuacion_cpnu": None,
+                "ultimas_actuaciones_cpnu": [],
+                "nuevas_cpnu": [],
+            }
+            continue
+
+        # Evitar pacing si ya hay hit en caché de memoria o SQLite (TTL corto/vigente)
         consultados += 1
-        try:
-            res = cpnu_cache.consultar_cpnu_incremental(
-                rad_dig,
-                fetcher_json=fetcher_json,
-                ruta_db=ruta_db,
-                ttl_segundos=0 if forzar_completo else ttl_segundos,
-                max_paginas=max_paginas,
-                forzar_completo=forzar_completo,
-                timeout=timeout,
-                max_intentos=1,
+        ttl_eff = 0 if forzar_completo else float(ttl_segundos or 0.0)
+        kw_cpnu = {
+            "fetcher_json": fetcher_json,
+            "ruta_db": ruta_db,
+            "ttl_segundos": ttl_eff,
+            "max_paginas": max_paginas,
+            "forzar_completo": forzar_completo,
+            "timeout": timeout,
+            "max_intentos": 1,
+        }
+        if clock_fn is not None:
+            kw_cpnu["clock_fn"] = clock_fn
+
+        tiene_cache_vigente = (
+            not forzar_completo
+            and ttl_eff > 0.0
+            and (
+                cpnu_cache.tiene_cache_memoria_valida(
+                    rad_dig,
+                    ruta_db=ruta_db,
+                    max_paginas=max_paginas,
+                    clock_fn=clock_fn,
+                )
+                or cpnu_cache.tiene_cache_sqlite_valida(
+                    rad_dig,
+                    ruta_db=ruta_db,
+                    ttl_segundos=ttl_eff,
+                )
             )
+        )
+        if not tiene_cache_vigente:
+            _aplicar_pacing_si_corresponde()
+        try:
+            res = cpnu_cache.consultar_cpnu_incremental(rad_dig, **kw_cpnu)
         except Exception as exc:
             err_txt = f"{type(exc).__name__}: {exc}"
             res = {
@@ -1165,6 +1259,19 @@ def _consultar_cpnu_procesos(
                 "desde_cache": False,
                 "total_cache": 0,
             }
+
+        es_cache_hit = bool(
+            res.get("desde_cache") or res.get("desde_cache_memoria") or res.get("desde_cache_sqlite")
+        )
+        if es_cache_hit and res.get("ok"):
+            cache_hits += 1
+        else:
+            hubo_llamada_red_previa = True
+            if res.get("ok") or res.get("proceso_privado"):
+                breaker_eff.registrar_exito("cpnu")
+            elif _es_fallo_breaker_cpnu(res):
+                if breaker_eff.registrar_fallo("cpnu"):
+                    breaker_abierto = True
 
         acts = res.get("actuaciones") or []
         nuevas_cpnu = [
@@ -1258,8 +1365,87 @@ def _consultar_cpnu_procesos(
         "degradado": len(errores) > 0,
         "consultados": consultados,
         "con_error": len(errores),
+        "cache_hits": cache_hits,
+        "omitidos_breaker": omitidos_breaker,
+        "circuit_breaker_abierto": breaker_abierto,
         "por_radicado": por_radicado,
         "errores": errores,
+    }
+
+
+def _filtrar_procesos_selectivo(procesos, solo_pendientes=False, radicados_filtro=None):
+    """Filtra procesos para reintento selectivo sin volver a consultar los que ya dieron OK."""
+    activos = [
+        p for p in (procesos or [])
+        if isinstance(p, dict)
+        and p.get("activo", True) is not False
+        and str(p.get("radicado") or "").strip()
+    ]
+    rads_exp = {
+        str(r).strip() for r in (radicados_filtro or [])
+        if str(r).strip()
+    }
+    if rads_exp:
+        return [p for p in activos if str(p.get("radicado") or "").strip() in rads_exp]
+    if solo_pendientes:
+        return [
+            p for p in activos
+            if p.get("estado_consulta") in ("error_portal", "reintento_pendiente", "revision_parcial")
+        ]
+    return activos
+
+
+def _construir_resumen_fuentes(
+    *,
+    ok_rev,
+    total_activos,
+    completos_n,
+    parciales_n,
+    no_conf_eff,
+    causa_real_ciclo,
+    res_cpnu,
+    cpnu_ok,
+    causa_cpnu,
+    rad_pendientes_portal,
+    total_objetivo=None,
+    es_reintento_selectivo=False,
+):
+    """Construye resumen estructurado por fuente (retrocompatible) para estado y bitácora."""
+    total_obj = int(total_objetivo) if total_objetivo is not None else int(total_activos)
+    if not ok_rev or (total_obj > 0 and no_conf_eff >= total_obj):
+        est_pub = "error"
+    elif no_conf_eff > 0 or parciales_n > 0:
+        est_pub = "parcial"
+    else:
+        est_pub = "ok"
+    return {
+        "total_objetivo": total_obj,
+        "es_reintento_selectivo": bool(es_reintento_selectivo),
+        "publicaciones": {
+            "estado": est_pub,
+            "ok": bool(ok_rev and no_conf_eff == 0),
+            "completos": int(completos_n),
+            "parciales": int(parciales_n),
+            "no_confirmadas": int(no_conf_eff),
+            "total_objetivo": total_obj,
+            "error": "" if est_pub == "ok" else str(causa_real_ciclo or ""),
+        },
+        "cpnu": {
+            "estado": (
+                "degradado_temporal"
+                if (res_cpnu or {}).get("circuit_breaker_abierto")
+                else ("ok" if cpnu_ok else "degradado")
+            ),
+            "ok": bool(cpnu_ok),
+            "consultados": int((res_cpnu or {}).get("consultados") or 0),
+            "con_error": int((res_cpnu or {}).get("con_error") or 0),
+            "desde_cache": int((res_cpnu or {}).get("cache_hits") or 0),
+            "omitidos_breaker": int((res_cpnu or {}).get("omitidos_breaker") or 0),
+            "breaker_abierto": bool((res_cpnu or {}).get("circuit_breaker_abierto")),
+            "total_objetivo": total_obj,
+            "error": str(causa_cpnu or ""),
+        },
+        "radicados_pendientes_publicaciones": list(rad_pendientes_portal or []),
     }
 
 
@@ -1270,6 +1456,7 @@ def _ciclo_vigilancia_bloqueado(
     esperas_reintento_ciclo=None,
     sleep_fn=None,
     presupuesto_pared_s=None,
+    radicados_filtro=None,
 ):
     del esperas_reintento_ciclo, sleep_fn  # Sin sleep bloqueante en el ciclo activo
     import persistencia_json
@@ -1291,7 +1478,31 @@ def _ciclo_vigilancia_bloqueado(
     limite_pared = time.time() + presupuesto_eff
 
     # 1. Revisar publicaciones en el portal (sin bloqueos sleep(120); si queda parcial, el siguiente tick continúa desde caché)
-    args_rev = ["--solo-pendientes"] if solo_pendientes else []
+    rads_filtro_limpios = [
+        str(r).strip() for r in (radicados_filtro or [])
+        if str(r).strip()
+    ]
+    es_reintento_selectivo = bool(solo_pendientes or rads_filtro_limpios)
+    rads_objetivo_list = []
+    rads_objetivo_set = set()
+    if es_reintento_selectivo:
+        procesos_pre_rev = cargar_procesos()
+        rads_objetivo_list = [
+            str(p.get("radicado") or "").strip()
+            for p in _filtrar_procesos_selectivo(
+                procesos_pre_rev,
+                solo_pendientes=solo_pendientes,
+                radicados_filtro=rads_filtro_limpios,
+            )
+            if str(p.get("radicado") or "").strip()
+        ]
+        rads_objetivo_set = set(rads_objetivo_list)
+    if rads_filtro_limpios:
+        args_rev = ["--radicados", ",".join(rads_filtro_limpios)]
+    elif solo_pendientes:
+        args_rev = ["--solo-pendientes"]
+    else:
+        args_rev = []
     restante_ini = limite_pared - time.time()
     if restante_ini <= 0:
         ok_rev, salida_rev = False, "Tiempo máximo global agotado antes de iniciar revisión"
@@ -1305,10 +1516,20 @@ def _ciclo_vigilancia_bloqueado(
 
     procesos_post_rev = cargar_procesos()
 
-    # 1b. Consultar últimas actuaciones en CPNU (con caché SQLite y timeout acotado)
+    # 1b. Consultar últimas actuaciones en CPNU (con caché SQLite/memoria, disyuntor y timeout acotado)
+    procesos_cpnu_obj = (
+        []
+        if (es_reintento_selectivo and not rads_objetivo_list)
+        else _filtrar_procesos_selectivo(
+            procesos_post_rev,
+            solo_pendientes=False if es_reintento_selectivo else solo_pendientes,
+            radicados_filtro=rads_objetivo_list if es_reintento_selectivo else rads_filtro_limpios,
+        )
+    )
     try:
         res_cpnu = _consultar_cpnu_procesos(
-            procesos_post_rev,
+            procesos_cpnu_obj,
+            ttl_segundos=0 if forzar_completo else CPNU_TTL_S,
             forzar_completo=forzar_completo,
             timeout=CPNU_TIMEOUT_S,
         )
@@ -1319,6 +1540,9 @@ def _ciclo_vigilancia_bloqueado(
             "degradado": True,
             "consultados": 0,
             "con_error": 1,
+            "cache_hits": 0,
+            "omitidos_breaker": 0,
+            "circuit_breaker_abierto": False,
             "por_radicado": {},
             "errores": [{"radicado": "", "error": f"{type(exc_cpnu).__name__}: {exc_cpnu}"}],
         }
@@ -1410,20 +1634,28 @@ def _ciclo_vigilancia_bloqueado(
         p for p in procesos_post_rev
         if isinstance(p, dict) and p.get("activo", True) is not False
     ]
+    if es_reintento_selectivo:
+        procesos_objetivo = [
+            p for p in activos_post
+            if str(p.get("radicado") or "").strip() in rads_objetivo_set
+        ]
+    else:
+        procesos_objetivo = activos_post
     total_activos = len(activos_post)
+    total_objetivo = len(procesos_objetivo)
     no_conf_procs = [
-        p for p in activos_post
+        p for p in procesos_objetivo
         if p.get("estado_consulta") in ("error_portal", "reintento_pendiente")
     ]
     parciales_procs = [
-        p for p in activos_post
+        p for p in procesos_objetivo
         if p.get("estado_consulta") == "revision_parcial"
         or (
             p.get("estado_consulta") in ("ok_con_resultados", "ok_sin_resultados", "posible_coincidencia")
             and bool(p.get("pdfs_ocr_pendientes"))
         )
     ]
-    completos_n = max(0, total_activos - len(no_conf_procs) - len(parciales_procs))
+    completos_n = max(0, total_objetivo - len(no_conf_procs) - len(parciales_procs))
     parciales_n = len(parciales_procs)
     no_conf_eff = len(no_conf_procs)
 
@@ -1436,7 +1668,7 @@ def _ciclo_vigilancia_bloqueado(
     radicados_no_conf = [x["radicado"] for x in procesos_no_conf]
     pdfs_ocr_pend = construir_pdfs_ocr_pendientes(procesos_post_rev)
     reintentos_pend_n = sum(
-        1 for p in activos_post
+        1 for p in procesos_objetivo
         if p.get("estado_consulta") == "reintento_pendiente"
     )
     cpnu_ok = bool(res_cpnu.get("ok", True))
@@ -1495,7 +1727,7 @@ def _ciclo_vigilancia_bloqueado(
     elif causa_real_ciclo and hay_error_portal and cpnu_ok and int(res_cpnu.get("consultados") or 0) > 0:
         causa_real_ciclo = f"CPNU respondió, pero Publicaciones Procesales falló: {causa_real_ciclo}"
 
-    if not ok_rev or (total_activos > 0 and no_conf_eff >= total_activos):
+    if not ok_rev or (total_objetivo > 0 and no_conf_eff >= total_objetivo):
         estado_rev = "error_externo"
         motivo_ciclo = "error_portal"
     elif presupuesto_agotado_ciclo:
@@ -1516,9 +1748,25 @@ def _ciclo_vigilancia_bloqueado(
 
     degradado_ciclo = estado_rev in ("error_externo", "parcial")
     revisar_ok_ciclo = bool(ok_rev and cpnu_ok and no_conf_eff == 0 and parciales_n == 0 and not pdfs_ocr_pend)
+    resumen_fuentes = _construir_resumen_fuentes(
+        ok_rev=ok_rev,
+        total_activos=total_activos,
+        completos_n=completos_n,
+        parciales_n=parciales_n,
+        no_conf_eff=no_conf_eff,
+        causa_real_ciclo=causa_real_ciclo,
+        res_cpnu=res_cpnu,
+        cpnu_ok=cpnu_ok,
+        causa_cpnu=causa_cpnu,
+        rad_pendientes_portal=rad_pendientes_portal,
+        total_objetivo=total_objetivo,
+        es_reintento_selectivo=es_reintento_selectivo,
+    )
     estado = {
         "ultima_revision": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "procesos_activos": total_activos,
+        "total_objetivo": total_objetivo,
+        "es_reintento_selectivo": es_reintento_selectivo,
         "completos": completos_n,
         "parciales": parciales_n,
         "no_confirmadas": no_conf_eff,
@@ -1532,6 +1780,7 @@ def _ciclo_vigilancia_bloqueado(
         "cpnu_degradado": cpnu_degradado,
         "cpnu_errores_count": int(res_cpnu.get("con_error") or 0),
         "cpnu_consultados_count": int(res_cpnu.get("consultados") or 0),
+        "resumen_fuentes": resumen_fuentes,
         "degradado": degradado_ciclo,
         "reanudable": bool(rad_pendientes_portal or descargas_fallidas or not ok_rev or pdfs_ocr_pend),
         "procesos_con_fallo_count": len(rad_pendientes_portal),
@@ -1673,6 +1922,7 @@ def _ciclo_vigilancia_bloqueado(
                 "errores_portal": err_meta,
                 "reintentos_pendientes": reintentos_pend_n,
                 "pdfs_ocr_pendientes": len(pdfs_ocr_pend),
+                "resumen_fuentes": resumen_fuentes,
             },
         )
     except Exception:
@@ -2523,6 +2773,13 @@ def interceptar_chat(texto):
 if __name__ == "__main__":
     if "--daemon" in sys.argv:
         forzar = "--forzar" in sys.argv
+        solo_pend = "--solo-pendientes" in sys.argv
+        rads_cli = []
+        for idx_a, arg_a in enumerate(sys.argv[1:]):
+            if arg_a == "--radicados" and idx_a + 2 < len(sys.argv):
+                rads_cli.extend(t.strip() for t in str(sys.argv[idx_a + 2]).split(",") if t.strip())
+            elif arg_a.startswith("--radicados="):
+                rads_cli.extend(t.strip() for t in arg_a.split("=", 1)[1].split(",") if t.strip())
         hoy = date.today()
         if not forzar and not terminos_rama.es_dia_habil(hoy, incluir_vacancia=True):
             print(json.dumps({
@@ -2531,7 +2788,11 @@ if __name__ == "__main__":
                 "razon": "Día no hábil judicial (fin de semana, festivo en Colombia o vacancia judicial).",
             }, ensure_ascii=False))
             sys.exit(0)
-        res = ciclo_vigilancia(notificar=True)
+        res = ciclo_vigilancia(
+            notificar=True,
+            solo_pendientes=solo_pend,
+            radicados_filtro=rads_cli or None,
+        )
         print(json.dumps(res, ensure_ascii=False))
     else:
         print(exportar_excel_publicaciones())
