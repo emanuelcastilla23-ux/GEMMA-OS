@@ -2,7 +2,7 @@
   "use strict";
 
   const REPO_SLUG = "emanuelcastilla23-ux/GEMMA-OS";
-  const DEFAULT_VERSION = "1.3.5.3";
+  const DEFAULT_VERSION = "1.3.5.4";
   // Notas v1.3.5.3: Parche de resiliencia de vigilancia con disyuntor por fuente (CPNU/Publicaciones), HTTP 429 + Retry-After finito, caché corta CPNU (240s) en memoria y SQLite, filtro selectivo consistente, resumen por fuente en bitácora/UI, reintento diferido único (5 min) y botón 'Reintentar pendientes'; sobre base 1.3.5.2/1.3.5.1/1.3.5 para Windows y macOS.
   const GITHUB_API_HEADERS = {
     Accept: "application/vnd.github+json"
