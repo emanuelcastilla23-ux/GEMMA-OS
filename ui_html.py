@@ -1501,9 +1501,25 @@ class HtmlAvatarWindow(EditorialAvatarWindow):
                 self._mapa_procesal_refrescar_rama(d)
             elif accion == "mapa_procesal_abrir_pdf":
                 self._mapa_procesal_abrir_pdf(d)
+            elif accion == "copilot_audiencias":
+                self._abrir_copilot_audiencias()
         except Exception as error:
             print("[ui_html] error en '%s': %s" % (accion, error), flush=True)
             self._js("toast", "No pude completar la acción (%s)" % accion, "accent")
+
+    def _abrir_copilot_audiencias(self):
+        import subprocess
+        ruta_launcher = os.path.join(BASE, "copilot", "launcher.py")
+        if not os.path.isfile(ruta_launcher):
+            self._js("toast", "No encontré copilot/launcher.py", "accent")
+            return False
+        subprocess.Popen(
+            [sys.executable, ruta_launcher],
+            cwd=BASE,
+            start_new_session=True,
+        )
+        self._js("toast", "Abriendo Copilot de Audiencias…", "accent")
+        return True
 
     def _control(self, nombre, datos=None):
         if nombre == "listen":

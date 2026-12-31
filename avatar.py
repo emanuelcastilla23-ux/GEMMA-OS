@@ -836,6 +836,23 @@ def alternar_boton_companero():
     threading.Thread(target=_run, daemon=True).start()
 
 
+def abrir_copilot_audiencias():
+    ruta_launcher = os.path.join(BASE, "copilot", "launcher.py")
+    if not os.path.isfile(ruta_launcher):
+        decir_sin_voz("No encontré el lanzador de Copilot de Audiencias (copilot/launcher.py).")
+        return False
+    try:
+        subprocess.Popen(
+            [sys.executable, ruta_launcher],
+            cwd=BASE,
+            start_new_session=True,
+        )
+        return True
+    except Exception as e:
+        decir_sin_voz(f"Error al abrir Copilot de Audiencias: {e}")
+        return False
+
+
 def alternar_boton_copiloto():
     from PySide6.QtGui import QCursor
 
@@ -844,6 +861,8 @@ def alternar_boton_copiloto():
     en_juridico = activo and not en_debate
 
     menu = QMenu(ui_window if ui_window is not None else view)
+    a_gui = menu.addAction("🎯 Copilot de Audiencias")
+    menu.addSeparator()
     a_jur = menu.addAction(("✓ " if en_juridico else "") + "⚖️ Modo Jurídico (Audiencia)")
     a_deb = menu.addAction(("✓ " if en_debate else "") + "🎙️ Modo Debate")
     menu.addSeparator()
@@ -855,6 +874,10 @@ def alternar_boton_copiloto():
         QTimer.singleShot(0, lambda: sincronizar_botones_modos(True))
         return
     QTimer.singleShot(0, lambda: sincronizar_botones_modos(True))
+
+    if elegido == a_gui:
+        abrir_copilot_audiencias()
+        return
 
     def _run():
         if elegido == a_off:
@@ -1466,6 +1489,7 @@ def main():
     _prompt_timer.timeout.connect(_revisar_consulta_externa)
     _prompt_timer.start(1000)
 
+    menu.addAction("Copilot de Audiencias").triggered.connect(abrir_copilot_audiencias)
     menu.addAction("Editar prompt activo").triggered.connect(_ui_abrir_prompt)
     menu.addAction("Salir").triggered.connect(app.quit)
     tray.setContextMenu(menu)

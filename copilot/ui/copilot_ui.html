@@ -1,0 +1,1532 @@
+<!DOCTYPE html>
+<html lang="es-CO" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GEMMA OS · Copilot de Audiencias</title>
+
+  <!-- Google Fonts: Plus Jakarta Sans + JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+          colors: {
+            gemma: {
+              bg: '#090B10',
+              surface: '#11141D',
+              elevated: '#161A26',
+              indigo: '#6366F1',
+              violet: '#8B5CF6',
+              emerald: '#10B981',
+              amber: '#F59E0B',
+              rose: '#F43F5E',
+            }
+          },
+          boxShadow: {
+            'island': '0 24px 60px -12px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.09)',
+            'glow-indigo': '0 0 28px -6px rgba(99, 102, 241, 0.45)',
+            'glow-rose': '0 0 32px -8px rgba(244, 63, 94, 0.45)',
+            'glow-violet': '0 0 32px -8px rgba(139, 92, 246, 0.45)',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    body {
+      background-color: #090B10;
+      color: #F3F4F6;
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    /* Superficies y bordes sutiles estilo Linear / Raycast */
+    .gemma-border {
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .gemma-glass {
+      background: rgba(17, 20, 29, 0.78);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+    }
+
+    .gemma-card {
+      background: #11141D;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+    }
+
+    .gemma-card:hover {
+      border-color: rgba(255, 255, 255, 0.16);
+      background: #141824;
+    }
+
+    /* Scrollbar discreto */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    /* Animaciones suaves */
+    @keyframes pulseSoft {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.88); }
+    }
+    .animate-pulse-soft {
+      animation: pulseSoft 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-view {
+      animation: fadeSlideUp 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Expansión fluida de la barra flotante */
+    .island-shell {
+      transition: all 260ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .island-hidden {
+      opacity: 0;
+      transform: translate(-50%, -24px) scale(0.96);
+      pointer-events: none;
+    }
+
+    .island-visible {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+      pointer-events: auto;
+    }
+
+    /* Textareas editables sin ruido visual */
+    .editable-area {
+      background: rgba(9, 11, 16, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      transition: border-color 150ms ease, background-color 150ms ease;
+    }
+    .editable-area:focus {
+      outline: none;
+      border-color: rgba(99, 102, 241, 0.55);
+      background: rgba(9, 11, 16, 0.85);
+    }
+  </style>
+</head>
+
+<body class="min-h-screen flex flex-col selection:bg-indigo-500/30 selection:text-indigo-200">
+
+  <!-- ===================================================================== -->
+  <!-- BARRA DE NAVEGACIÓN SUPERIOR ESTILO GEMMA OS                          -->
+  <!-- ===================================================================== -->
+  <header class="sticky top-0 z-40 h-14 bg-[#090B10]/85 backdrop-blur-xl border-b border-white/[0.08]">
+    <div class="max-w-[1440px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
+
+      <!-- Izquierda: Marca + Pills -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button onclick="switchView('menu')" class="flex items-center gap-2.5 group focus:outline-none">
+          <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-glow-indigo">
+            <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <span class="font-semibold tracking-tight text-sm text-white group-hover:text-indigo-200 transition-colors">GEMMA OS</span>
+        </button>
+
+        <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold tracking-wider uppercase bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
+          COPILOT
+        </span>
+
+        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-medium tracking-wide uppercase bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          EFÍMERO
+        </span>
+      </div>
+
+      <!-- Centro: 3 Vistas Navegables -->
+      <nav class="flex items-center bg-[#11141D] p-1 rounded-xl border border-white/[0.08]" aria-label="Navegación principal">
+        <button id="nav-menu" onclick="switchView('menu')" class="nav-tab px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150">
+          Menú Copilot
+        </button>
+        <button id="nav-guion" onclick="switchView('guion')" class="nav-tab px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150">
+          Preparar Guion
+        </button>
+        <button id="nav-vivo" onclick="switchView('vivo')" class="nav-tab px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse-soft"></span>
+          <span>En Vivo</span>
+          <span class="hidden md:inline text-white/45 font-normal">(Barra Flotante)</span>
+        </button>
+      </nav>
+
+      <!-- Derecha: Atajo y Privacidad -->
+      <div class="hidden lg:flex items-center gap-3 text-xs text-white/55">
+        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#11141D] border border-white/[0.07]" title="Oculta o restaura la barra flotante al instante">
+          <span class="text-[11px] text-white/45">Ocultar barra</span>
+          <kbd class="font-mono text-[10px] text-white/80 bg-white/[0.06] px-1.5 py-0.5 rounded border border-white/[0.08]">Ctrl+Shift+H</kbd>
+        </div>
+        <div class="flex items-center gap-1.5 text-[11px] text-emerald-300/85">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <span>Solo RAM</span>
+        </div>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- CONTENEDOR PRINCIPAL DE VISTAS                                        -->
+  <!-- ===================================================================== -->
+  <main class="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-6 sm:py-8">
+
+    <!-- =================================================================== -->
+    <!-- VISTA 1: MENÚ COPILOT (HUB PRINCIPAL)                               -->
+    <!-- =================================================================== -->
+    <section id="view-menu" class="animate-view space-y-8">
+      <!-- Encabezado -->
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div class="space-y-1.5">
+          <div class="inline-flex items-center gap-2 text-xs font-mono text-indigo-300/90">
+            <span>/copilot</span>
+            <span class="text-white/25">•</span>
+            <span class="text-white/50">Litigio Colombia · CGP · Ley 906 · CPTSS</span>
+          </div>
+          <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight text-white">Copilot de Audiencias</h1>
+          <p class="text-sm text-white/55 max-w-2xl">
+            Preparación procesal colombiana y asistencia táctica en tiempo real. Diseña tu libreto desde el expediente y llévalo a sala en modo ultra-silencioso.
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="switchView('guion')" class="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold transition-all shadow-glow-indigo flex items-center gap-2">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 5v14M5 12h14" stroke-linecap="round"/>
+            </svg>
+            Nuevo Guion
+          </button>
+        </div>
+      </div>
+
+      <!-- 3 Tarjetas Principales -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+        <!-- Tarjeta 1: Preparar Guion -->
+        <button onclick="switchView('guion')" class="gemma-card text-left p-6 rounded-2xl group relative overflow-hidden flex flex-col justify-between min-h-[200px]">
+          <div class="absolute -right-10 -top-10 w-36 h-36 bg-indigo-500/10 rounded-full blur-2xl group-hover:bg-indigo-500/20 transition-all"></div>
+          <div class="space-y-4 relative z-10">
+            <div class="w-11 h-11 rounded-xl bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center text-indigo-300 group-hover:scale-105 transition-transform">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+              </svg>
+            </div>
+            <div>
+              <h2 class="text-base font-semibold text-white group-hover:text-indigo-200 transition-colors">Preparar Guion de Audiencia</h2>
+              <p class="text-xs text-white/55 mt-1.5 leading-relaxed">
+                Vincula un radicado de GEMMA OS o sube PDFs para redactar etapas, intervenciones y banco de preguntas según el código procesal.
+              </p>
+            </div>
+          </div>
+          <div class="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-between text-xs font-medium text-indigo-300 relative z-10">
+            <span>Abrir editor procesal</span>
+            <span class="group-hover:translate-x-1 transition-transform">→</span>
+          </div>
+        </button>
+
+        <!-- Tarjeta 2: Iniciar Copilot en Vivo -->
+        <button onclick="switchView('vivo')" class="gemma-card text-left p-6 rounded-2xl group relative overflow-hidden flex flex-col justify-between min-h-[200px]">
+          <div class="absolute -right-10 -top-10 w-36 h-36 bg-emerald-500/10 rounded-full blur-2xl group-hover:bg-emerald-500/20 transition-all"></div>
+          <div class="space-y-4 relative z-10">
+            <div class="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-300 group-hover:scale-105 transition-transform">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" y1="19" x2="12" y2="23"></line>
+                <line x1="8" y1="23" x2="16" y2="23"></line>
+              </svg>
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-base font-semibold text-white group-hover:text-emerald-200 transition-colors">Iniciar Copilot en Vivo</h2>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-300">Silencioso</span>
+              </div>
+              <p class="text-xs text-white/55 mt-1.5 leading-relaxed">
+                Lanza la barra flotante sobre Teams o Lifesize. Detecta objeciones, contradicciones de testigos y reajusta preguntas al instante.
+              </p>
+            </div>
+          </div>
+          <div class="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-between text-xs font-medium text-emerald-300 relative z-10">
+            <span>Lanzar barra flotante</span>
+            <span class="group-hover:translate-x-1 transition-transform">→</span>
+          </div>
+        </button>
+
+        <!-- Tarjeta 3: Guiones Guardados -->
+        <button onclick="toggleSavedList(true)" class="gemma-card text-left p-6 rounded-2xl group relative overflow-hidden flex flex-col justify-between min-h-[200px]">
+          <div class="absolute -right-10 -top-10 w-36 h-36 bg-violet-500/10 rounded-full blur-2xl group-hover:bg-violet-500/20 transition-all"></div>
+          <div class="space-y-4 relative z-10">
+            <div class="w-11 h-11 rounded-xl bg-violet-500/15 border border-violet-500/25 flex items-center justify-center text-violet-300 group-hover:scale-105 transition-transform">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+              </svg>
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-base font-semibold text-white group-hover:text-violet-200 transition-colors">Guiones Guardados</h2>
+                <span id="saved-count-badge" class="px-2 py-0.5 rounded-full text-[11px] font-mono bg-white/[0.08] text-white/80">3</span>
+              </div>
+              <p class="text-xs text-white/55 mt-1.5 leading-relaxed">
+                Retoma audiencias ya estructuradas, ajusta preguntas clave de último minuto o lánzalas directo al modo en vivo.
+              </p>
+            </div>
+          </div>
+          <div class="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-between text-xs font-medium text-violet-300 relative z-10">
+            <span>Ver biblioteca local</span>
+            <span class="group-hover:translate-y-0.5 transition-transform">↓</span>
+          </div>
+        </button>
+
+      </div>
+
+      <!-- Lista Elegante de Guiones Guardados -->
+      <div id="saved-scripts-panel" class="gemma-card rounded-2xl overflow-hidden">
+        <div class="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <h3 class="text-sm font-semibold text-white">Guiones Guardados</h3>
+            <span class="text-xs text-white/45">Almacenamiento local · Sin transcripciones</span>
+          </div>
+          <span class="text-[11px] font-mono text-white/40">gemma-lab/data/guiones/</span>
+        </div>
+
+        <div id="saved-scripts-list" class="divide-y divide-white/[0.06]">
+          <!-- Renderizado dinámico por JS -->
+        </div>
+      </div>
+
+      <!-- Tarjeta Secundaria Discreta: Simulador de Sala -->
+      <div class="rounded-2xl bg-[#11141D]/60 border border-dashed border-white/[0.1] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-start sm:items-center gap-3.5">
+          <div class="w-9 h-9 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-white/45 shrink-0">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <polygon points="5 3 19 12 5 21 5 3"></polygon>
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h4 class="text-sm font-medium text-white/80">Simulador de Sala</h4>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-mono uppercase bg-white/[0.06] text-white/50">Próximamente · Etapa 4</span>
+            </div>
+            <p class="text-xs text-white/45 mt-0.5">
+              Ensaya tu interrogatorio antes de entrar a audiencia: la IA asumirá el rol del Juez y la Contraparte lanzando objeciones reales.
+            </p>
+          </div>
+        </div>
+        <button onclick="showToast('Simulador de Sala disponible en la Etapa 4 del roadmap.', 'info')" class="px-3 py-1.5 rounded-lg text-xs font-medium text-white/60 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] transition-colors self-start sm:self-center shrink-0">
+          Ver alcance
+        </button>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VISTA 2: PREPARAR GUION DE AUDIENCIA (SPLIT-SCREEN)                 -->
+    <!-- =================================================================== -->
+    <section id="view-guion" class="hidden animate-view">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+        <!-- PANEL IZQUIERDO (36% -> 4 cols en lg): Configuración del Caso -->
+        <aside class="lg:col-span-4 gemma-card rounded-2xl p-5 space-y-5 lg:sticky lg:top-20">
+          <div class="flex items-center justify-between pb-3 border-b border-white/[0.07]">
+            <div>
+              <h2 class="text-sm font-semibold text-white">Configuración del Caso</h2>
+              <p class="text-[11px] text-white/45 mt-0.5">Contexto del expediente y reglas procesales</p>
+            </div>
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-mono bg-indigo-500/15 text-indigo-300 border border-indigo-500/20">Solo lectura</span>
+          </div>
+
+          <!-- Selector: Vincular proceso de GEMMA OS -->
+          <div class="space-y-2">
+            <label for="case-select" class="block text-xs font-medium text-white/75">Vincular proceso de GEMMA OS</label>
+            <select id="case-select" onchange="handleCaseChange(this.value)" class="w-full rounded-xl bg-[#090B10] border border-white/[0.1] px-3 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500/60 transition-colors">
+              <option value="00570">13001-31-10-007-2026-00570-00 · Adjudicación de apoyo (Juzgado 007 Familia)</option>
+              <option value="00250">13001-31-10-004-2026-00250-00 · Proceso Familia (Juzgado 004 Familia)</option>
+              <option value="nuevo">Caso nuevo sin radicado (subir documentos)</option>
+            </select>
+          </div>
+
+          <!-- Metadatos del Expediente + PDFs detectados -->
+          <div id="case-meta-box" class="rounded-xl bg-[#090B10]/70 border border-white/[0.07] p-3.5 space-y-3">
+            <div class="space-y-1">
+              <div class="text-[10px] uppercase tracking-wider text-white/40 font-semibold">Despacho</div>
+              <div id="meta-despacho" class="text-xs text-white/85 font-medium">Juzgado 007 de Familia del Circuito de Cartagena</div>
+            </div>
+            <div class="space-y-1">
+              <div class="text-[10px] uppercase tracking-wider text-white/40 font-semibold">Partes registradas</div>
+              <div id="meta-partes" class="text-xs text-white/70">RITA PETRONA PUERTA PUELLO (Demandante)</div>
+            </div>
+            <div class="space-y-1.5 pt-1 border-t border-white/[0.06]">
+              <div class="flex items-center justify-between">
+                <span class="text-[10px] uppercase tracking-wider text-white/40 font-semibold">Documentos PDF en carpeta</span>
+                <button onclick="simulateUploadPdf()" class="text-[11px] text-indigo-300 hover:text-indigo-200 transition-colors">+ Adjuntar PDF</button>
+              </div>
+              <div id="meta-pdfs" class="flex flex-wrap gap-1.5">
+                <!-- Chips dinámicos -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Selector Segmentado de Jurisdicción -->
+          <div class="space-y-2">
+            <label class="block text-xs font-medium text-white/75">Jurisdicción y Código Procesal</label>
+            <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#090B10] border border-white/[0.08]">
+              <button type="button" onclick="setJurisdiction('civil')" id="jur-civil" class="jur-btn px-2.5 py-2 rounded-lg text-xs font-medium transition-all">Civil (CGP)</button>
+              <button type="button" onclick="setJurisdiction('familia')" id="jur-familia" class="jur-btn px-2.5 py-2 rounded-lg text-xs font-medium transition-all">Familia (CGP)</button>
+              <button type="button" onclick="setJurisdiction('penal')" id="jur-penal" class="jur-btn px-2.5 py-2 rounded-lg text-xs font-medium transition-all">Penal (Ley 906)</button>
+              <button type="button" onclick="setJurisdiction('laboral')" id="jur-laboral" class="jur-btn px-2.5 py-2 rounded-lg text-xs font-medium transition-all">Laboral (CPTSS)</button>
+            </div>
+          </div>
+
+          <!-- Selector de Rol Procesal -->
+          <div class="space-y-2">
+            <label for="role-select" class="block text-xs font-medium text-white/75">Tu Rol Procesal</label>
+            <select id="role-select" onchange="state.role = this.value" class="w-full rounded-xl bg-[#090B10] border border-white/[0.1] px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500/60">
+              <option value="Apoderado Demandante">Apoderado Demandante</option>
+              <option value="Apoderado Demandado">Apoderado Demandado</option>
+              <option value="Defensa Técnica">Defensa Técnica</option>
+              <option value="Representante de Víctimas">Representante de Víctimas</option>
+            </select>
+          </div>
+
+          <!-- Lista editable de Testigos clave -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-medium text-white/75">Testigos clave</label>
+              <span class="text-[11px] text-white/40" id="witness-count">2 registrados</span>
+            </div>
+            <div id="witness-list" class="space-y-1.5">
+              <!-- Render dinámico -->
+            </div>
+            <div class="flex gap-1.5 pt-1">
+              <input id="new-witness-input" type="text" placeholder="Ej. Dra. María Gómez (Perito)" onkeydown="if(event.key==='Enter') addWitness()" class="flex-1 rounded-lg bg-[#090B10] border border-white/[0.09] px-2.5 py-1.5 text-xs text-white placeholder-white/30 focus:outline-none focus:border-indigo-500/50" />
+              <button onclick="addWitness()" class="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-white transition-colors">+</button>
+            </div>
+          </div>
+
+          <!-- Botón Prominente: Generar Guion Procesal con IA -->
+          <button id="btn-generate" onclick="generateScriptWithAI()" class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 text-white text-xs font-semibold shadow-glow-indigo transition-all flex items-center justify-center gap-2">
+            <svg id="gen-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" stroke-linejoin="round"/>
+            </svg>
+            <span id="gen-text">Generar Guion Procesal con IA</span>
+          </button>
+        </aside>
+
+        <!-- PANEL DERECHO (64% -> 8 cols en lg): Libreto Procesal Editable -->
+        <div class="lg:col-span-8 space-y-4">
+
+          <!-- Header del Libreto -->
+          <div class="gemma-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span id="script-jur-badge" class="px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">Familia · CGP</span>
+                <span id="script-radicado-badge" class="font-mono text-[11px] text-white/55">13001-31-10-007-2026-00570-00</span>
+              </div>
+              <h2 id="script-title" class="text-lg font-semibold text-white truncate">Adjudicación de Apoyo — Audiencia Inicial y de Instrucción</h2>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <button onclick="saveCurrentScript()" class="px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-xs font-medium text-white transition-colors">
+                Guardar Guion
+              </button>
+              <button onclick="launchLiveFromScript()" class="px-4 py-2 rounded-xl bg-emerald-500/90 hover:bg-emerald-400 text-[#04130D] text-xs font-semibold transition-all flex items-center gap-1.5">
+                <span>Lanzar Copilot en Vivo</span>
+                <span>→</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Overlay de carga al generar con IA -->
+          <div id="ai-loading-banner" class="hidden rounded-2xl bg-indigo-500/10 border border-indigo-500/30 p-4 flex items-center gap-3">
+            <div class="w-4 h-4 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin shrink-0"></div>
+            <div class="text-xs text-indigo-200">
+              <span class="font-semibold">Analizando expediente y PDFs...</span> estructurando intervenciones y causales de objeción bajo normativa colombiana.
+            </div>
+          </div>
+
+          <!-- Tarjetas Colapsables por Etapa Procesal -->
+          <div id="stages-container" class="space-y-3">
+            <!-- Renderizado dinámico por JS -->
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VISTA 3: COPILOT EN VIVO (BARRA FLOTANTE ULTRA-SILENCIOSA)          -->
+    <!-- =================================================================== -->
+    <section id="view-vivo" class="hidden animate-view space-y-5">
+
+      <!-- Escenario simulado de Audiencia Virtual (Teams / Lifesize) -->
+      <div class="relative rounded-3xl bg-[#0B0E15] border border-white/[0.08] overflow-hidden min-h-[560px] flex flex-col justify-between">
+
+        <!-- Barra superior tenue de la videollamada simulada -->
+        <div class="px-5 py-3 bg-white/[0.02] border-b border-white/[0.05] flex items-center justify-between text-[11px] text-white/40">
+          <div class="flex items-center gap-2.5">
+            <span class="w-2 h-2 rounded-full bg-rose-500/70"></span>
+            <span class="font-medium text-white/60">Audiencia Virtual · Rama Judicial / Microsoft Teams</span>
+            <span class="hidden sm:inline font-mono text-white/35" id="live-radicado-label">13001-31-10-007-2026-00570-00</span>
+          </div>
+          <div class="flex items-center gap-3 font-mono">
+            <span id="live-timer">00:14:32</span>
+            <span class="px-2 py-0.5 rounded bg-white/[0.04] text-white/45">Grabación Rama Judicial</span>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- BARRA FLOTANTE ULTRA-SILENCIOSA (DYNAMIC ISLAND / RAYCAST)      -->
+        <!-- =============================================================== -->
+        <div id="floating-island" class="island-shell island-visible fixed sm:absolute top-16 left-1/2 z-30 w-[94%] max-w-[760px]">
+          <div id="island-card" class="gemma-glass rounded-2xl shadow-island overflow-hidden transition-all duration-200 border border-white/[0.12]">
+
+            <!-- FILA PRINCIPAL (~52px en estado reposo ultra-silencioso) -->
+            <div class="min-h-[54px] px-3.5 py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
+
+              <!-- Izquierda: Estado de escucha + Selectores compactos -->
+              <div class="flex items-center gap-2">
+                <span id="listen-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse-soft shrink-0" title="Escucha activa"></span>
+                <select id="audio-source-select" onchange="showToast('Fuente de audio: ' + this.value, 'info')" class="bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] rounded-lg px-2 py-1 text-[11px] text-white/85 focus:outline-none cursor-pointer">
+                  <option value="Audio PC · Teams">Audio PC · Teams</option>
+                  <option value="Micrófono (Sala)">Micrófono</option>
+                  <option value="Solo Notas">Solo Notas</option>
+                </select>
+                <select id="engine-mode-select" onchange="showToast('Motor cambiado a: ' + this.value, 'info')" class="hidden md:block bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] rounded-lg px-2 py-1 text-[11px] text-white/75 focus:outline-none cursor-pointer">
+                  <option value="Local Whisper">Local Whisper</option>
+                  <option value="Nube">Nube</option>
+                </select>
+              </div>
+
+              <!-- Centro: Etapa actual del guion con < y > -->
+              <div class="flex items-center gap-1.5 bg-[#090B10]/70 border border-white/[0.08] rounded-xl px-2 py-1">
+                <button onclick="stepLiveStage(-1)" class="w-6 h-6 rounded-lg hover:bg-white/[0.08] flex items-center justify-center text-white/65 hover:text-white transition-colors" title="Etapa anterior">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                </button>
+                <span id="live-stage-label" class="text-xs font-medium text-white/90 px-1.5 truncate max-w-[190px] sm:max-w-[230px]">
+                  Etapa 4/5 · Testimonio
+                </span>
+                <button onclick="stepLiveStage(1)" class="w-6 h-6 rounded-lg hover:bg-white/[0.08] flex items-center justify-center text-white/65 hover:text-white transition-colors" title="Siguiente etapa">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                </button>
+              </div>
+
+              <!-- Derecha: Acciones rápidas -->
+              <div class="flex items-center gap-1.5">
+                <button onclick="toggleQuickNote()" id="btn-quick-note" class="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] font-medium text-white/85 flex items-center gap-1.5 transition-colors" title="Abrir caja de nota rápida">
+                  <svg class="w-3.5 h-3.5 text-indigo-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 20h9"></path>
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                  </svg>
+                  <span class="hidden sm:inline">Nota</span>
+                </button>
+
+                <button onclick="togglePauseListening()" id="btn-pause-listen" class="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-white/75 hover:text-white transition-colors" title="Pausar / reanudar escucha">
+                  <svg id="pause-icon" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <rect x="6" y="4" width="4" height="16"></rect>
+                    <rect x="14" y="4" width="4" height="16"></rect>
+                  </svg>
+                </button>
+
+                <button onclick="toggleIslandVisibility()" class="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-white/75 hover:text-white transition-colors" title="Ocultar barra (Ctrl+Shift+H)">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                    <line x1="1" y1="1" x2="23" y2="23"></line>
+                  </svg>
+                </button>
+
+                <button onclick="openFinishModal()" class="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] font-semibold text-rose-300 transition-colors">
+                  Finalizar
+                </button>
+              </div>
+            </div>
+
+            <!-- CAJA DE NOTA RÁPIDA INTEGRADA (Oculta por defecto) -->
+            <div id="island-note-panel" class="hidden border-t border-white/[0.08] bg-[#090B10]/80 px-3.5 py-2.5">
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] font-mono text-indigo-300 shrink-0">&gt;</span>
+                <input id="quick-note-input" type="text" onkeydown="if(event.key==='Enter') processQuickNote()" placeholder="Escribe algo breve (ej: 'el testigo dice que nunca firmó' o 'pregunta repetitiva de contraparte') y pulsa Enter..." class="flex-1 bg-transparent text-xs text-white placeholder-white/35 focus:outline-none" />
+                <button onclick="processQuickNote()" class="px-2.5 py-1 rounded-md bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-200 text-[11px] font-medium transition-colors">Analizar</button>
+              </div>
+            </div>
+
+            <!-- PANEL DE EXPANSIÓN INTELIGENTE: ALERTA DE OBJECIÓN O CONTRADICCIÓN -->
+            <div id="island-expansion" class="hidden border-t border-white/[0.08] p-4 space-y-3">
+              <!-- Contenido inyectado dinámicamente según el tipo de alerta -->
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Cuadrícula minimalista de participantes (fondo tenue de videollamada) -->
+        <div class="flex-1 p-6 pt-24 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+          <!-- Juez -->
+          <div class="h-44 rounded-2xl bg-[#11141D]/55 border border-white/[0.05] flex flex-col items-center justify-center relative">
+            <div class="w-14 h-14 rounded-full bg-white/[0.05] border border-white/[0.08] flex items-center justify-center text-white/45 font-semibold text-sm">JZ</div>
+            <span class="mt-2.5 text-xs font-medium text-white/55">Juez 007 de Familia · Cartagena</span>
+            <span class="absolute bottom-3 left-3 text-[10px] font-mono text-white/30 bg-black/30 px-2 py-0.5 rounded">Preside audiencia</span>
+          </div>
+
+          <!-- Testigo -->
+          <div class="h-44 rounded-2xl bg-[#11141D]/55 border border-white/[0.05] flex flex-col items-center justify-center relative">
+            <div class="w-14 h-14 rounded-full bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-300/70 font-semibold text-sm">TS</div>
+            <span class="mt-2.5 text-xs font-medium text-white/55">Testigo en declaración</span>
+            <span class="absolute bottom-3 left-3 text-[10px] font-mono text-emerald-400/70 bg-black/30 px-2 py-0.5 rounded flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400/80"></span> Hablando
+            </span>
+          </div>
+
+          <!-- Contraparte -->
+          <div class="h-44 rounded-2xl bg-[#11141D]/55 border border-white/[0.05] flex flex-col items-center justify-center relative">
+            <div class="w-14 h-14 rounded-full bg-white/[0.05] border border-white/[0.08] flex items-center justify-center text-white/45 font-semibold text-sm">CP</div>
+            <span class="mt-2.5 text-xs font-medium text-white/55">Apoderado Contraparte</span>
+            <span class="absolute bottom-3 left-3 text-[10px] font-mono text-white/30 bg-black/30 px-2 py-0.5 rounded">Silenciado</span>
+          </div>
+
+          <!-- Tú -->
+          <div class="h-44 rounded-2xl bg-[#11141D]/55 border border-white/[0.05] flex flex-col items-center justify-center relative">
+            <div class="w-14 h-14 rounded-full bg-violet-500/15 border border-violet-500/25 flex items-center justify-center text-violet-200/80 font-semibold text-sm">TÚ</div>
+            <span class="mt-2.5 text-xs font-medium text-white/65">Tú · Apoderado</span>
+            <span class="absolute bottom-3 left-3 text-[10px] font-mono text-white/35 bg-black/30 px-2 py-0.5 rounded">Copilot activo (solo visible para ti)</span>
+          </div>
+        </div>
+
+        <!-- Barra inferior tenue de controles de llamada simulados -->
+        <div class="px-5 py-2.5 bg-white/[0.02] border-t border-white/[0.05] flex items-center justify-center gap-3 text-[11px] text-white/35">
+          <span>Cámara</span>
+          <span>•</span>
+          <span>Micrófono</span>
+          <span>•</span>
+          <span>Levantar mano</span>
+          <span>•</span>
+          <span>Chat de sala</span>
+        </div>
+
+        <!-- Aviso discreto cuando la barra flotante está oculta con Ctrl+Shift+H -->
+        <div id="island-hidden-pill" class="hidden absolute bottom-4 right-4 z-30">
+          <button onclick="toggleIslandVisibility()" class="px-3 py-1.5 rounded-xl bg-[#11141D]/90 border border-white/[0.12] text-[11px] text-white/75 hover:text-white shadow-lg flex items-center gap-2 transition-colors">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <span>Barra oculta · Pulsa <kbd class="font-mono text-white/95">Ctrl+Shift+H</kbd> para restaurar</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- ================================================================= -->
+      <!-- PANEL DE SIMULACIÓN DE PRUEBAS (CONTROLES DE DEMOSTRACIÓN)        -->
+      <!-- ================================================================= -->
+      <div class="gemma-card rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="space-y-0.5">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-white/[0.07] text-white/60">Controles de demostración</span>
+            <h3 class="text-xs font-semibold text-white/90">Prueba la expansión inteligente en vivo</h3>
+          </div>
+          <p class="text-[11px] text-white/45">Dispara eventos reales de audiencia o usa la caja "Nota" en la barra flotante para ver cómo reacciona Copilot.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="triggerObjection('sugestiva')" class="px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-xs font-medium text-amber-300 transition-colors">
+            Simular Objeción (Sugestiva)
+          </button>
+          <button onclick="triggerObjection('impertinente')" class="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-medium text-rose-300 transition-colors">
+            Simular Objeción (Impertinente / Referencia)
+          </button>
+          <button onclick="triggerContradiction()" class="px-3 py-2 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 text-xs font-medium text-violet-200 transition-colors">
+            Simular Contradicción de Testigo
+          </button>
+          <button onclick="collapseIslandExpansion()" class="px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-white/75 transition-colors">
+            Volver a modo silencioso
+          </button>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL DE CIERRE EFÍMERO                                               -->
+  <!-- ===================================================================== -->
+  <div id="finish-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+    <div class="gemma-glass rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-island animate-view">
+      <div class="flex items-start gap-3.5">
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-300 shrink-0">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <polyline points="9 12 11 14 15 10"></polyline>
+          </svg>
+        </div>
+        <div>
+          <h3 class="text-base font-semibold text-white">Sesión Efímera Finalizada</h3>
+          <p class="text-xs text-white/60 mt-1 leading-relaxed">
+            Audio y transcripción temporal purgados de la memoria RAM. Por confidencialidad cliente-abogado, no se ha almacenado ningún registro crudo en disco.
+          </p>
+        </div>
+      </div>
+
+      <!-- Preview opcional del acta ejecutiva -->
+      <div id="summary-preview-box" class="hidden rounded-xl bg-[#090B10] border border-white/[0.08] p-4 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between border-b border-white/[0.06] pb-2">
+          <span class="font-semibold text-indigo-300">Acta Ejecutiva Generada</span>
+          <span class="font-mono text-[10px] text-white/45" id="summary-radicado">13001-31-10-007-2026-00570-00</span>
+        </div>
+        <ul class="space-y-1.5 text-white/75 list-disc list-inside leading-relaxed">
+          <li><strong>Objeciones sugeridas:</strong> 1 causal detectada (Pregunta sugestiva · Art. 220 CGP).</li>
+          <li><strong>Contradicción clave:</strong> El testigo negó firma previa frente al documento del 14/12/2026; se aplicó pregunta de impugnación.</li>
+          <li><strong>Próximo paso:</strong> Revisar auto de fijación de fecha para alegatos de conclusión en Publicaciones Procesales.</li>
+        </ul>
+      </div>
+
+      <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-2">
+        <button onclick="saveExecutiveSummary()" id="btn-save-summary" class="px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-xs font-medium text-white transition-colors">
+          Guardar resumen ejecutivo en carpeta
+        </button>
+        <button onclick="closeFinishModal(true)" class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04130D] text-xs font-semibold transition-colors">
+          Cerrar sin guardar (Recomendado)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- TOAST DE NOTIFICACIONES DISCRETAS                                     -->
+  <!-- ===================================================================== -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ===================================================================== -->
+  <!-- LÓGICA INTERACTIVA DEL PROTOTIPO                                      -->
+  <!-- ===================================================================== -->
+  <script>
+    // =========================================================================
+    // 1. DATOS Y PLANTILLAS PROCESALES COLOMBIANAS
+    // =========================================================================
+    const CASES_DB = {
+      '00570': {
+        radicado: '13001-31-10-007-2026-00570-00',
+        titulo: 'Adjudicación de Apoyo — Audiencia Inicial y de Instrucción',
+        despacho: 'Juzgado 007 de Familia del Circuito de Cartagena',
+        partes: 'RITA PETRONA PUERTA PUELLO (Demandante)',
+        jurisdiccion: 'familia',
+        pdfs: ['0570-2026AUTOINADMITE.pdf', 'ESTADO 215-2026.pdf'],
+        testigos: ['Carlos Puerta (Familiar)', 'Dra. Elena Ríos (Valoración de apoyos)']
+      },
+      '00250': {
+        radicado: '13001-31-10-004-2026-00250-00',
+        titulo: 'Proceso Familia — Audiencia de Instrucción y Juzgamiento',
+        despacho: 'Juzgado 004 de Familia del Circuito de Cartagena',
+        partes: 'ANA MILENA OSPINO ARROYO (Demandante)',
+        jurisdiccion: 'familia',
+        pdfs: ['2026-00250 AutoOrdenaRequerirPagador.pdf', '01 ESTADO No.175-NOVIEMBRE 11 DE 2026.pdf'],
+        testigos: ['Luis Ospino (Testigo presencial)']
+      },
+      'nuevo': {
+        radicado: 'Sin radicado vinculado',
+        titulo: 'Audiencia Nueva — Borrador Procesal',
+        despacho: 'Despacho por definir',
+        partes: 'Partes por definir desde documentos',
+        jurisdiccion: 'civil',
+        pdfs: ['Demanda_Principal.pdf'],
+        testigos: ['Testigo 1']
+      }
+    };
+
+    const JURISDICTION_TEMPLATES = {
+      familia: {
+        badge: 'Familia · CGP',
+        articuloObjecion: 'Art. 220 CGP',
+        stages: [
+          {
+            id: 'f1',
+            title: '1. Instalación y Conciliación (Art. 372 CGP)',
+            turn: 'Juez',
+            text: 'El Despacho instala la audiencia y exhorta a las partes a conciliar. Intervención sugerida: "Señoría, nuestra parte mantiene ánimo conciliatorio siempre que se garantice la protección integral y las salvaguardias de la titular del acto jurídico."'
+          },
+          {
+            id: 'f2',
+            title: '2. Saneamiento y Fijación del Litigio',
+            turn: 'Tu turno',
+            text: 'Confirmar que no existen nulidades procesales y precisar los hechos que requieren prueba: "Solicitamos se fije el litigio sobre la necesidad, alcance y duración de los apoyos formales conforme a la Ley 1996 de 2019."'
+          },
+          {
+            id: 'f3',
+            title: '3. Interrogatorio de Parte',
+            turn: 'Contraparte',
+            text: 'Atención a preguntas asertivas o compuestas de la contraparte. Mantener alerta activa para objetar preguntas impertinentes o que vulneren la autonomía personal.'
+          },
+          {
+            id: 'f4',
+            title: '4. Práctica de Testimonios',
+            turn: 'Testigo',
+            isWitnessStage: true,
+            text: 'Objetivo probatorio: acreditar la voluntad, preferencias y red de confianza de la persona titular del apoyo.',
+            questions: [
+              { q: '¿Desde hace cuánto tiempo conoce usted de manera directa la dinámica cotidiana de la señora Rita Puerta?', purpose: 'Acreditar conocimiento directo (Art. 221 CGP)' },
+              { q: '¿En qué actos concretos ha manifestado ella requerir acompañamiento para tomar decisiones patrimoniales?', purpose: 'Delimitar alcance del apoyo (Ley 1996)' },
+              { q: '¿Conoce usted si existió alguna oposición o conflicto previo respecto a la persona propuesta como apoyo?', purpose: 'Descartar conflicto de interés' }
+            ]
+          },
+          {
+            id: 'f5',
+            title: '5. Alegatos de Conclusión (Art. 373 CGP)',
+            turn: 'Tu turno',
+            text: 'Síntesis en máximo 15 minutos: reiterar la valoración de apoyos, la consistencia testimonial y solicitar sentencia favorable con las salvaguardias de ley.'
+          }
+        ]
+      },
+      civil: {
+        badge: 'Civil · CGP',
+        articuloObjecion: 'Art. 220 CGP',
+        stages: [
+          {
+            id: 'c1',
+            title: '1. Instalación, Conciliación y Saneamiento (Art. 372)',
+            turn: 'Juez',
+            text: 'Verificar comparecencia y poderes. Si no hay acuerdo conciliatorio, dejar constancia de que no existen vicios que invaliden lo actuado.'
+          },
+          {
+            id: 'c2',
+            title: '2. Fijación del Litigio y Decreto de Pruebas',
+            turn: 'Tu turno',
+            text: 'Precisar hechos aceptados y hechos controvertidos sobre la obligación clara, expresa y exigible. Verificar que queden decretados los documentos aportados.'
+          },
+          {
+            id: 'c3',
+            title: '3. Interrogatorio de Parte',
+            turn: 'Contraparte',
+            text: 'Buscar confesión espontánea o provocada (Art. 191 CGP) sobre la suscripción del título o el incumplimiento contractual.'
+          },
+          {
+            id: 'c4',
+            title: '4. Práctica de Testimonios',
+            turn: 'Testigo',
+            isWitnessStage: true,
+            text: 'Enfocar el interrogatorio en las circunstancias de tiempo, modo y lugar de la celebración del negocio jurídico.',
+            questions: [
+              { q: '¿Estuvo usted presente el día de la firma del acuerdo objeto de este proceso?', purpose: 'Testigo presencial directo' },
+              { q: '¿Qué manifestaciones hizo el demandado respecto al plazo de pago convenido?', purpose: 'Acreditar exigibilidad' }
+            ]
+          },
+          {
+            id: 'c5',
+            title: '5. Alegatos de Conclusión y Sentencia (Art. 373)',
+            turn: 'Tu turno',
+            text: 'Demostrar el cumplimiento de la carga probatoria (Art. 167 CGP) y solicitar se desestimen las excepciones de mérito.'
+          }
+        ]
+      },
+      penal: {
+        badge: 'Penal · Ley 906',
+        articuloObjecion: 'Art. 392 Ley 906',
+        stages: [
+          {
+            id: 'p1',
+            title: '1. Alegato de Apertura (Art. 371 Ley 906)',
+            turn: 'Tu turno',
+            text: 'Presentar la teoría del caso de forma clara y cronológica sin argumentar prueba aún: "Señoría, al finalizar este juicio quedará demostrado que..."'
+          },
+          {
+            id: 'p2',
+            title: '2. Interrogatorio Directo',
+            turn: 'Testigo',
+            isWitnessStage: true,
+            text: 'Regla estricta: solo preguntas abiertas (qué, cómo, cuándo, dónde). Prohibidas las preguntas sugestivas en directo.',
+            questions: [
+              { q: '¿Qué observó usted exactamente a las 8:00 p.m. en el lugar de los hechos?', purpose: 'Ubicación fáctica abierta' },
+              { q: '¿Cómo pudo identificar a las personas que intervinieron en ese momento?', purpose: 'Credibilidad y percepción' }
+            ]
+          },
+          {
+            id: 'p3',
+            title: '3. Contrainterrogatorio',
+            turn: 'Contraparte',
+            text: 'Permitidas preguntas sugestivas cerradas para controlar al testigo e impugnar credibilidad (Art. 393 y 403 Ley 906).'
+          },
+          {
+            id: 'p4',
+            title: '4. Control de Objeciones (Art. 392 y 395)',
+            turn: 'Juez',
+            text: 'Mantener alerta inmediata frente a preguntas sugestivas en directo, capciosas, repetitivas, compuestas o prueba de referencia inadmisible.'
+          },
+          {
+            id: 'p5',
+            title: '5. Alegato de Conclusión (Art. 443)',
+            turn: 'Tu turno',
+            text: 'Conectar cada elemento material probatorio practicado en juicio con la teoría del caso y solicitar sentido de fallo acorde.'
+          }
+        ]
+      },
+      laboral: {
+        badge: 'Laboral · CPTSS',
+        articuloObjecion: 'Art. 51 y 80 CPTSS',
+        stages: [
+          {
+            id: 'l1',
+            title: '1. Audiencia Obligatoria de Conciliación y Saneamiento (Art. 77)',
+            turn: 'Juez',
+            text: 'Evaluar fórmula conciliatoria sobre acreencias laborales ciertas e indiscutibles. Resolver excepciones previas y fijar el litigio.'
+          },
+          {
+            id: 'l2',
+            title: '2. Práctica de Pruebas y Testimonios (Art. 80 CPTSS)',
+            turn: 'Testigo',
+            isWitnessStage: true,
+            text: 'Acreditar los tres elementos del contrato realidad (Art. 23 CST): prestación personal, subordinación continuada y salario.',
+            questions: [
+              { q: '¿Quién impartía las órdenes diarias y fijaba el horario de trabajo del demandante?', purpose: 'Acreditar subordinación (Art. 23 CST)' },
+              { q: '¿Con qué periodicidad y mediante qué medio se realizaban los pagos mensuales?', purpose: 'Acreditar remuneración' }
+            ]
+          },
+          {
+            id: 'l3',
+            title: '3. Alegatos de Conclusión y Juzgamiento',
+            turn: 'Tu turno',
+            text: 'Solicitar condena por prestaciones sociales, indemnización moratoria (Art. 65 CST) y costas procesales.'
+          }
+        ]
+      }
+    };
+
+    let SAVED_SCRIPTS = [
+      {
+        id: 's1',
+        title: 'Adjudicación de Apoyo',
+        radicado: '13001-31-10-007-2026-00570-00',
+        jurKey: 'familia',
+        jurLabel: 'Familia CGP',
+        caseKey: '00570',
+        updated: 'Hoy · 00:45'
+      },
+      {
+        id: 's2',
+        title: 'Proceso Ejecutivo / Requerimiento',
+        radicado: '13001-31-10-004-2026-00250-00',
+        jurKey: 'civil',
+        jurLabel: 'Civil CGP',
+        caseKey: '00250',
+        updated: 'Ayer · 18:20'
+      },
+      {
+        id: 's3',
+        title: 'Audiencia Juicio Oral',
+        radicado: 'Ley 906 · Defensa Técnica',
+        jurKey: 'penal',
+        jurLabel: 'Penal Ley 906',
+        caseKey: 'nuevo',
+        updated: '29 Dic · 14:10'
+      }
+    ];
+
+    // =========================================================================
+    // 2. ESTADO GLOBAL DE LA APLICACIÓN
+    // =========================================================================
+    const state = {
+      currentView: 'menu',
+      caseKey: '00570',
+      jurisdiction: 'familia',
+      role: 'Apoderado Demandante',
+      witnesses: [...CASES_DB['00570'].testigos],
+      pdfs: [...CASES_DB['00570'].pdfs],
+      stages: JSON.parse(JSON.stringify(JURISDICTION_TEMPLATES.familia.stages)),
+      openStageIds: new Set(['f1', 'f4']),
+      // Estado Modo En Vivo
+      liveStageIndex: 3, // Etapa 4/5 Testimonio por defecto
+      isListening: true,
+      isIslandVisible: true,
+      isQuickNoteOpen: false,
+      timerSeconds: 872
+    };
+
+    // =========================================================================
+    // 3. NAVEGACIÓN ENTRE VISTAS
+    // =========================================================================
+    function switchView(viewName) {
+      state.currentView = viewName;
+      ['menu', 'guion', 'vivo'].forEach(v => {
+        const section = document.getElementById('view-' + v);
+        const navBtn = document.getElementById('nav-' + v);
+        if (v === viewName) {
+          section.classList.remove('hidden');
+          navBtn.classList.add('bg-white/[0.1]', 'text-white', 'shadow-sm');
+          navBtn.classList.remove('text-white/55', 'hover:text-white/85');
+        } else {
+          section.classList.add('hidden');
+          navBtn.classList.remove('bg-white/[0.1]', 'text-white', 'shadow-sm');
+          navBtn.classList.add('text-white/55', 'hover:text-white/85');
+        }
+      });
+
+      if (viewName === 'vivo') {
+        updateLiveStageLabel();
+      }
+    }
+
+    // =========================================================================
+    // 4. VISTA 1: GUIONES GUARDADOS
+    // =========================================================================
+    function renderSavedScripts() {
+      const container = document.getElementById('saved-scripts-list');
+      document.getElementById('saved-count-badge').textContent = SAVED_SCRIPTS.length;
+
+      container.innerHTML = SAVED_SCRIPTS.map(item => `
+        <div class="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.02] transition-colors">
+          <div class="space-y-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-medium text-white">${item.title}</span>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/20">${item.jurLabel}</span>
+            </div>
+            <div class="flex items-center gap-2 text-xs text-white/45 font-mono">
+              <span>${item.radicado}</span>
+              <span class="text-white/20">•</span>
+              <span class="font-sans text-[11px]">${item.updated}</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button onclick="openSavedScript('${item.id}', 'guion')" class="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-white/85 transition-colors">
+              Abrir Guion
+            </button>
+            <button onclick="openSavedScript('${item.id}', 'vivo')" class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/25 text-xs font-medium text-emerald-300 transition-colors">
+              Lanzar en Vivo
+            </button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function toggleSavedList(scroll) {
+      const panel = document.getElementById('saved-scripts-panel');
+      if (scroll) {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        panel.classList.add('ring-1', 'ring-violet-500/40');
+        setTimeout(() => panel.classList.remove('ring-1', 'ring-violet-500/40'), 1100);
+      }
+    }
+
+    function openSavedScript(id, targetView) {
+      const found = SAVED_SCRIPTS.find(s => s.id === id);
+      if (!found) return;
+      document.getElementById('case-select').value = found.caseKey;
+      handleCaseChange(found.caseKey, false);
+      setJurisdiction(found.jurKey);
+      document.getElementById('script-title').textContent = found.title;
+      switchView(targetView);
+      showToast(`Guion cargado: ${found.title}`, 'success');
+    }
+
+    // =========================================================================
+    // 5. VISTA 2: PREPARAR GUION DE AUDIENCIA
+    // =========================================================================
+    function handleCaseChange(caseKey, notify = true) {
+      state.caseKey = caseKey;
+      const data = CASES_DB[caseKey];
+      document.getElementById('meta-despacho').textContent = data.despacho;
+      document.getElementById('meta-partes').textContent = data.partes;
+      document.getElementById('script-radicado-badge').textContent = data.radicado;
+      document.getElementById('script-title').textContent = data.titulo;
+      document.getElementById('live-radicado-label').textContent = data.radicado;
+      document.getElementById('summary-radicado').textContent = data.radicado;
+
+      state.pdfs = [...data.pdfs];
+      state.witnesses = [...data.testigos];
+      renderPdfChips();
+      renderWitnesses();
+      setJurisdiction(data.jurisdiccion);
+
+      if (notify) {
+        showToast('Expediente vinculado desde GEMMA OS (solo lectura).', 'info');
+      }
+    }
+
+    function renderPdfChips() {
+      const container = document.getElementById('meta-pdfs');
+      container.innerHTML = state.pdfs.map(pdf => `
+        <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#161A26] border border-white/[0.08] text-[11px] font-mono text-white/75 max-w-full">
+          <svg class="w-3 h-3 text-rose-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+          </svg>
+          <span class="truncate max-w-[200px]">${pdf}</span>
+        </span>
+      `).join('');
+    }
+
+    function simulateUploadPdf() {
+      const name = `Anexo_Probatorio_${state.pdfs.length + 1}.pdf`;
+      state.pdfs.push(name);
+      renderPdfChips();
+      showToast(`Documento agregado: ${name}`, 'success');
+    }
+
+    function setJurisdiction(jurKey) {
+      state.jurisdiction = jurKey;
+      ['civil', 'familia', 'penal', 'laboral'].forEach(k => {
+        const btn = document.getElementById('jur-' + k);
+        if (k === jurKey) {
+          btn.classList.add('bg-indigo-500/20', 'text-indigo-200', 'border', 'border-indigo-500/35');
+          btn.classList.remove('text-white/55', 'hover:text-white/85', 'border-transparent');
+        } else {
+          btn.classList.remove('bg-indigo-500/20', 'text-indigo-200', 'border', 'border-indigo-500/35');
+          btn.classList.add('text-white/55', 'hover:text-white/85', 'border', 'border-transparent');
+        }
+      });
+
+      const tpl = JURISDICTION_TEMPLATES[jurKey];
+      document.getElementById('script-jur-badge').textContent = tpl.badge;
+      state.stages = JSON.parse(JSON.stringify(tpl.stages));
+      state.openStageIds = new Set([state.stages[0].id]);
+      const witnessStage = state.stages.find(s => s.isWitnessStage);
+      if (witnessStage) state.openStageIds.add(witnessStage.id);
+      state.liveStageIndex = Math.min(state.liveStageIndex, state.stages.length - 1);
+      renderStages();
+      updateLiveStageLabel();
+    }
+
+    function renderWitnesses() {
+      const list = document.getElementById('witness-list');
+      document.getElementById('witness-count').textContent = `${state.witnesses.length} registrados`;
+      list.innerHTML = state.witnesses.map((w, idx) => `
+        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#090B10]/70 border border-white/[0.06] text-xs text-white/80">
+          <span class="truncate">${w}</span>
+          <button onclick="removeWitness(${idx})" class="text-white/35 hover:text-rose-400 transition-colors px-1" title="Eliminar testigo">×</button>
+        </div>
+      `).join('');
+    }
+
+    function addWitness() {
+      const input = document.getElementById('new-witness-input');
+      const val = input.value.trim();
+      if (!val) return;
+      state.witnesses.push(val);
+      input.value = '';
+      renderWitnesses();
+    }
+
+    function removeWitness(idx) {
+      state.witnesses.splice(idx, 1);
+      renderWitnesses();
+    }
+
+    function getTurnBadgeHtml(turn) {
+      const map = {
+        'Juez': 'bg-white/[0.07] text-white/75 border-white/[0.1]',
+        'Tu turno': 'bg-indigo-500/15 text-indigo-300 border-indigo-500/25',
+        'Contraparte': 'bg-amber-500/15 text-amber-300 border-amber-500/25',
+        'Testigo': 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25'
+      };
+      const cls = map[turn] || map['Juez'];
+      return `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold border ${cls}">${turn}</span>`;
+    }
+
+    function renderStages() {
+      const container = document.getElementById('stages-container');
+      container.innerHTML = state.stages.map((stage, idx) => {
+        const isOpen = state.openStageIds.has(stage.id);
+        return `
+          <div class="gemma-card rounded-2xl overflow-hidden">
+            <button type="button" onclick="toggleStage('${stage.id}')" class="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition-colors">
+              <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+                <span class="text-sm font-semibold text-white">${stage.title}</span>
+                ${getTurnBadgeHtml(stage.turn)}
+              </div>
+              <svg class="w-4 h-4 text-white/45 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+
+            <div class="${isOpen ? 'block' : 'hidden'} px-5 pb-5 pt-1 space-y-4 border-t border-white/[0.06]">
+              <div class="space-y-1.5">
+                <label class="text-[11px] font-medium text-white/45">Intervención sugerida (editable)</label>
+                <textarea rows="3" oninput="state.stages[${idx}].text = this.value" class="editable-area w-full rounded-xl p-3 text-xs text-white/85 leading-relaxed resize-y">${stage.text}</textarea>
+              </div>
+
+              ${stage.isWitnessStage ? `
+                <div class="space-y-2.5 pt-2 border-t border-white/[0.06]">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold text-white/90">Banco de Preguntas para Testigos</span>
+                    <button type="button" onclick="addQuestionToStage(${idx})" class="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/25 text-[11px] font-medium text-indigo-300 transition-colors">
+                      + Agregar pregunta
+                    </button>
+                  </div>
+                  <div class="space-y-2">
+                    ${(stage.questions || []).map((qObj, qIdx) => `
+                      <div class="rounded-xl bg-[#090B10]/70 border border-white/[0.07] p-3 space-y-1.5">
+                        <div class="flex items-start justify-between gap-2">
+                          <span class="font-mono text-[10px] text-indigo-300 mt-0.5">P${qIdx + 1}</span>
+                          <textarea rows="2" oninput="state.stages[${idx}].questions[${qIdx}].q = this.value" class="flex-1 bg-transparent text-xs text-white/90 focus:outline-none resize-none">${qObj.q}</textarea>
+                        </div>
+                        <div class="flex items-center gap-1.5 pl-5">
+                          <span class="text-[10px] uppercase tracking-wider text-white/35">Propósito:</span>
+                          <span class="text-[11px] text-emerald-300/80">${qObj.purpose}</span>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function toggleStage(id) {
+      if (state.openStageIds.has(id)) {
+        state.openStageIds.delete(id);
+      } else {
+        state.openStageIds.add(id);
+      }
+      renderStages();
+    }
+
+    function addQuestionToStage(stageIdx) {
+      if (!state.stages[stageIdx].questions) state.stages[stageIdx].questions = [];
+      state.stages[stageIdx].questions.push({
+        q: '¿Puede precisar al Despacho las circunstancias exactas de tiempo, modo y lugar que usted presenció?',
+        purpose: 'Acreditación probatoria directa'
+      });
+      renderStages();
+      showToast('Nueva pregunta agregada al banco de testimonios.', 'info');
+    }
+
+    function generateScriptWithAI() {
+      const btn = document.getElementById('btn-generate');
+      const banner = document.getElementById('ai-loading-banner');
+      btn.disabled = true;
+      btn.classList.add('opacity-70');
+      banner.classList.remove('hidden');
+
+      setTimeout(() => {
+        const tpl = JURISDICTION_TEMPLATES[state.jurisdiction];
+        state.stages = JSON.parse(JSON.stringify(tpl.stages));
+        // Personalización ligera con el rol y el primer PDF
+        const firstPdf = state.pdfs[0] || 'expediente';
+        state.stages[0].text += ` [Basado en análisis de ${firstPdf} · Rol: ${state.role}]`;
+        state.openStageIds = new Set(state.stages.map(s => s.id));
+        renderStages();
+
+        banner.classList.add('hidden');
+        btn.disabled = false;
+        btn.classList.remove('opacity-70');
+        showToast('Guion procesal actualizado con éxito.', 'success');
+      }, 800);
+    }
+
+    function saveCurrentScript() {
+      const title = document.getElementById('script-title').textContent;
+      const radicado = document.getElementById('script-radicado-badge').textContent;
+      const jurLabel = JURISDICTION_TEMPLATES[state.jurisdiction].badge;
+
+      const exists = SAVED_SCRIPTS.find(s => s.radicado === radicado && s.jurKey === state.jurisdiction);
+      if (exists) {
+        exists.updated = 'Guardado ahora';
+      } else {
+        SAVED_SCRIPTS.unshift({
+          id: 's' + Date.now(),
+          title,
+          radicado,
+          jurKey: state.jurisdiction,
+          jurLabel,
+          caseKey: state.caseKey,
+          updated: 'Guardado ahora'
+        });
+      }
+      renderSavedScripts();
+      showToast('Guion guardado localmente en gemma-lab/data/guiones/.', 'success');
+    }
+
+    function launchLiveFromScript() {
+      switchView('vivo');
+      showToast('Copilot en Vivo iniciado en modo ultra-silencioso.', 'success');
+    }
+
+    // =========================================================================
+    // 6. VISTA 3: COPILOT EN VIVO (BARRA FLOTANTE ULTRA-SILENCIOSA)
+    // =========================================================================
+    function updateLiveStageLabel() {
+      const total = state.stages.length;
+      const current = state.stages[state.liveStageIndex] || state.stages[0];
+      const shortTitle = current.title.replace(/^\d+\.\s*/, '').split('(')[0].trim();
+      document.getElementById('live-stage-label').textContent = `Etapa ${state.liveStageIndex + 1}/${total} · ${shortTitle}`;
+    }
+
+    function stepLiveStage(delta) {
+      const next = state.liveStageIndex + delta;
+      if (next < 0 || next >= state.stages.length) return;
+      state.liveStageIndex = next;
+      updateLiveStageLabel();
+    }
+
+    function togglePauseListening() {
+      state.isListening = !state.isListening;
+      const dot = document.getElementById('listen-dot');
+      const icon = document.getElementById('pause-icon');
+      if (state.isListening) {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse-soft shrink-0';
+        icon.innerHTML = '<rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect>';
+        showToast('Escucha reanudada.', 'info');
+      } else {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-white/30 shrink-0';
+        icon.innerHTML = '<polygon points="5 3 19 12 5 21 5 3"></polygon>';
+        showToast('Escucha en pausa (solo notas manuales).', 'info');
+      }
+    }
+
+    function toggleQuickNote() {
+      state.isQuickNoteOpen = !state.isQuickNoteOpen;
+      const panel = document.getElementById('island-note-panel');
+      if (state.isQuickNoteOpen) {
+        panel.classList.remove('hidden');
+        document.getElementById('quick-note-input').focus();
+      } else {
+        panel.classList.add('hidden');
+      }
+    }
+
+    function toggleIslandVisibility() {
+      state.isIslandVisible = !state.isIslandVisible;
+      const island = document.getElementById('floating-island');
+      const hiddenPill = document.getElementById('island-hidden-pill');
+      if (state.isIslandVisible) {
+        island.classList.remove('island-hidden');
+        island.classList.add('island-visible');
+        hiddenPill.classList.add('hidden');
+      } else {
+        island.classList.remove('island-visible');
+        island.classList.add('island-hidden');
+        hiddenPill.classList.remove('hidden');
+      }
+    }
+
+    function collapseIslandExpansion() {
+      const exp = document.getElementById('island-expansion');
+      const card = document.getElementById('island-card');
+      exp.classList.add('hidden');
+      exp.innerHTML = '';
+      card.classList.remove('border-amber-500/50', 'border-rose-500/50', 'border-violet-500/50', 'shadow-glow-rose', 'shadow-glow-violet');
+    }
+
+    function triggerObjection(type, customNote = '') {
+      if (!state.isIslandVisible) toggleIslandVisibility();
+      const art = JURISDICTION_TEMPLATES[state.jurisdiction].articuloObjecion;
+      const exp = document.getElementById('island-expansion');
+      const card = document.getElementById('island-card');
+      collapseIslandExpansion();
+
+      const configs = {
+        sugestiva: {
+          badge: `OBJECIÓN · Pregunta Sugestiva (${art})`,
+          reason: customNote || 'La contraparte está incorporando la respuesta esperada dentro del enunciado de la pregunta.',
+          phrase: '"Objeción, Señoría. La pregunta es sugestiva y sugiere directamente la respuesta al testigo."',
+          border: 'border-amber-500/50',
+          badgeCls: 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+        },
+        impertinente: {
+          badge: `OBJECIÓN · Impertinente / Referencia (${art})`,
+          reason: customNote || 'La pregunta versa sobre hechos ajenos al litigio fijado o solicita información que el testigo no presenció directamente.',
+          phrase: '"Objeción, Señoría. Pregunta impertinente y de referencia; no guarda relación con el objeto del litigio fijado."',
+          border: 'border-rose-500/50',
+          badgeCls: 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+        },
+        repetitiva: {
+          badge: `OBJECIÓN · Pregunta Repetitiva (${art})`,
+          reason: customNote || 'El testigo ya respondió con claridad este mismo punto en una intervención anterior.',
+          phrase: '"Objeción, Señoría. Pregunta repetitiva; el testigo ya absolvió ese interrogante."',
+          border: 'border-amber-500/50',
+          badgeCls: 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+        }
+      };
+
+      const cfg = configs[type] || configs.sugestiva;
+      card.classList.add(cfg.border, 'shadow-glow-rose');
+
+      exp.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${cfg.badgeCls}">
+            <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+            ${cfg.badge}
+          </span>
+          <button onclick="collapseIslandExpansion()" class="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-white/80 transition-colors">
+            Entendido / Colapsar
+          </button>
+        </div>
+        <p class="text-xs text-white/65">${cfg.reason}</p>
+        <div class="rounded-xl bg-[#090B10]/90 border border-white/[0.1] p-3.5">
+          <div class="text-[10px] uppercase tracking-wider text-white/40 font-semibold mb-1">Dile al Juez</div>
+          <div class="text-sm sm:text-base font-semibold text-white leading-snug">${cfg.phrase}</div>
+        </div>
+      `;
+      exp.classList.remove('hidden');
+    }
+
+    function triggerContradiction(customQuote = '', customNewQuestion = '') {
+      if (!state.isIslandVisible) toggleIslandVisibility();
+      const exp = document.getElementById('island-expansion');
+      const card = document.getElementById('island-card');
+      collapseIslandExpansion();
+
+      const quote = customQuote || '"Yo nunca firmé ningún documento de autorización ni estuve presente en diciembre."';
+      const oldQ = '¿Confirma usted el contenido de la autorización que suscribió en diciembre?';
+      const newQ = customNewQuestion || 'Señor testigo, si manifiesta no haber firmado, ¿puede explicarle al Despacho por qué su firma y cédula aparecen en el folio 14 del expediente que solicito ponerle de presente?';
+
+      card.classList.add('border-violet-500/50', 'shadow-glow-violet');
+
+      exp.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-violet-500/15 text-violet-200 border border-violet-500/30">
+            <span class="w-1.5 h-1.5 rounded-full bg-violet-400"></span>
+            CONTRADICCIÓN DETECTADA · REAJUSTE EN VIVO
+          </span>
+          <button onclick="collapseIslandExpansion()" class="px-2.5 py-1 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 text-[11px] font-medium text-violet-200 transition-colors">
+            Aplicar y colapsar
+          </button>
+        </div>
+        <div class="text-xs text-white/60 italic border-l-2 border-violet-400/50 pl-3">${quote}</div>
+        <div class="space-y-2">
+          <div class="text-xs text-white/35 line-through">${oldQ}</div>
+          <div class="rounded-xl bg-violet-500/10 border border-violet-500/25 p-3.5">
+            <div class="text-[10px] uppercase tracking-wider text-violet-300 font-semibold mb-1">Nueva pregunta recomendada</div>
+            <div class="text-xs sm:text-sm font-medium text-white leading-relaxed">${newQ}</div>
+          </div>
+        </div>
+      `;
+      exp.classList.remove('hidden');
+    }
+
+    function processQuickNote() {
+      const input = document.getElementById('quick-note-input');
+      const text = input.value.trim();
+      if (!text) return;
+      const lower = text.toLowerCase();
+
+      if (lower.includes('repetitiv')) {
+        triggerObjection('repetitiva', `Nota detectada: "${text}". Causal de objeción inmediata.`);
+      } else if (lower.includes('sugestiv') || lower.includes('induce')) {
+        triggerObjection('sugestiva', `Nota detectada: "${text}". La contraparte sugiere la respuesta.`);
+      } else if (lower.includes('impertin') || lower.includes('referencia') || lower.includes('oídas') || lower.includes('oidas')) {
+        triggerObjection('impertinente', `Nota detectada: "${text}". Hecho ajeno o testigo de oídas.`);
+      } else {
+        triggerContradiction(
+          `Nota en vivo: "${text}"`,
+          `Con base en lo que acaba de manifestar ("${text}"), ¿cómo concilia usted esa afirmación con la prueba documental que obra en el expediente?`
+        );
+      }
+      input.value = '';
+    }
+
+    // =========================================================================
+    // 7. MODAL DE CIERRE EFÍMERO
+    // =========================================================================
+    function openFinishModal() {
+      document.getElementById('summary-preview-box').classList.add('hidden');
+      document.getElementById('btn-save-summary').textContent = 'Guardar resumen ejecutivo en carpeta';
+      document.getElementById('finish-modal').classList.remove('hidden');
+    }
+
+    function saveExecutiveSummary() {
+      const box = document.getElementById('summary-preview-box');
+      if (box.classList.contains('hidden')) {
+        box.classList.remove('hidden');
+        document.getElementById('btn-save-summary').textContent = 'Confirmar y guardar acta';
+      } else {
+        closeFinishModal(false);
+        showToast('Resumen ejecutivo guardado en la carpeta del proceso.', 'success');
+      }
+    }
+
+    function closeFinishModal(purgedOnly) {
+      document.getElementById('finish-modal').classList.add('hidden');
+      collapseIslandExpansion();
+      if (purgedOnly) {
+        showToast('Sesión cerrada. Memoria RAM purgada sin rastros.', 'info');
+      }
+    }
+
+    // =========================================================================
+    // 8. TOASTS Y ATAJO GLOBAL Ctrl+Shift+H
+    // =========================================================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        success: 'border-emerald-500/35 text-emerald-200 bg-[#11141D]/95',
+        info: 'border-indigo-500/35 text-white/90 bg-[#11141D]/95',
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-2.5 rounded-xl border text-xs font-medium shadow-lg backdrop-blur-md animate-view ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 200ms ease';
+        setTimeout(() => el.remove(), 220);
+      }, 2800);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        if (state.currentView !== 'vivo') {
+          switchView('vivo');
+        }
+        toggleIslandVisibility();
+      }
+    });
+
+    // Cronómetro discreto de la videollamada simulada
+    setInterval(() => {
+      state.timerSeconds++;
+      const h = String(Math.floor(state.timerSeconds / 3600)).padStart(2, '0');
+      const m = String(Math.floor((state.timerSeconds % 3600) / 60)).padStart(2, '0');
+      const s = String(state.timerSeconds % 60).padStart(2, '0');
+      const el = document.getElementById('live-timer');
+      if (el) el.textContent = `${h}:${m}:${s}`;
+    }, 1000);
+
+    // Inicialización
+    window.addEventListener('DOMContentLoaded', () => {
+      renderSavedScripts();
+      renderPdfChips();
+      renderWitnesses();
+      setJurisdiction('familia');
+      switchView('menu');
+    });
+  </script>
+</body>
+</html>

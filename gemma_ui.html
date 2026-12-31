@@ -1060,6 +1060,7 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
     <!-- BARRA DE CONTROLES (funciones del asistente) -->
     <div id="ctlBar" class="theme-card px-4 py-2 flex flex-wrap items-center gap-1.5" style="background-color: var(--bg-card); border-bottom: 1px solid var(--border-hairline);">
       <button type="button" id="btnHistorial" class="ctl-btn">Historial</button>
+      <button type="button" id="btnCopilotAudiencias" class="ctl-btn" title="Abrir Copilot de Audiencias en ventana independiente">Copilot de Audiencias</button>
       <button type="button" id="btnModeloAgy" class="ctl-btn">Modelo</button>
       <button type="button" id="btnApi" class="ctl-btn">API Keys</button>
       <button type="button" id="btnLimpiar" class="ctl-btn danger">Limpiar</button>
@@ -2904,6 +2905,8 @@ body { padding: 0 !important; display: block !important; overflow: hidden; }
   });
   var elBtnReglas = document.getElementById('btnReglas');
   if (elBtnReglas) elBtnReglas.addEventListener('click', function () { send({ a: 'reglas' }); });
+  var elBtnCopilotAud = document.getElementById('btnCopilotAudiencias');
+  if (elBtnCopilotAud) elBtnCopilotAud.addEventListener('click', function () { send({ a: 'copilot_audiencias' }); });
   var elBtnModelo = document.getElementById('btnModeloAgy');
   if (elBtnModelo) elBtnModelo.addEventListener('click', function () { send({ a: 'agy_modelos' }); });
   var elBtnApi = document.getElementById('btnApi');

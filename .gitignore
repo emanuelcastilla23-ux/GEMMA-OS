@@ -94,3 +94,7 @@ client_secret*.json
 memoria*.json
 memoria*.json.tmp*
 *.tmp
+
+# Copilot de Audiencias: guiones y resúmenes locales (nunca versionar)
+data/guiones/
+data/resumenes/
